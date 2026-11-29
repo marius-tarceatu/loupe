@@ -280,10 +280,14 @@ void loupe_init(void)
 /* -------------------------------------------------------------- inputs --- */
 static uint8_t key_track[128];
 
+/* drums on the keys: a General MIDI-like layout, the same in every octave (C kick, D snare, F# closed hat ...);
+ * kit slots (synth.c KIT_DRUM): 0 kick 1 snare 2 clap 3 cl hat 4 op hat 5-7 toms 8 rim 11 shaker 12 crash 14 snare 2 */
+static const uint8_t DRUM_KEYS[12] = {0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12};
+
 static int key_note(int index)
 {
     if (synth_engine(APP.sel) == ENG_DRUMS)
-        return 36 + index % 16;                  /* drums: from C3 up, the kit's 16 sounds */
+        return 36 + DRUM_KEYS[index % 12];
     return lp_clamp(LP_KEY_LOW + APP.oct * 12 + index, 0, 127);
 }
 

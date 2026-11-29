@@ -22,24 +22,24 @@ kbd { background: #26262c; border: 1px solid #3a3a42; border-bottom-width: 2px; 
 .chip:hover { border-color: #55565f; }
 .chip.check { display: inline-flex; gap: 6px; align-items: center; cursor: default; }
 
-#stage { display: flex; justify-content: center; padding: 8px 12px 0; overflow: hidden; }
-#device { width: 1180px; transform-origin: top center; background: linear-gradient(#202126, var(--body)); border: 1px solid var(--body-edge);
+#stage { position: relative; padding: 8px 12px 0; overflow: hidden; }
+#device { position: absolute; top: 8px; left: 0; width: 1180px; transform-origin: top left; background: linear-gradient(#202126, var(--body)); border: 1px solid var(--body-edge);
   border-radius: 18px; padding: 22px 26px 26px; box-shadow: 0 20px 60px rgba(0,0,0,.55); user-select: none; -webkit-user-select: none; touch-action: none; }
-.panel { display: grid; grid-template-columns: 170px 360px 1fr; gap: 26px; align-items: start; }
+.panel { display: grid; grid-template-columns: 170px 360px minmax(0, 1fr); gap: 26px; align-items: start; }
 
 /* buttons */
 .btn-grid { display: grid; gap: 10px 8px; }
-.btn-grid.two { grid-template-columns: repeat(2, 1fr); }
-.btn-grid.six { grid-template-columns: repeat(6, 1fr); margin-top: 16px; }
+.btn-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.btn-grid.six { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 16px; }
 .hbtn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; }
 .hbtn .cap { width: 100%; height: 26px; border-radius: 6px; background: #2b2c33; border: 1px solid #3c3d46; border-bottom-width: 3px;
-  display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; color: #d6d6da; }
+  display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; letter-spacing: .3px; color: #d6d6da; white-space: nowrap; overflow: hidden; }
 .hbtn.down .cap { transform: translateY(1px); border-bottom-width: 2px; background: #33343c; }
 .hbtn .led { position: absolute; top: 4px; right: 5px; width: 5px; height: 5px; border-radius: 50%; background: #3a3a40; }
 .hbtn .led.on { background: #ffd28a; box-shadow: 0 0 6px #ffb84d; }
 .hbtn .led.on.red { background: #ff6a5c; box-shadow: 0 0 6px #ff3b2f; }
 .hbtn .led.on.green { background: #86f0a0; box-shadow: 0 0 6px #43d36b; }
-.hbtn .what { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.15; min-height: 23px; }
+.hbtn .what { font-size: 10px; color: var(--muted); text-align: center; line-height: 1.15; min-height: 23px; overflow-wrap: anywhere; }
 
 .wheels { display: flex; gap: 22px; justify-content: center; margin-top: 22px; }
 .wheel { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); }
@@ -50,7 +50,7 @@ kbd { background: #26262c; border: 1px solid #3a3a42; border-bottom-width: 2px; 
 #screen { width: 336px; height: 336px; display: block; image-rendering: auto; background: #101012; border-radius: 2px; }
 
 /* knobs */
-.knobs { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.knobs { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
 .knob { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: ns-resize; }
 .knob .dial { width: 46px; height: 46px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #3a3b43, #1f2025 70%);
   border: 1px solid #44454e; position: relative; box-shadow: 0 3px 6px rgba(0,0,0,.5); }
@@ -58,8 +58,8 @@ kbd { background: #26262c; border: 1px solid #3a3a42; border-bottom-width: 2px; 
 .knob span { font-size: 10px; color: var(--muted); }
 
 /* pads and faders */
-.pads-and-faders { display: grid; grid-template-columns: 1fr 150px; gap: 18px; margin-top: 16px; align-items: stretch; }
-.pads { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
+.pads-and-faders { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 18px; margin-top: 16px; align-items: stretch; }
+.pads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
 .pad { aspect-ratio: 1 / 1; border-radius: 8px; background: #26272d; border: 1px solid #3a3b44; cursor: pointer; transition: background 40ms linear; }
 .pad.down { transform: scale(.96); }
 .faders { display: flex; justify-content: space-around; align-items: center; }

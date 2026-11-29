@@ -136,11 +136,11 @@ int main(void)
     run_ms(40);
     loupe_key(0, 110, 0);
     run_to_tick(LP_BEAT - 30);                   /* a little early: quantize puts it on beat 2 */
-    loupe_key(1, 100, 1); run_ms(40); loupe_key(1, 100, 0);
+    loupe_key(2, 100, 1); run_ms(40); loupe_key(2, 100, 0);
     run_to_tick(2 * LP_BEAT + 25);               /* a little late */
     loupe_key(0, 110, 1); run_ms(40); loupe_key(0, 110, 0);
     run_to_tick(3 * LP_BEAT);
-    loupe_key(1, 100, 1); run_ms(40); loupe_key(1, 100, 0);
+    loupe_key(2, 100, 1); run_ms(40); loupe_key(2, 100, 0);
     run_to_tick(3 * LP_BEAT + 300);
     shot("03_recording");
     CHECK(LP.t[0].state == TS_REC, "track 1 records after the count-in");

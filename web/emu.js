@@ -266,10 +266,12 @@ function onMidi(e) {
 
 // ------------------------------------------------------------- start, scale
 function fit() {
-  const dev = $('device');
-  const s = Math.min(1, (window.innerWidth - 24) / 1180);
-  dev.style.transform = `scale(${s})`;
-  $('stage').style.height = `${dev.offsetHeight * s + 12}px`;
+  const dev = $('device'), stage = $('stage');
+  const avail = stage.clientWidth - 24;
+  const s = Math.min(1, avail / 1180);
+  const x = Math.max(12, (stage.clientWidth - 1180 * s) / 2);
+  dev.style.transform = `translateX(${x}px) scale(${s})`;
+  stage.style.height = `${dev.offsetHeight * s + 16}px`;
 }
 window.addEventListener('resize', fit);
 fit();
