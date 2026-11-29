@@ -11,7 +11,7 @@ const BUTTONS = [
   ['PARA', 'sound pages'], ['FX', 'soon'], ['SEQ', 'loop page · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
   ['SEQ ●', 'record / close · ⇧ovr/rpl'],
 ];
-const LEFT = [4, 5, 2, 3, 0, 1];
+const LEFT = [0, 1, 2, 3, 4, 5];   // as on the panel: PAD BANK, FADER BANK on top; the arrows; OCT - / + below
 const RIGHT = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 const BTN_PLAY = 16, BTN_REC = 17, BTN_BT = 11, BTN_CHORD = 9, BTN_OCTDN = 4, BTN_OCTUP = 5;
 
@@ -25,6 +25,7 @@ function makeButton(id, parent) {
   const [name, what] = BUTTONS[id];
   const el = document.createElement('div');
   el.className = 'hbtn';
+  el.dataset.learn = `btn:${id}`;
   el.innerHTML = `<div class="cap">${name}</div><div class="led"></div><div class="what">${what}</div>`;
   const cap = el.querySelector('.cap');
   const down = (e) => { e.preventDefault(); cap.setPointerCapture?.(e.pointerId); el.classList.add('down'); send({ t: 'btn', id, d: 1 }); };
@@ -40,9 +41,11 @@ RIGHT.forEach((id) => makeButton(id, $('right-buttons')));
 
 // -------------------------------------------------------------------- knobs
 const knobAngle = new Array(8).fill(0);
+const knobTurn = [];
 for (let i = 0; i < 8; i++) {
   const k = document.createElement('div');
   k.className = 'knob';
+  k.dataset.learn = `knob:${i}`;
   k.innerHTML = `<div class="dial"></div><span>K${i + 1}</span>`;
   const dial = k.querySelector('.dial');
   let lastY = 0, acc = 0, dragging = false;
@@ -52,6 +55,7 @@ for (let i = 0; i < 8; i++) {
     dial.style.transform = `rotate(${knobAngle[i]}deg)`;
     send({ t: 'enc', i, d });
   };
+  knobTurn[i] = turn;
   k.addEventListener('pointerdown', (e) => { dragging = true; lastY = e.clientY; acc = 0; k.setPointerCapture(e.pointerId); e.preventDefault(); });
   k.addEventListener('pointermove', (e) => {
     if (!dragging) return;
@@ -72,6 +76,7 @@ const padEls = [];
 for (let i = 0; i < 16; i++) {
   const p = document.createElement('div');
   p.className = 'pad';
+  p.dataset.learn = `pad:${i}`;
   p.setAttribute('aria-label', `Pad ${i + 1}`);
   const down = (e) => {
     e.preventDefault();
@@ -91,11 +96,14 @@ for (let i = 0; i < 16; i++) {
 }
 
 // ------------------------------------------------------------------- faders
+const faderInputs = [];
 for (let i = 0; i < 4; i++) {
   const f = document.createElement('label');
   f.className = 'fader';
+  f.dataset.learn = `fader:${i}`;
   f.innerHTML = `<input type="range" min="0" max="127" value="100" aria-label="Fader ${i + 1}"><span>F${i + 1}</span>`;
-  f.querySelector('input').addEventListener('input', (e) => send({ t: 'fader', i, v: +e.target.value }));
+  faderInputs[i] = f.querySelector('input');
+  faderInputs[i].addEventListener('input', (e) => send({ t: 'fader', i, v: +e.target.value }));
   $('faders').appendChild(f);
 }
 
@@ -237,6 +245,95 @@ function applyState(leds, pads) {
 }
 
 // --------------------------------------------------------------------- MIDI
+// Any keyboard: notes play the selected track (channel 10 notes 36..51 can be the pads), pitch bend, CC 1 and
+// pressure work as is. Everything else can be linked with MIDI Learn: click a control here, then move or press the
+// one on the keyboard. The links are kept in this browser.
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = (n) => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
+let links = {};
+try { links = JSON.parse(localStorage.getItem('loupe-midi-links') || '{}') || {}; } catch (e) { links = {}; }
+const saveLinks = () => { try { localStorage.setItem('loupe-midi-links', JSON.stringify(links)); } catch (e) { /* private mode */ } };
+let learning = false, learnTarget = null;
+const ccState = {};
+
+function setLearning(on) {
+  learning = on;
+  learnTarget = null;
+  $('learn-btn').classList.toggle('on', on);
+  $('learn-btn').textContent = on ? 'Done learning' : 'MIDI Learn';
+  $('device').classList.toggle('learning', on);
+  document.querySelectorAll('[data-learn].target').forEach((el) => el.classList.remove('target'));
+  $('learn-status').textContent = on ? 'Click a control here (knob, fader, pad, button or wheel).'
+    : `Learn: click a control here, then move or press the same control on your keyboard. ${Object.keys(links).length} linked.`;
+}
+$('learn-btn').addEventListener('click', () => setLearning(!learning));
+$('unlearn-btn').addEventListener('click', () => { links = {}; saveLinks(); setLearning(false); });
+for (const type of ['pointerdown', 'mousedown', 'click', 'touchstart']) {
+  $('device').addEventListener(type, (e) => {
+    if (!learning) return;
+    const el = e.target.closest('[data-learn]');
+    e.preventDefault();
+    e.stopPropagation();
+    if (!el || type !== 'pointerdown') return;
+    document.querySelectorAll('[data-learn].target').forEach((x) => x.classList.remove('target'));
+    el.classList.add('target');
+    learnTarget = el.dataset.learn;
+    $('learn-status').textContent = `Now move or press the control on your keyboard for ${learnTarget.replace(':', ' ')}.`;
+  }, { capture: true, passive: false });
+}
+
+const keyOf = (type, ch, d1) => (type === 0xb0 ? `cc:${ch}:${d1}` : (type === 0x90 || type === 0x80) ? `note:${ch}:${d1}` : null);
+
+function knobDelta(key, v) {            // absolute (0..127) or relative (1/127 or 65/63) encoders
+  let s = ccState[key];
+  if (!s) {
+    s = ccState[key] = { last: v, mode: (v === 1 || v === 127) ? '2c' : (v === 63 || v === 65) ? '64' : 'abs' };
+    if (s.mode === 'abs') return 0;
+  } else if (s.mode === 'abs' && v === s.last && (v === 1 || v === 127)) {
+    s.mode = '2c';
+  }
+  let d;
+  if (s.mode === '2c') d = v < 64 ? v : v - 128;
+  else if (s.mode === '64') d = v - 64;
+  else { d = v - s.last; if (!d && (v === 0 || v === 127)) d = v ? 1 : -1; }
+  s.last = v;
+  return Math.max(-8, Math.min(8, d));
+}
+
+function act(target, key, type, v) {
+  const [kind, n] = target.split(':');
+  const i = +n;
+  const on = type === 0x80 ? false : v > 0;
+  switch (kind) {
+    case 'knob': if (type === 0xb0) { const d = knobDelta(key, v); if (d) knobTurn[i](d); } break;
+    case 'fader': if (type === 0xb0) { faderInputs[i].value = v; send({ t: 'fader', i, v }); } break;
+    case 'btn': btnEls[i]?.classList.toggle('down', on); send({ t: 'btn', id: i, d: on ? 1 : 0 }); break;
+    case 'pad': padEls[i].classList.toggle('down', on); send({ t: 'pad', i, v: on ? Math.max(1, v) : 0, d: on ? 1 : 0 }); break;
+    case 'wheel': if (type === 0xb0) send({ t: 'wheel', w: i, v: i === 0 ? v * 129 : v }); break;
+  }
+}
+
+const logLines = [];
+function log(text) {
+  logLines.unshift(text);
+  if (logLines.length > 40) logLines.pop();
+  $('midi-log').textContent = logLines.join('\n');
+}
+function describe(st, d1, d2) {
+  const type = st & 0xf0, ch = (st & 0x0f) + 1;
+  const c = `ch${String(ch).padEnd(2)} `;
+  switch (type) {
+    case 0x90: return d2 ? `${c}note on   ${noteName(d1).padEnd(4)} (${d1}) vel ${d2}` : `${c}note off  ${noteName(d1).padEnd(4)} (${d1})`;
+    case 0x80: return `${c}note off  ${noteName(d1).padEnd(4)} (${d1})`;
+    case 0xb0: return `${c}CC ${String(d1).padEnd(3)} = ${d2}`;
+    case 0xe0: return `${c}pitch bend ${(d1 | d2 << 7) - 8192}`;
+    case 0xd0: return `${c}pressure ${d1}`;
+    case 0xa0: return `${c}poly pressure ${noteName(d1)} ${d2}`;
+    case 0xc0: return `${c}program ${d1}`;
+    default: return `${st.toString(16)} ${d1} ${d2}`;
+  }
+}
+
 $('midi-btn').addEventListener('click', async () => {
   const status = $('midi-status');
   if (!navigator.requestMIDIAccess) { status.textContent = 'This browser has no Web MIDI (use Chrome or Edge).'; return; }
@@ -249,13 +346,38 @@ $('midi-btn').addEventListener('click', async () => {
     };
     access.onstatechange = hook;
     hook();
+    $('midi-panel').classList.remove('hidden');
+    setLearning(false);
+    fit();
   } catch (err) {
     status.textContent = 'MIDI was not allowed: ' + err.message;
   }
 });
+
 function onMidi(e) {
   const [st, d1 = 0, d2 = 0] = e.data;
+  if (st >= 0xf0) return;                      // clock, active sensing, SysEx
   const type = st & 0xf0, ch = st & 0x0f;
+  const key = keyOf(type, ch, d1);
+  const isRelease = type === 0x80 || (type === 0x90 && d2 === 0);
+  let note = '';
+  if (learning && learnTarget && key && !isRelease) {
+    for (const k of Object.keys(links)) if (links[k] === learnTarget) delete links[k];
+    links[key] = learnTarget;
+    saveLinks();
+    note = `  -> linked to ${learnTarget.replace(':', ' ')}`;
+    document.querySelector(`[data-learn="${learnTarget}"]`)?.classList.remove('target');
+    learnTarget = null;
+    $('learn-status').textContent = `Linked. Click another control, or press "Done learning". ${Object.keys(links).length} linked.`;
+    log(describe(st, d1, d2) + note);
+    return;
+  }
+  if (key && links[key]) {
+    act(links[key], key, type, d2);
+    log(describe(st, d1, d2) + `  -> ${links[key].replace(':', ' ')}`);
+    return;
+  }
+  log(describe(st, d1, d2));
   if ($('ch10-pads').checked && ch === 9 && (type === 0x90 || type === 0x80) && d1 >= 36 && d1 < 52) {
     const on = type === 0x90 && d2 > 0;
     send({ t: 'pad', i: d1 - 36, v: d2 || 0, d: on ? 1 : 0 });

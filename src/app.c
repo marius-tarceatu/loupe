@@ -279,6 +279,7 @@ void loupe_init(void)
 
 /* -------------------------------------------------------------- inputs --- */
 static uint8_t key_track[128];
+static uint8_t ext_held[128];        /* outside note -> the note it played + 1 (a track change between on and off) */
 
 /* drums on the keys: a General MIDI-like layout, the same in every octave (C kick, D snare, F# closed hat ...);
  * kit slots (synth.c KIT_DRUM): 0 kick 1 snare 2 clap 3 cl hat 4 op hat 5-7 toms 8 rim 11 shaker 12 crash 14 snare 2 */
@@ -608,6 +609,14 @@ void loupe_wheel(int which, int v)
     }
 }
 
+/* a note from an outside keyboard: on a drum track it takes the same drum layout as the keybed */
+static int ext_note(int note)
+{
+    if (synth_engine(APP.sel) == ENG_DRUMS)
+        return 36 + DRUM_KEYS[note % 12];
+    return note;
+}
+
 void loupe_midi_in(const uint8_t *m, int len)
 {
     int st, ch;
@@ -619,13 +628,22 @@ void loupe_midi_in(const uint8_t *m, int len)
     switch (st) {
     case 0x90:
         if (len >= 3 && m[2]) {
-            play_note(m[1] & 127, m[2], 1);
+            int n = ext_note(m[1] & 127);
+            ext_held[m[1] & 127] = (uint8_t)(n + 1);
+            play_note(n, m[2], 1);
             break;
         }
         /* velocity 0 is a note-off */
         /* fall through */
-    case 0x80:
-        play_note(m[1] & 127, 0, 0);
+    case 0x80: {
+        int n = ext_held[m[1] & 127] ? ext_held[m[1] & 127] - 1 : ext_note(m[1] & 127);
+        ext_held[m[1] & 127] = 0;
+        play_note(n, 0, 0);
+        break;
+    }
+    case 0xA0:                                   /* polyphonic pressure (pads): as channel pressure */
+        if (len >= 3)
+            push(OP_PRESS, APP.sel, m[2] & 127, 0);
         break;
     case 0xE0:
         if (len >= 3)
