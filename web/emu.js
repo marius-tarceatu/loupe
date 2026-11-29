@@ -278,8 +278,15 @@ for (const type of ['pointerdown', 'mousedown', 'click', 'touchstart']) {
     document.querySelectorAll('[data-learn].target').forEach((x) => x.classList.remove('target'));
     el.classList.add('target');
     learnTarget = el.dataset.learn;
-    $('learn-status').textContent = `Now move or press the control on your keyboard for ${learnTarget.replace(':', ' ')}.`;
+    $('learn-status').textContent = `Now move or press the control on your keyboard for ${targetName(learnTarget)}.`;
   }, { capture: true, passive: false });
+}
+
+function targetName(t) {               // 'knob:0' -> 'K1', 'btn:16' -> 'SEQ ▶' ...
+  const [kind, n] = t.split(':');
+  const i = +n;
+  return kind === 'knob' ? `K${i + 1}` : kind === 'fader' ? `F${i + 1}` : kind === 'pad' ? `pad ${i + 1}`
+    : kind === 'btn' ? BUTTONS[i][0] : kind === 'wheel' ? (i ? 'mod wheel' : 'pitch wheel') : t;
 }
 
 const keyOf = (type, ch, d1) => (type === 0xb0 ? `cc:${ch}:${d1}` : (type === 0x90 || type === 0x80) ? `note:${ch}:${d1}` : null);
@@ -365,7 +372,7 @@ function onMidi(e) {
     for (const k of Object.keys(links)) if (links[k] === learnTarget) delete links[k];
     links[key] = learnTarget;
     saveLinks();
-    note = `  -> linked to ${learnTarget.replace(':', ' ')}`;
+    note = `  -> linked to ${targetName(learnTarget)}`;
     document.querySelector(`[data-learn="${learnTarget}"]`)?.classList.remove('target');
     learnTarget = null;
     $('learn-status').textContent = `Linked. Click another control, or press "Done learning". ${Object.keys(links).length} linked.`;
@@ -374,7 +381,7 @@ function onMidi(e) {
   }
   if (key && links[key]) {
     act(links[key], key, type, d2);
-    log(describe(st, d1, d2) + `  -> ${links[key].replace(':', ' ')}`);
+    log(describe(st, d1, d2) + `  -> ${targetName(links[key])}`);
     return;
   }
   log(describe(st, d1, d2));
