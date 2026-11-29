@@ -280,8 +280,9 @@ $('start-btn').addEventListener('click', async () => {
   const err = $('start-err');
   try {
     ctx = new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
-    await ctx.audioWorklet.addModule('worklet.js');
-    const wasm = await (await fetch('loupe.wasm')).arrayBuffer();
+    const v = encodeURIComponent(window.LOUPE_VERSION || 'dev');   // a new version never comes from the cache
+    await ctx.audioWorklet.addModule(`worklet.js?v=${v}`);
+    const wasm = await (await fetch(`loupe.wasm?v=${v}`)).arrayBuffer();
     node = new AudioWorkletNode(ctx, 'loupe', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
     node.port.onmessage = (e) => {
       const m = e.data;
