@@ -1,0 +1,7 @@
+# Build outputs
+/base/
+/build/
+
+# Never commit keyboard flash backups: they hold the unit's own key calibration and pairings.
+*backup*.bin
+*.bin

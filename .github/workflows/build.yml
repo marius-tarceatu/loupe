@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Builds Loupe with the community fm1-build workflow (JieLi Linux toolchain + AC79 SDK),
+# on every push to any branch, by hand (Actions tab > build > Run workflow), and on version tags.
+# The packages are attached to each run under "Artifacts"; a tag also makes a release.
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: zvenson/fm1-build/.github/workflows/build.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      build: ./build.sh
+      packages: build/*.fwsc
