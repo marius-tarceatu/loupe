@@ -1,0 +1,264 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Loupe host test: runs the real core on a computer with scripted input, checks the looper's behaviour, and writes
+ * screenshots (build/shots/NAME.ppm) and the audio (build/session.wav) to look at and listen to.
+ * Build: tools/test.sh */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "loupe_api.h"
+#include "loupe.h"
+#include "looper.h"
+#include "synth.h"
+#include "app.h"
+
+static int16_t *wav;
+static long wav_frames, wav_cap;
+static uint32_t now_ms;
+static long frame_pos;
+static int fails;
+
+#define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); fails++; } else printf("ok: %s\n", msg); } while (0)
+
+static void run_frames(long n)
+{
+    while (n > 0) {
+        int16_t buf[128 * 2];
+        int f = 128;
+        if (wav_frames + f > wav_cap) {
+            wav_cap = wav_cap ? wav_cap * 2 : 1 << 20;
+            wav = realloc(wav, (size_t)wav_cap * 2 * sizeof(int16_t));
+        }
+        loupe_audio(buf, f);
+        memcpy(wav + wav_frames * 2, buf, sizeof buf);
+        wav_frames += f;
+        frame_pos += f;
+        now_ms = (uint32_t)(frame_pos * 1000 / LP_SR);
+        loupe_control(now_ms);
+        n -= f;
+    }
+}
+
+static void run_ms(int ms) { run_frames((long)ms * LP_SR / 1000); }
+
+/* run until the global tick reaches t */
+static void run_to_tick(int32_t t)
+{
+    int guard = 0;
+    while (LP.gtick < t && guard++ < 200000)
+        run_frames(128);
+}
+
+static void shot(const char *name)
+{
+    static uint16_t band[240 * 16];
+    static uint8_t rgb[240 * 240 * 3];
+    char path[128];
+    FILE *f;
+    int y, i;
+    for (y = 0; y < 240; y += 16) {
+        loupe_screen_band(band, y, 16);
+        for (i = 0; i < 240 * 16; i++) {
+            uint16_t c = band[i];
+            uint8_t *p = &rgb[(y * 240 + i) * 3];
+            p[0] = (uint8_t)(((c >> 11) & 31) * 255 / 31);
+            p[1] = (uint8_t)(((c >> 5) & 63) * 255 / 63);
+            p[2] = (uint8_t)((c & 31) * 255 / 31);
+        }
+    }
+    snprintf(path, sizeof path, "build/shots/%s.ppm", name);
+    f = fopen(path, "wb");
+    if (!f)
+        return;
+    fprintf(f, "P6\n240 240\n255\n");
+    fwrite(rgb, 1, sizeof rgb, f);
+    fclose(f);
+}
+
+static void write_wav(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    uint32_t data = (uint32_t)(wav_frames * 4), v;
+    if (!f)
+        return;
+    fwrite("RIFF", 1, 4, f); v = 36 + data; fwrite(&v, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f); v = 16; fwrite(&v, 4, 1, f);
+    { uint16_t a = 1, ch = 2; fwrite(&a, 2, 1, f); fwrite(&ch, 2, 1, f); }
+    v = LP_SR; fwrite(&v, 4, 1, f); v = LP_SR * 4; fwrite(&v, 4, 1, f);
+    { uint16_t ba = 4, bits = 16; fwrite(&ba, 2, 1, f); fwrite(&bits, 2, 1, f); }
+    fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
+    fwrite(wav, 4, (size_t)wav_frames, f);
+    fclose(f);
+}
+
+static int peak_in(long from, long to)
+{
+    int pk = 0;
+    long i;
+    if (from < 0)
+        from = 0;
+    if (to > wav_frames)
+        to = wav_frames;
+    for (i = from; i < to; i++) {
+        int a = abs(wav[i * 2]);
+        if (a > pk)
+            pk = a;
+    }
+    return pk;
+}
+
+static void tap_key(int idx, int vel, int hold_ms)
+{
+    loupe_key(idx, vel, 1);
+    run_ms(hold_ms);
+    loupe_key(idx, vel, 0);
+}
+
+int main(void)
+{
+    int i;
+    long t0;
+    if (system("mkdir -p build/shots") != 0)
+        return 2;
+    loupe_init();
+    run_ms(50);
+    shot("01_idle");
+
+    /* 1. record a one-bar drum loop from stop: count-in, kicks on 1 and 3, snares on 2 and 4 */
+    loupe_pad(0, 100, 1);                        /* track 1 already selected: its pad records */
+    loupe_pad(0, 100, 0);
+    run_ms(30);
+    CHECK(LP.xport == XP_COUNTIN, "record from stop starts the count-in");
+    CHECK(LP.t[0].state == TS_ARMED, "track 1 is armed");
+    run_to_tick(-LP_BAR + LP_BEAT + 10);
+    shot("02_countin");
+    run_to_tick(-40);                            /* a kick played just before the downbeat lands on it (pre-roll) */
+    loupe_key(0, 110, 1);
+    run_ms(40);
+    loupe_key(0, 110, 0);
+    run_to_tick(LP_BEAT - 30);                   /* a little early: quantize puts it on beat 2 */
+    loupe_key(1, 100, 1); run_ms(40); loupe_key(1, 100, 0);
+    run_to_tick(2 * LP_BEAT + 25);               /* a little late */
+    loupe_key(0, 110, 1); run_ms(40); loupe_key(0, 110, 0);
+    run_to_tick(3 * LP_BEAT);
+    loupe_key(1, 100, 1); run_ms(40); loupe_key(1, 100, 0);
+    run_to_tick(3 * LP_BEAT + 300);
+    shot("03_recording");
+    CHECK(LP.t[0].state == TS_REC, "track 1 records after the count-in");
+    loupe_button(BTN_REC, 1);                    /* close: at the end of the bar */
+    loupe_button(BTN_REC, 0);
+    run_to_tick(LP_BAR + 20);
+    CHECK(LP.t[0].state == TS_PLAY, "the loop closed at the bar line");
+    CHECK(LP.t[0].len == LP_BAR, "the loop is one bar long");
+    printf("   events: %d\n", looper_visible_count(&LP.t[0]));
+    CHECK(looper_visible_count(&LP.t[0]) == 8, "four hits recorded (with their note-offs)");
+    {
+        int ok = 1;
+        for (i = 0; i < LP.t[0].nev; i++) {
+            const lev_t *e = &LP.t[0].ev[i];
+            if (e->kind == EV_NOTEON && e->etick % LP_BEAT)
+                ok = 0;
+        }
+        CHECK(ok, "quantize put every hit on a beat");
+    }
+    /* the second pass of the loop: hits on every beat */
+    t0 = frame_pos;
+    run_to_tick(2 * LP_BAR + 10);
+    {
+        long beat_frames = (long)LP_SR * 60 / 120;
+        int quiet = peak_in(t0 + beat_frames / 2 - 2000, t0 + beat_frames / 2 + 2000);
+        int loud = 0;
+        for (i = 0; i < 4; i++) {
+            int p = peak_in(t0 + i * beat_frames - 1500, t0 + i * beat_frames + 4000);
+            if (p > loud)
+                loud = p;
+        }
+        printf("   loud %d quiet %d\n", loud, quiet);
+        CHECK(loud > 3000, "the loop plays its hits back");
+    }
+    shot("04_playing");
+
+    /* 2. a bass line on track 3: select with its pad, record two bars */
+    loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+    CHECK(APP.sel == 2, "pad 3 selects track 3");
+    run_to_tick(2 * LP_BAR + LP_BEAT);           /* mid-bar (a press just after a bar line would count as on it) */
+    loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);  /* arm: starts at the next bar */
+    run_ms(10);
+    CHECK(LP.t[2].state == TS_ARMED || LP.t[2].state == TS_REC, "track 3 armed");
+    run_to_tick(3 * LP_BAR + 5);
+    for (i = 0; i < 8; i++) {
+        static const int line[8] = {0, 0, 7, 0, 3, 3, 10, 5};
+        run_to_tick(3 * LP_BAR + i * LP_BEAT + 5);
+        tap_key(line[i], 100, 180);
+    }
+    shot("05_rec_bass");
+    loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+    run_to_tick(5 * LP_BAR + 30);
+    printf("   bass len %d bars, rec_start %d\n", LP.t[2].len / LP_BAR, (int)LP.t[2].rec_start);
+    CHECK(LP.t[2].state == TS_PLAY && LP.t[2].len == 2 * LP_BAR, "the bass loop is two bars");
+    shot("06_two_loops");
+
+    /* 3. overdub on the drums, then undo it */
+    loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);  /* select track 1 */
+    {
+        int before = looper_visible_count(&LP.t[0]);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub on */
+        run_ms(10);
+        CHECK(LP.t[0].od, "overdub on");
+        tap_key(3, 90, 60);                      /* a hat */
+        run_ms(200);
+        tap_key(3, 90, 60);
+        shot("07_overdub");
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub off */
+        run_ms(10);
+        CHECK(looper_visible_count(&LP.t[0]) == before + 4, "the overdub added two hats");
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);   /* undo */
+        run_ms(10);
+        CHECK(looper_visible_count(&LP.t[0]) == before, "undo removed the overdub");
+        loupe_button(BTN_BT, 1);
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);   /* redo */
+        loupe_button(BTN_BT, 0);
+        run_ms(10);
+        CHECK(looper_visible_count(&LP.t[0]) == before + 4, "redo brought it back");
+    }
+
+    /* 4. a knob on the main view: the pop-up */
+    loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+    loupe_encoder(0, -6);
+    run_ms(20);
+    shot("08_knob_popup");
+    /* the sound page */
+    loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+    loupe_encoder(1, 3);
+    run_ms(20);
+    shot("09_sound_page");
+    loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+    run_ms(20);
+    shot("10_sound_page2");
+    loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+    CHECK(APP.page == PG_MAIN, "PARA after the last page goes home");
+    loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+    loupe_encoder(1, 1);
+    run_ms(20);
+    shot("11_loop_page");
+    loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+    loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+    run_ms(20);
+    shot("12_global_page");
+    loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+
+    /* 5. mute with a bottom pad, then stop */
+    loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
+    run_ms(20);
+    CHECK(LP.t[0].muted, "a bottom pad tap mutes");
+    shot("13_muted");
+    loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
+    run_ms(1000);
+    loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    run_ms(300);
+    CHECK(LP.xport == XP_STOPPED, "PLAY stops");
+    shot("14_stopped");
+
+    write_wav("build/session.wav");
+    printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
+    return fails ? 1 : 0;
+}

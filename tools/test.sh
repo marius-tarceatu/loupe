@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Host tests: the real core on a computer, scripted (tests/host.c), with the address and undefined-behaviour checks.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build
+CC="${CC:-gcc}"
+"$CC" -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Isrc src/*.c tests/host.c -o build/host
+./build/host

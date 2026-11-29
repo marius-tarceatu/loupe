@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The browser emulator: tested, built and published to GitHub Pages on every push to main.
+# One-time setup: repository Settings > Pages > Build and deployment > Source: GitHub Actions.
+name: emulator
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - name: Tools (clang, wasm-ld)
+        run: |
+          which wasm-ld || { sudo apt-get update && sudo apt-get install -y lld; }
+          clang --version | head -1
+      - name: Host tests
+        run: ./tools/test.sh
+      - name: Build the emulator
+        run: ./tools/build_web.sh
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa   # v3.0.1
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e   # v4.0.5

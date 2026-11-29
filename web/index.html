@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loupe emulator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">8-track looper firmware for the SMK-37 &middot; browser emulator</span></div>
+  <div class="actions">
+    <button id="midi-btn" class="chip" type="button">Connect MIDI keyboard</button>
+    <label class="chip check"><input type="checkbox" id="ch10-pads" checked> Channel 10 notes = pads</label>
+    <span id="midi-status" class="muted"></span>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="device" aria-label="SMK-37 Elite running Loupe">
+    <div class="panel">
+      <section class="col-left">
+        <div class="btn-grid two" id="left-buttons"></div>
+        <div class="wheels">
+          <label class="wheel"><input type="range" id="pitch" min="0" max="16383" value="8192" aria-label="Pitch bend"><span>PITCH</span></label>
+          <label class="wheel"><input type="range" id="mod" min="0" max="127" value="0" aria-label="Modulation"><span>MOD</span></label>
+        </div>
+      </section>
+
+      <section class="col-screen">
+        <div class="screen-frame"><canvas id="screen" width="240" height="240" aria-label="Screen"></canvas></div>
+      </section>
+
+      <section class="col-right">
+        <div class="knobs" id="knobs"></div>
+        <div class="pads-and-faders">
+          <div class="pads" id="pads"></div>
+          <div class="faders" id="faders"></div>
+        </div>
+        <div class="btn-grid six" id="right-buttons"></div>
+      </section>
+    </div>
+    <div class="keybed" id="keys"></div>
+  </div>
+</main>
+
+<section class="help">
+  <div><b>Computer keys:</b> <kbd>A</kbd>&ndash;<kbd>'</kbd> play notes (W E T Y U O P are the black keys) &middot; <kbd>Z</kbd>/<kbd>X</kbd> octave &middot;
+  <kbd>1</kbd>&ndash;<kbd>8</kbd> top pads &middot; <kbd>Space</kbd> play/stop &middot; <kbd>R</kbd> record &middot; <kbd>M</kbd> metronome &middot; hold <kbd>Shift</kbd> for BT (shift)</div>
+  <div><b>Quick start:</b> press the top-left pad (DRUMS) twice to arm it, play on the keys after the count-in, press <b>SEQ REC</b> to close the loop on the next bar.
+  Knobs: drag up/down or scroll. The small grey text under each button is what it does in Loupe.</div>
+  <div class="muted">Version __VERSION__ &middot; GPL-3.0 &middot; sound engines from Felucca (H&uuml;gelton Instruments), SMK-37 work by genkigenki and Skiff &middot; font: Barlow Condensed (OFL)</div>
+</section>
+
+<div id="start" class="overlay">
+  <div class="start-card">
+    <h1>Loupe</h1>
+    <p>An 8-track MIDI looper for the SMK-37, running here exactly as it will on the keyboard.</p>
+    <button id="start-btn" type="button">Start (turns on sound)</button>
+    <p id="start-err" class="err"></p>
+  </div>
+</div>
+<script src="emu.js"></script>
+</body>
+</html>

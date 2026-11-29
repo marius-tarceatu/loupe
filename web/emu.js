@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Loupe emulator: the SMK-37 panel in the page. Every control sends its event to the worklet, which runs the
+// firmware core; the screen, LEDs and pad colours come back from it.
+'use strict';
+
+// buttons, in the firmware's order (src/loupe.h BTN_*): printed name, what Loupe does with it
+const BUTTONS = [
+  ['PAD BANK', 'pads: loops / play'], ['FADER BANK', 'faders 1-4 / 5-8'], ['◀', 'track / page'], ['▶', 'track / page'],
+  ['OCT −', 'octave'], ['OCT +', 'octave'], ['ARP', 'soon'], ['NOTE REPEAT', 'soon'], ['SCALE', 'undo · ⇧redo'],
+  ['CHORD', 'metronome · ⇧tap'], ['GLOBE', 'global'], ['BT', 'shift'], ['PATCH', 'presets · ⇧engine'],
+  ['PARA', 'sound pages'], ['FX', 'soon'], ['SEQ', 'loop page · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
+  ['SEQ ●', 'record / close · ⇧ovr/rpl'],
+];
+const LEFT = [4, 5, 2, 3, 0, 1];
+const RIGHT = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const BTN_PLAY = 16, BTN_REC = 17, BTN_BT = 11, BTN_CHORD = 9, BTN_OCTDN = 4, BTN_OCTUP = 5;
+
+let node = null, ctx = null;
+const send = (m) => { if (node) node.port.postMessage(m); };
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ buttons
+const btnEls = [];
+function makeButton(id, parent) {
+  const [name, what] = BUTTONS[id];
+  const el = document.createElement('div');
+  el.className = 'hbtn';
+  el.innerHTML = `<div class="cap">${name}</div><div class="led"></div><div class="what">${what}</div>`;
+  const cap = el.querySelector('.cap');
+  const down = (e) => { e.preventDefault(); cap.setPointerCapture?.(e.pointerId); el.classList.add('down'); send({ t: 'btn', id, d: 1 }); };
+  const up = () => { if (!el.classList.contains('down')) return; el.classList.remove('down'); send({ t: 'btn', id, d: 0 }); };
+  cap.addEventListener('pointerdown', down);
+  cap.addEventListener('pointerup', up);
+  cap.addEventListener('pointercancel', up);
+  parent.appendChild(el);
+  btnEls[id] = el;
+}
+LEFT.forEach((id) => makeButton(id, $('left-buttons')));
+RIGHT.forEach((id) => makeButton(id, $('right-buttons')));
+
+// -------------------------------------------------------------------- knobs
+const knobAngle = new Array(8).fill(0);
+for (let i = 0; i < 8; i++) {
+  const k = document.createElement('div');
+  k.className = 'knob';
+  k.innerHTML = `<div class="dial"></div><span>K${i + 1}</span>`;
+  const dial = k.querySelector('.dial');
+  let lastY = 0, acc = 0, dragging = false;
+  const turn = (d) => {
+    if (!d) return;
+    knobAngle[i] = (knobAngle[i] + d * 12) % 360;
+    dial.style.transform = `rotate(${knobAngle[i]}deg)`;
+    send({ t: 'enc', i, d });
+  };
+  k.addEventListener('pointerdown', (e) => { dragging = true; lastY = e.clientY; acc = 0; k.setPointerCapture(e.pointerId); e.preventDefault(); });
+  k.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    acc += lastY - e.clientY;
+    lastY = e.clientY;
+    const steps = Math.trunc(acc / 6);
+    if (steps) { acc -= steps * 6; turn(steps); }
+  });
+  const end = () => { dragging = false; };
+  k.addEventListener('pointerup', end);
+  k.addEventListener('pointercancel', end);
+  k.addEventListener('wheel', (e) => { e.preventDefault(); turn(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  $('knobs').appendChild(k);
+}
+
+// --------------------------------------------------------------------- pads
+const padEls = [];
+for (let i = 0; i < 16; i++) {
+  const p = document.createElement('div');
+  p.className = 'pad';
+  p.setAttribute('aria-label', `Pad ${i + 1}`);
+  const down = (e) => {
+    e.preventDefault();
+    p.setPointerCapture?.(e.pointerId);
+    p.classList.add('down');
+    const r = p.getBoundingClientRect();
+    const v = Math.max(30, Math.min(127, Math.round(127 - ((e.clientY - r.top) / r.height) * 70)));
+    send({ t: 'pad', i, v, d: 1 });
+  };
+  const up = () => { if (!p.classList.contains('down')) return; p.classList.remove('down'); send({ t: 'pad', i, v: 0, d: 0 }); };
+  p.addEventListener('pointerdown', down);
+  p.addEventListener('pointerup', up);
+  p.addEventListener('pointercancel', up);
+  p.addEventListener('pointermove', (e) => { if (p.classList.contains('down') && e.pressure > 0 && e.pointerType === 'pen') send({ t: 'press', i, v: Math.round(e.pressure * 127) }); });
+  $('pads').appendChild(p);
+  padEls.push(p);
+}
+
+// ------------------------------------------------------------------- faders
+for (let i = 0; i < 4; i++) {
+  const f = document.createElement('label');
+  f.className = 'fader';
+  f.innerHTML = `<input type="range" min="0" max="127" value="100" aria-label="Fader ${i + 1}"><span>F${i + 1}</span>`;
+  f.querySelector('input').addEventListener('input', (e) => send({ t: 'fader', i, v: +e.target.value }));
+  $('faders').appendChild(f);
+}
+
+// ------------------------------------------------------------------- wheels
+const pitch = $('pitch');
+pitch.addEventListener('input', () => send({ t: 'wheel', w: 0, v: +pitch.value }));
+const springBack = () => {
+  const step = () => {
+    const v = +pitch.value, d = 8192 - v;
+    if (Math.abs(d) < 200) { pitch.value = 8192; send({ t: 'wheel', w: 0, v: 8192 }); return; }
+    pitch.value = v + d * 0.35;
+    send({ t: 'wheel', w: 0, v: +pitch.value });
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+};
+pitch.addEventListener('pointerup', springBack);
+pitch.addEventListener('pointercancel', springBack);
+$('mod').addEventListener('input', (e) => send({ t: 'wheel', w: 1, v: +e.target.value }));
+
+// --------------------------------------------------------------------- keys
+const keyEls = [];
+(function buildKeys() {
+  const bed = $('keys');
+  const isBlack = (n) => [1, 3, 6, 8, 10].includes(n % 12);
+  const whites = [];
+  for (let i = 0; i < 37; i++) if (!isBlack(i)) whites.push(i);
+  const W = (1180 - 52 - 12) / whites.length;
+  let wi = 0;
+  const pointerKeys = new Map();
+  for (let i = 0; i < 37; i++) {
+    const el = document.createElement('div');
+    const black = isBlack(i);
+    el.className = 'key ' + (black ? 'black' : 'white');
+    if (black) {
+      el.style.left = `${6 + wi * W - W * 0.32}px`;
+      el.style.width = `${W * 0.64}px`;
+    } else {
+      el.style.left = `${6 + wi * W}px`;
+      el.style.width = `${W - 2}px`;
+      if (i % 12 === 0) el.innerHTML = `<span class="lbl">C${3 + i / 12}</span>`;
+      wi++;
+    }
+    el.dataset.i = i;
+    bed.appendChild(el);
+    keyEls[i] = el;
+  }
+  const velAt = (el, y) => { const r = el.getBoundingClientRect(); return Math.max(20, Math.min(127, Math.round(35 + ((y - r.top) / r.height) * 92))); };
+  const press = (pid, el, y) => {
+    const i = +el.dataset.i;
+    const prev = pointerKeys.get(pid);
+    if (prev === i) return;
+    if (prev !== undefined) keyUp(prev);
+    pointerKeys.set(pid, i);
+    keyDown(i, velAt(el, y));
+  };
+  bed.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.key');
+    if (!el) return;
+    e.preventDefault();
+    bed.setPointerCapture(e.pointerId);
+    press(e.pointerId, el, e.clientY);
+  });
+  bed.addEventListener('pointermove', (e) => {
+    if (!pointerKeys.has(e.pointerId)) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.key');
+    if (el) press(e.pointerId, el, e.clientY);
+  });
+  const release = (e) => {
+    const i = pointerKeys.get(e.pointerId);
+    if (i !== undefined) keyUp(i);
+    pointerKeys.delete(e.pointerId);
+  };
+  bed.addEventListener('pointerup', release);
+  bed.addEventListener('pointercancel', release);
+})();
+const keysDown = new Set();
+function keyDown(i, v) { if (keysDown.has(i)) return; keysDown.add(i); keyEls[i]?.classList.add('down'); send({ t: 'key', i, v, d: 1 }); }
+function keyUp(i) { if (!keysDown.has(i)) return; keysDown.delete(i); keyEls[i]?.classList.remove('down'); send({ t: 'key', i, v: 0, d: 0 }); }
+
+// -------------------------------------------------------- computer keyboard
+const NOTE_KEYS = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, ';': 16, "'": 17 };
+const BASE = 12;   // the A key plays the keybed's middle C (C4 at octave 0)
+const pressBtn = (id, d) => { btnEls[id]?.classList.toggle('down', !!d); send({ t: 'btn', id, d }); };
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k in NOTE_KEYS) { keyDown(BASE + NOTE_KEYS[k], 100); e.preventDefault(); return; }
+  if (e.key === 'Shift') { pressBtn(BTN_BT, 1); return; }
+  if (k === ' ') { pressBtn(BTN_PLAY, 1); e.preventDefault(); return; }
+  if (k === 'r') { pressBtn(BTN_REC, 1); return; }
+  if (k === 'm') { pressBtn(BTN_CHORD, 1); return; }
+  if (k === 'z') { pressBtn(BTN_OCTDN, 1); return; }
+  if (k === 'x') { pressBtn(BTN_OCTUP, 1); return; }
+  if (k >= '1' && k <= '8') { send({ t: 'pad', i: +k - 1, v: 100, d: 1 }); padEls[+k - 1].classList.add('down'); }
+});
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (k in NOTE_KEYS) { keyUp(BASE + NOTE_KEYS[k]); return; }
+  if (e.key === 'Shift') { pressBtn(BTN_BT, 0); return; }
+  if (k === ' ') { pressBtn(BTN_PLAY, 0); return; }
+  if (k === 'r') { pressBtn(BTN_REC, 0); return; }
+  if (k === 'm') { pressBtn(BTN_CHORD, 0); return; }
+  if (k === 'z') { pressBtn(BTN_OCTDN, 0); return; }
+  if (k === 'x') { pressBtn(BTN_OCTUP, 0); return; }
+  if (k >= '1' && k <= '8') { send({ t: 'pad', i: +k - 1, v: 0, d: 0 }); padEls[+k - 1].classList.remove('down'); }
+});
+window.addEventListener('blur', () => { [...keysDown].forEach(keyUp); pressBtn(BTN_BT, 0); });
+
+// ------------------------------------------------------------------- screen
+const canvas = $('screen');
+const g = canvas.getContext('2d');
+const img = g.createImageData(240, 240);
+function drawFrame(px) {
+  const d = img.data;
+  for (let i = 0, j = 0; i < px.length; i++, j += 4) {
+    const c = px[i];
+    d[j] = ((c >> 11) & 31) * 255 / 31;
+    d[j + 1] = ((c >> 5) & 63) * 255 / 63;
+    d[j + 2] = (c & 31) * 255 / 31;
+    d[j + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+function applyState(leds, pads) {
+  for (let i = 0; i < 18; i++) {
+    const led = btnEls[i]?.querySelector('.led');
+    if (!led) continue;
+    led.classList.toggle('on', !!leds[i]);
+    led.classList.toggle('green', i === BTN_PLAY);
+    led.classList.toggle('red', i === BTN_REC);
+  }
+  for (let i = 0; i < 16; i++) {
+    const c = pads[i];
+    padEls[i].style.background = c ? `rgb(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255})` : '#26272d';
+    padEls[i].style.boxShadow = c ? `0 0 14px rgba(${(c >> 16) & 255},${(c >> 8) & 255},${c & 255},.35)` : 'none';
+  }
+}
+
+// --------------------------------------------------------------------- MIDI
+$('midi-btn').addEventListener('click', async () => {
+  const status = $('midi-status');
+  if (!navigator.requestMIDIAccess) { status.textContent = 'This browser has no Web MIDI (use Chrome or Edge).'; return; }
+  try {
+    const access = await navigator.requestMIDIAccess({ sysex: false });
+    const hook = () => {
+      const names = [];
+      access.inputs.forEach((input) => { input.onmidimessage = onMidi; names.push(input.name); });
+      status.textContent = names.length ? 'Listening to: ' + names.join(', ') : 'No MIDI inputs found.';
+    };
+    access.onstatechange = hook;
+    hook();
+  } catch (err) {
+    status.textContent = 'MIDI was not allowed: ' + err.message;
+  }
+});
+function onMidi(e) {
+  const [st, d1 = 0, d2 = 0] = e.data;
+  const type = st & 0xf0, ch = st & 0x0f;
+  if ($('ch10-pads').checked && ch === 9 && (type === 0x90 || type === 0x80) && d1 >= 36 && d1 < 52) {
+    const on = type === 0x90 && d2 > 0;
+    send({ t: 'pad', i: d1 - 36, v: d2 || 0, d: on ? 1 : 0 });
+    return;
+  }
+  if (type >= 0x80 && type <= 0xe0) send({ t: 'midi', st, d1, d2 });
+}
+
+// ------------------------------------------------------------- start, scale
+function fit() {
+  const dev = $('device');
+  const s = Math.min(1, (window.innerWidth - 24) / 1180);
+  dev.style.transform = `scale(${s})`;
+  $('stage').style.height = `${dev.offsetHeight * s + 12}px`;
+}
+window.addEventListener('resize', fit);
+fit();
+
+$('start-btn').addEventListener('click', async () => {
+  const err = $('start-err');
+  try {
+    ctx = new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' });
+    await ctx.audioWorklet.addModule('worklet.js');
+    const wasm = await (await fetch('loupe.wasm')).arrayBuffer();
+    node = new AudioWorkletNode(ctx, 'loupe', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
+    node.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.t === 'frame') drawFrame(m.px);
+      else if (m.t === 'state') applyState(m.leds, m.pads);
+      else if (m.t === 'ready') send({ t: 'redraw' });
+      else if (m.t === 'error') err.textContent = m.msg;
+    };
+    node.connect(ctx.destination);
+    await ctx.resume();
+    $('start').classList.add('hidden');
+  } catch (e) {
+    err.textContent = 'Could not start: ' + e.message;
+  }
+});

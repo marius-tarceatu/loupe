@@ -1,0 +1,537 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Loupe: the screen (240 x 240). Drawn as a whole scene per band (gfx.c clips). Reads the app, the looper and the
+ * synth; changes nothing. Layout: the spec's "Screen and UI" section and its mockups. */
+#include "app.h"
+#include "looper.h"
+#include "synth.h"
+#include "gfx.h"
+#include "font_data.h"
+
+#define C_BG RGB(16, 16, 18)
+#define C_INK RGB(236, 236, 236)
+#define C_SOFT RGB(170, 170, 170)
+#define C_DIM RGB(85, 85, 85)
+#define C_MUTED RGB(120, 120, 120)
+#define C_ACC RGB(239, 159, 39)
+#define C_ACC_INK RGB(65, 36, 2)
+#define C_SEL RGB(35, 35, 39)
+#define C_LANE RGB(42, 42, 46)
+#define C_FOOT RGB(27, 27, 30)
+#define C_LINE RGB(42, 42, 44)
+#define C_REC RGB(226, 75, 74)
+#define C_REC_SOFT RGB(240, 149, 149)
+#define C_OD RGB(240, 128, 60)
+
+#define HDR_H 20
+#define FOOT_Y 220
+#define ROW_Y0 22
+#define ROW_H 24
+
+static uint16_t rgb565(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+static int blink(uint32_t period) { return (APP.now / (period / 2u)) & 1u; }
+
+static void scat(char *d, const char *s)
+{
+    while (*d)
+        d++;
+    while ((*d++ = *s++))
+        ;
+}
+
+/* ---------------------------------------------------------------- header --- */
+static void header_bar(const char *left, const char *right)
+{
+    gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
+    gfx_text(8, 0, &FONT_M, left, C_ACC_INK);
+    gfx_text_r(232, 0, &FONT_M, right, C_ACC_INK);
+}
+
+static void main_header(void)
+{
+    char b[24];
+    int bar, beat, playing = looper_bar_beat(&bar, &beat), x, i;
+    gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
+    if (LP.xport == XP_PLAYING)
+        gfx_tri_right(7, 4, 12, C_ACC_INK);
+    else if (LP.xport == XP_COUNTIN)
+        gfx_disc(12, 10, 5, blink(250) ? C_REC : C_ACC_INK);
+    else
+        gfx_fill(7, 5, 10, 10, C_ACC_INK);
+    fmt_int(b, LP.bpm10 / 10);
+    if (LP.bpm10 % 10) {
+        char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
+        scat(b, d);
+    }
+    scat(b, " BPM");
+    gfx_text(23, 0, &FONT_M, b, C_ACC_INK);
+    for (i = 0; i < 4; i++) {                     /* the beat dots */
+        int cx = 101 + i * 12;
+        if (playing && LP.xport == XP_PLAYING && beat == i + 1)
+            gfx_disc(cx, 10, 4, C_ACC_INK);
+        else if (playing && LP.xport == XP_COUNTIN && beat == i + 1)
+            gfx_disc(cx, 10, 4, C_REC);
+        else
+            gfx_ring(cx, 10, 4, 1, RGB(99, 56, 6));
+    }
+    x = 236;
+    if (playing && LP.xport == XP_PLAYING) {
+        fmt_int(b, bar);
+        {
+            char t[16] = "BAR ";
+            scat(t, b);
+            gfx_text_r(x, 0, &FONT_M, t, C_ACC_INK);
+            x -= gfx_text_w(&FONT_M, t) + 6;
+        }
+    } else if (LP.xport == XP_COUNTIN) {
+        gfx_text_r(x, 0, &FONT_M, "COUNT-IN", C_ACC_INK);
+        x -= gfx_text_w(&FONT_M, "COUNT-IN") + 6;
+    } else {
+        gfx_text_r(x, 0, &FONT_M, "STOP", C_ACC_INK);
+        x -= gfx_text_w(&FONT_M, "STOP") + 6;
+    }
+    if (LP.met_on) {                              /* the metronome badge */
+        int w = gfx_text_w(&FONT_S, "MET") + 8;
+        gfx_round(x - w, 3, w, 14, 3, C_ACC_INK);
+        gfx_text(x - w + 4, 2, &FONT_S, "MET", RGB(250, 199, 117));
+    }
+}
+
+/* ---------------------------------------------------------------- footer --- */
+static void footer_bar(void)
+{
+    char b[40], v[16];
+    int t = APP.sel;
+    const track_lp_t *tr = &LP.t[t];
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    fmt_int(b, t + 1);
+    {
+        int x = gfx_text(8, FOOT_Y + 1, &FONT_M, b, rgb565(TRACK_RGB[t]));
+        b[0] = 0;
+        scat(b, " ");
+        scat(b, TRACK_NAME[t]);
+        scat(b, " - ");
+        if (synth_engine(t) == ENG_DRUMS)
+            scat(b, synth_drum_name(t, APP.drum_slot));
+        else
+            scat(b, synth_preset_name(ENG_VA, synth_preset(t)));
+        gfx_text(x, FOOT_Y + 1, &FONT_M, b, C_INK);
+    }
+    {
+        int w = gfx_text_w(&FONT_S, tr->replace ? "RPL" : "OVR") + 10;
+        gfx_round(232 - w, FOOT_Y + 3, w, 15, 3, C_ACC);
+        gfx_text(232 - w + 5, FOOT_Y + 2, &FONT_S, tr->replace ? "RPL" : "OVR", C_ACC_INK);
+        b[0] = 0;
+        if (tr->q_on) {
+            scat(b, "Q ");
+            scat(b, QG_NAME[tr->q_grid]);
+        } else {
+            scat(b, "Q OFF");
+        }
+        (void)v;
+        gfx_text_r(232 - w - 8, FOOT_Y + 2, &FONT_S, b, C_SOFT);
+    }
+}
+
+/* ------------------------------------------------------------ track rows --- */
+static void lane(int x, int y, int w, int h, const track_lp_t *t, uint16_t col)
+{
+    int nb, unit, b, filled_to, gap = 1;
+    int32_t len, pos;
+    if (t->state == TS_ARMED) {
+        uint16_t c = blink(400) ? C_REC : C_LINE;
+        gfx_frame(x, y, w, h, 1, c);
+        return;
+    }
+    if (t->state == TS_REC) {                     /* the first take grows bar by bar */
+        int32_t el = LP.gtick - t->rec_start;
+        int32_t total = t->close_at != 0x7fffffff ? t->close_at - t->rec_start : 0;
+        int bars;
+        if (el < 0)
+            el = 0;
+        bars = total ? (total + LP_BAR - 1) / LP_BAR : el / LP_BAR + 1;
+        if (bars > LP_MAXBARS)
+            bars = LP_MAXBARS;
+        if (bars < 1)
+            bars = 1;
+        unit = LP_BAR;
+        if (total && total < LP_BAR) {
+            unit = LP_BEAT;
+            bars = total / LP_BEAT;
+        }
+        for (b = 0; b < bars; b++) {
+            int bx = x + b * (w + gap) / bars, bw = x + (b + 1) * (w + gap) / bars - gap - bx;
+            int32_t s = b * unit, f = el - s;
+            gfx_fill(bx, y, bw, h, C_LANE);
+            if (f > 0)
+                gfx_fill(bx, y, f >= unit ? bw : (int)(bw * f / unit), h, C_REC);
+        }
+        return;
+    }
+    if (!looper_has_loop(t)) {
+        int i;
+        for (i = 0; i < w; i += 4) {              /* dashed outline */
+            gfx_fill(x + i, y, 2, 1, RGB(58, 58, 62));
+            gfx_fill(x + i, y + h - 1, 2, 1, RGB(58, 58, 62));
+        }
+        gfx_fill(x, y, 1, h, RGB(58, 58, 62));
+        gfx_fill(x + w - 1, y, 1, h, RGB(58, 58, 62));
+        return;
+    }
+    len = t->len;
+    unit = len >= LP_BAR ? LP_BAR : LP_BEAT;
+    nb = (len + unit - 1) / unit;
+    pos = LP.xport == XP_PLAYING ? t->pos : 0;
+    if (t->state == TS_PLAY && t->od)
+        col = t->replace ? C_REC : C_OD;
+    if (t->muted)
+        col = gfx_mix(col, C_BG, 180);
+    filled_to = 0;
+    for (b = 0; b < nb; b++) {
+        int bx = x + b * (w + gap) / nb, bw = x + (b + 1) * (w + gap) / nb - gap - bx;
+        int32_t s = (int32_t)b * unit, e = s + unit > len ? len : s + unit;
+        gfx_fill(bx, y, bw, h, t->muted ? RGB(30, 30, 33) : C_LANE);
+        if (LP.xport == XP_PLAYING) {
+            if (pos >= e)
+                gfx_fill(bx, y, bw, h, col);
+            else if (pos > s)
+                gfx_fill(bx, y, (int)(bw * (pos - s) / (e - s)), h, col);
+        }
+        (void)filled_to;
+    }
+}
+
+static void track_row(int i)
+{
+    const track_lp_t *t = &LP.t[i];
+    int y = ROW_Y0 + i * ROW_H, sel = i == APP.sel, has = looper_has_loop(t) || t->state != TS_EMPTY;
+    uint16_t col = rgb565(TRACK_RGB[i]);
+    if (sel) {
+        gfx_fill(2, y, SCR_W - 4, ROW_H - 2, C_SEL);
+        gfx_frame(2, y, SCR_W - 4, ROW_H - 2, 1, C_ACC);
+    }
+    gfx_fill(6, y + 4, 4, ROW_H - 10, has ? col : RGB(51, 51, 51));
+    gfx_text(14, y + 3, &FONT_S, TRACK_NAME[i], has ? C_INK : C_DIM);
+    lane(52, y + 5, 138, ROW_H - 12, t, col);
+    if (t->q_on && looper_has_loop(t))
+        gfx_text(195, y + 3, &FONT_S, "Q", C_ACC);
+    if (t->full)
+        gfx_text(195, y + 3, &FONT_S, "!", C_REC);
+    if (t->state == TS_REC) {
+        int w = gfx_text_w(&FONT_S, "REC");
+        gfx_disc(232 - w - 5, y + 11, 3, C_REC_SOFT);
+        gfx_text_r(234, y + 3, &FONT_S, "REC", C_REC_SOFT);
+    } else if (t->state == TS_ARMED) {
+        if (blink(400))
+            gfx_text_r(234, y + 3, &FONT_S, "ARM", C_REC_SOFT);
+    } else if (t->state == TS_PLAY && t->od && looper_has_loop(t)) {
+        gfx_text_r(234, y + 3, &FONT_S, t->replace ? "RPL" : "OVR", t->replace ? C_REC_SOFT : C_OD);
+    } else if (looper_has_loop(t) && t->muted) {
+        gfx_text_r(234, y + 3, &FONT_S, "MUTE", C_MUTED);
+    } else if (looper_has_loop(t) && LP.xport == XP_PLAYING) {
+        gfx_tri_right(225, y + 6, 10, RGB(153, 153, 153));
+    }
+}
+
+/* --------------------------------------------------------------- overlays --- */
+static void popup(void)
+{
+    int x = 18, y = 128, w = SCR_W - 36, h = 72;
+    gfx_round(x, y, w, h, 6, RGB(28, 28, 32));
+    gfx_frame(x + 2, y, w - 4, h, 1, RGB(60, 60, 66));
+    gfx_text(x + 12, y + 4, &FONT_S, APP.pop_label, C_SOFT);
+    gfx_text(x + 12, y + 16, &FONT_L, APP.pop_value, C_ACC);
+    if (APP.pop_frac >= 0) {
+        gfx_fill(x + 12, y + h - 12, w - 24, 5, C_LANE);
+        gfx_fill(x + 12, y + h - 12, (w - 24) * lp_clamp(APP.pop_frac, 0, 256) / 256, 5, C_ACC);
+    }
+}
+
+static void toast_box(void)
+{
+    int w = gfx_text_w(&FONT_S, APP.toast) + 20, x = (SCR_W - w) / 2;
+    int y = APP.page == PG_MAIN ? 194 : FOOT_Y - 1;   /* on the pages: over the footer, clear of the knob labels */
+    gfx_round(x, y, w, 22, 5, RGB(44, 44, 50));
+    gfx_text_c(SCR_W / 2, y + 3, &FONT_S, APP.toast, C_ACC);
+}
+
+static void countin(void)
+{
+    int32_t b = LP.gtick >= 0 ? 0 : -((LP.gtick - LP_BEAT + 1) / LP_BEAT);   /* 4, 3, 2, 1 */
+    char s[2] = {(char)('0' + lp_clamp(b, 1, 4)), 0};
+    gfx_fill(0, HDR_H, SCR_W, FOOT_Y - HDR_H, C_BG);
+    gfx_text_c(SCR_W / 2, 52, &FONT_XL, s, C_ACC);
+    gfx_text_c(SCR_W / 2, 188, &FONT_M, "COUNT-IN", C_SOFT);
+}
+
+/* ------------------------------------------------------------- the pages --- */
+typedef struct {
+    const char *label;
+    char value[12];
+    int frac;                    /* 0..256, -1 = no bar */
+} cell_t;
+
+/* the knob page: a large readout of the last knob touched over eight columns, one per knob, left to right */
+static void knob_page(const char *title, const char *right, const cell_t *c, const char *big_label,
+                      const char *big_value, int big_frac, const char *nav_l, const char *nav_r, int dots, int dot)
+{
+    int i;
+    header_bar(title, right);
+    gfx_text(10, 24, &FONT_S, big_label, C_SOFT);
+    gfx_text(10, 38, &FONT_L, big_value, C_ACC);
+    {
+        char k[12] = "KNOB ";
+        char n[4];
+        fmt_int(n, APP.last_knob + 1);
+        scat(k, n);
+        gfx_text_r(230, 56, &FONT_S, k, C_MUTED);
+    }
+    if (big_frac >= 0) {
+        gfx_fill(10, 84, 220, 4, C_LANE);
+        gfx_fill(10, 84, 220 * lp_clamp(big_frac, 0, 256) / 256, 4, C_ACC);
+    }
+    gfx_fill(0, 94, SCR_W, 1, C_LINE);
+    for (i = 0; i < 8; i++) {
+        int x = 1 + i * 30, w = 28, act = i == APP.last_knob;
+        if (!c[i].label)
+            continue;
+        if (act) {
+            gfx_fill(x, 98, w, 116, C_SEL);
+            gfx_frame(x, 98, w, 116, 1, C_ACC);
+        }
+        gfx_text_c(x + w / 2, 100, &FONT_S, c[i].value, act ? C_ACC : C_SOFT);
+        if (c[i].frac >= 0) {
+            int bh = 74, fh = bh * lp_clamp(c[i].frac, 0, 256) / 256;
+            gfx_fill(x + 8, 118, 12, bh, C_LANE);
+            gfx_fill(x + 8, 118 + bh - fh, 12, fh, act ? C_ACC : RGB(138, 138, 144));
+        }
+        gfx_text_c(x + w / 2, 196, &FONT_S, c[i].label, act ? C_ACC : C_INK);
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_BG);
+    if (nav_l)
+        gfx_text(8, 222, &FONT_S, nav_l, C_MUTED);
+    if (nav_r)
+        gfx_text_r(232, 222, &FONT_S, nav_r, C_MUTED);
+    for (i = 0; i < dots; i++) {
+        int cx = SCR_W / 2 - (dots - 1) * 6 + i * 12;
+        if (i == dot)
+            gfx_disc(cx, 230, 3, C_ACC);
+        else
+            gfx_ring(cx, 230, 3, 1, C_MUTED);
+    }
+}
+
+static void sound_page(void)
+{
+    int t = APP.sel, n = APP.page == PG_SOUND ? APP.sound_page : 0, np = synth_npages(t), i;
+    const ppage_t *pg = synth_page(t, n);
+    cell_t c[8];
+    char title[24], right[16], num[4], nl[16], nr[16];
+    const pdesc_t *big;
+    for (i = 0; i < 8; i++) {
+        const pdesc_t *d = &pg->p[i];
+        c[i].label = d->label;
+        c[i].value[0] = 0;
+        c[i].frac = -1;
+        if (!d->label)
+            continue;
+        param_text(t, d->id, synth_param(t, d->id), c[i].value);
+        c[i].frac = d->max ? (synth_param(t, d->id) - d->min) * 256 / (d->max - d->min) : 0;
+    }
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - ");
+    scat(title, synth_engine_name(synth_engine(t)));
+    right[0] = 0;
+    scat(right, pg->title);
+    scat(right, " ");
+    fmt_int(num, n + 1);
+    scat(right, num);
+    scat(right, "/");
+    fmt_int(num, np);
+    scat(right, num);
+    big = pg->p[APP.last_knob].label ? &pg->p[APP.last_knob] : &pg->p[0];
+    {
+        char bv[16];
+        param_text(t, big->id, synth_param(t, big->id), bv);
+        nl[0] = nr[0] = 0;
+        if (np > 1) {
+            scat(nl, "< ");
+            scat(nl, synth_page(t, (n + np - 1) % np)->title);
+            scat(nr, synth_page(t, (n + 1) % np)->title);
+            scat(nr, " >");
+        }
+        knob_page(title, right, c, big->name, bv, big->max ? (synth_param(t, big->id) - big->min) * 256 / (big->max - big->min) : 0,
+                  np > 1 ? nl : 0, np > 1 ? nr : 0, np, n);
+    }
+}
+
+static void loop_page(void)
+{
+    int t = APP.sel, i;
+    const track_lp_t *tr = &LP.t[t];
+    cell_t c[8];
+    char title[24], num[8], big[16];
+    static const char *const names[4] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE"};
+    for (i = 0; i < 8; i++) {
+        c[i].label = 0;
+        c[i].value[0] = 0;
+        c[i].frac = -1;
+    }
+    c[0].label = "Q";
+    scat(c[0].value, tr->q_on ? "ON" : "OFF");
+    c[1].label = "GRID";
+    scat(c[1].value, QG_NAME[tr->q_grid]);
+    c[2].label = "STR";
+    fmt_int(c[2].value, tr->q_str);
+    scat(c[2].value, "%");
+    c[2].frac = tr->q_str * 256 / 100;
+    c[3].label = "MODE";
+    scat(c[3].value, tr->replace ? "RPL" : "OVR");
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - LOOP");
+    big[0] = 0;
+    {
+        int k = APP.last_knob < 4 ? APP.last_knob : 0;
+        if (k == 0)
+            scat(big, tr->q_on ? "ON" : "OFF");
+        else if (k == 1)
+            scat(big, QG_NAME[tr->q_grid]);
+        else if (k == 2)
+            scat(big, c[2].value);
+        else
+            scat(big, tr->replace ? "REPLACE" : "OVERDUB");
+        {
+            char right[20] = "";
+            if (looper_has_loop(tr)) {
+                if (tr->len >= LP_BAR) {
+                    fmt_int(num, looper_track_bars(tr));
+                    scat(right, num);
+                    scat(right, tr->len > LP_BAR ? " BARS" : " BAR");
+                } else {
+                    fmt_int(num, tr->len / LP_BEAT);
+                    scat(right, num);
+                    scat(right, tr->len > LP_BEAT ? " BEATS" : " BEAT");
+                }
+            } else {
+                scat(right, "EMPTY");
+            }
+            knob_page(title, right, c, names[k], big, k == 2 ? c[2].frac : -1, 0, 0, 0, 0);
+        }
+    }
+}
+
+static void global_page(void)
+{
+    cell_t c[8];
+    char big[16];
+    int i, k;
+    static const char *const names[6] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL", "MASTER LEVEL",
+                                         "CLOCK"};
+    static const char *const cq[3] = {"BEAT", "1/2 BAR", "BAR"};
+    static const char *const cqs[3] = {"BEAT", "1/2", "BAR"};
+    for (i = 0; i < 8; i++) {
+        c[i].label = 0;
+        c[i].value[0] = 0;
+        c[i].frac = -1;
+    }
+    c[0].label = "BPM";
+    fmt_int(c[0].value, LP.bpm10 / 10);
+    c[1].label = "CLOS";
+    scat(c[1].value, cqs[LP.close_q]);
+    c[2].label = "CNT";
+    scat(c[2].value, LP.countin ? "ON" : "OFF");
+    c[3].label = "CLIK";
+    fmt_int(c[3].value, APP.met_level * 100 / 127);
+    c[3].frac = APP.met_level * 2;
+    c[4].label = "MSTR";
+    fmt_int(c[4].value, APP.master * 100 / 127);
+    c[4].frac = APP.master * 2;
+    c[5].label = "CLK";
+    scat(c[5].value, "INT");
+    k = APP.last_knob < 6 ? APP.last_knob : 0;
+    big[0] = 0;
+    if (k == 0) {
+        fmt_int(big, LP.bpm10 / 10);
+        {
+            char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
+            scat(big, d);
+        }
+    } else if (k == 1) {
+        scat(big, cq[LP.close_q]);
+    } else if (k == 5) {
+        scat(big, "INTERNAL");
+    } else {
+        scat(big, c[k].value);
+        if (k >= 3)
+            scat(big, "%");
+    }
+    knob_page("GLOBAL", "LOUPE", c, names[k], big, c[k].frac, 0, 0, 0, 0);
+}
+
+static void patch_page(void)
+{
+    int t = APP.sel, e = synth_engine(t), i;
+    cell_t c[8];
+    char title[24], num[8];
+    for (i = 0; i < 8; i++) {
+        c[i].label = 0;
+        c[i].value[0] = 0;
+        c[i].frac = -1;
+    }
+    c[0].label = "PRST";
+    fmt_int(c[0].value, synth_preset(t) + 1);
+    c[0].frac = synth_npresets(e) > 1 ? synth_preset(t) * 256 / (synth_npresets(e) - 1) : 0;
+    c[1].label = "ENG";
+    scat(c[1].value, synth_engine_name(e));
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - PATCH");
+    knob_page(title, synth_engine_name(e), c, "PRESET", synth_preset_name(e, synth_preset(t)), c[0].frac, "< PREV",
+              "NEXT >", 0, 0);
+}
+
+static void fx_page(void)
+{
+    header_bar("FX", "COMING SOON");
+    gfx_text_c(SCR_W / 2, 96, &FONT_M, "REVERB AND DELAY", C_INK);
+    gfx_text_c(SCR_W / 2, 120, &FONT_S, "ARRIVE IN A LATER STEP", C_MUTED);
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_BG);
+}
+
+/* ----------------------------------------------------------------- draw --- */
+void ui_draw(void)
+{
+    int i;
+    gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
+    switch (APP.page) {
+    case PG_SOUND: sound_page(); break;
+    case PG_LOOP: loop_page(); break;
+    case PG_GLOBAL: global_page(); break;
+    case PG_PATCH: patch_page(); break;
+    case PG_FX: fx_page(); break;
+    default:
+        main_header();
+        for (i = 0; i < LP_NTRK; i++)
+            track_row(i);
+        footer_bar();
+        if (LP.xport == XP_COUNTIN)
+            countin();
+        if (APP.pop_until)
+            popup();
+        break;
+    }
+    if (APP.toast_until)
+        toast_box();
+}

@@ -20,3 +20,4 @@ jobs:
     with:
       build: ./build.sh
       packages: build/*.fwsc
+      test: ./tools/test.sh
