@@ -83,7 +83,9 @@ void looper_block(void);                         /* advance one block (LP_BLOCK 
 /* commands: audio context (app.c applies them from its queue) */
 void looper_play(void);
 void looper_stop(int at_bar_end);
-void looper_rec_button(int trk);                /* arm / start / close / overdub on/off, by the track's state */
+void looper_rec_button(int trk);                /* arm / start / close / overdub on/off, by the track's state;
+                                                 * starting one ends the others' recording (one take at a time) */
+void looper_end_recording(int trk);             /* cancel an armed take, close a first take, stop an overdub */
 void looper_live(int trk, int kind, int d1, int d2);   /* something played on the track: recorded if recording */
 void looper_undo(int trk);
 void looper_redo(int trk);

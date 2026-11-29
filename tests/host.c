@@ -221,6 +221,34 @@ int main(void)
         CHECK(looper_visible_count(&LP.t[0]) == before + 4, "redo brought it back");
     }
 
+    /* 3b. one take at a time: switching tracks while recording closes the take; arming another ends an overdub */
+    loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);  /* select track 5 */
+    run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + LP_BEAT);
+    loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);  /* arm it */
+    run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + LP_BEAT);
+    CHECK(LP.t[4].state == TS_REC, "track 5 records");
+    tap_key(5, 100, 100);
+    loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);  /* select track 6 while 5 records */
+    run_ms(10);
+    CHECK(LP.t[4].close_at != 0x7fffffff, "switching tracks closes track 5's take on the next bar");
+    run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + 10);
+    CHECK(LP.t[4].state == TS_PLAY && LP.t[4].len == LP_BAR, "track 5 closed as a one-bar loop");
+    loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);  /* select track 1 */
+    loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub on track 1 */
+    run_ms(10);
+    loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* select track 7 (ends the overdub) */
+    loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* and arm it */
+    run_ms(10);
+    {
+        int n = 0;
+        for (i = 0; i < LP_NTRK; i++)
+            n += looper_recording(&LP.t[i]) || LP.t[i].state == TS_ARMED;
+        CHECK(!LP.t[0].od && n == 1, "only one track records at a time");
+    }
+    loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);   /* undo: cancels the armed take on track 7 */
+    run_ms(10);
+    CHECK(LP.t[6].state == TS_EMPTY, "undo cancels an armed take");
+
     /* 4. a knob on the main view: the pop-up */
     loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
     loupe_encoder(0, -6);

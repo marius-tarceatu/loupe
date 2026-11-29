@@ -500,10 +500,38 @@ void looper_stop(int at_bar_end)
     LP.stop_at = (int32_t)0x80000000;
 }
 
+/* end whatever the track is recording: an armed take is cancelled, a first take closes on the next boundary
+ * (as its record button would), an overdub stops now */
+void looper_end_recording(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    if (t->state == TS_ARMED) {
+        reset_track(i);
+    } else if (t->state == TS_REC) {
+        if (t->close_at == OPEN)
+            looper_rec_button(i);
+    } else if (t->state == TS_PLAY && t->od) {
+        t->od = 0;
+        fresh_until[i] = (uint8_t)(t->wraps + 2);
+    }
+}
+
+/* one keyboard, one take: starting a recording on a track ends the others' */
+static void end_others(int i)
+{
+    int j;
+    for (j = 0; j < LP_NTRK; j++)
+        if (j != i)
+            looper_end_recording(j);
+}
+
 void looper_rec_button(int i)
 {
     track_lp_t *t = &LP.t[i];
     int32_t g = LP.gtick, q = quantum();
+    int starting = t->state == TS_EMPTY || (t->state == TS_PLAY && !t->od) || !looper_has_loop(t);
+    if (starting && t->state != TS_REC && t->state != TS_ARMED)
+        end_others(i);
     if (!looper_has_loop(t) && t->state == TS_PLAY)
         reset_track(i);                              /* everything undone: a new first take */
     if (LP.xport == XP_STOPPED) {

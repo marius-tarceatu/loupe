@@ -102,7 +102,8 @@ static void cat(char *d, const char *s, int max)
 /* ------------------------------------------------------- command queue --- */
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
-    OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_MASTER, OP_CLICK
+    OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_MASTER, OP_CLICK,
+    OP_ENDREC
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -163,6 +164,7 @@ static void run(const cmd_t *c)
     case OP_MODE: LP.t[t].replace = c->b; break;
     case OP_MASTER: synth_set_master(c->a); break;
     case OP_CLICK: synth_set_click_level(c->a); break;
+    case OP_ENDREC: looper_end_recording(t); break;
     default: break;
     }
 }
@@ -251,7 +253,13 @@ static const pdesc_t *knob_param(int k)
 
 static void select_track(int t)
 {
-    APP.sel = (uint8_t)lp_clamp(t, 0, LP_NTRK - 1);
+    t = lp_clamp(t, 0, LP_NTRK - 1);
+    if (t != APP.sel) {                          /* the spec: switching tracks closes the current recording */
+        const track_lp_t *cur = &LP.t[APP.sel];
+        if (cur->state == TS_ARMED || cur->state == TS_REC || (cur->state == TS_PLAY && cur->od))
+            push(OP_ENDREC, APP.sel, 0, 0);
+    }
+    APP.sel = (uint8_t)t;
     if (APP.sound_page >= synth_npages(APP.sel))
         APP.sound_page = 0;
     APP.dirty = 1;
