@@ -253,12 +253,13 @@ const noteName = (n) => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 1);
 let links = {};
 try { links = JSON.parse(localStorage.getItem('loupe-midi-links') || '{}') || {}; } catch (e) { links = {}; }
 const saveLinks = () => { try { localStorage.setItem('loupe-midi-links', JSON.stringify(links)); } catch (e) { /* private mode */ } };
-let learning = false, learnTarget = null;
+let learning = false, learnTarget = null, lastLinked = null;
 const ccState = {};
 
 function setLearning(on) {
   learning = on;
   learnTarget = null;
+  lastLinked = null;
   $('learn-btn').classList.toggle('on', on);
   $('learn-btn').textContent = on ? 'Done learning' : 'MIDI Learn';
   $('device').classList.toggle('learning', on);
@@ -368,14 +369,25 @@ function onMidi(e) {
   const key = keyOf(type, ch, d1);
   const isRelease = type === 0x80 || (type === 0x90 && d2 === 0);
   let note = '';
+  if (learning && key === lastLinked) return;  // the control just linked, still moving or being released
   if (learning && learnTarget && key && !isRelease) {
     for (const k of Object.keys(links)) if (links[k] === learnTarget) delete links[k];
     links[key] = learnTarget;
     saveLinks();
+    lastLinked = key;
     note = `  -> linked to ${targetName(learnTarget)}`;
     document.querySelector(`[data-learn="${learnTarget}"]`)?.classList.remove('target');
-    learnTarget = null;
-    $('learn-status').textContent = `Linked. Click another control, or press "Done learning". ${Object.keys(links).length} linked.`;
+    // the next control of the same kind is next: press the pads (or turn the knobs) in order
+    const [kind, n] = learnTarget.split(':');
+    const count = { pad: 16, knob: 8, fader: 4 }[kind] || 0;
+    const next = +n + 1 < count ? `${kind}:${+n + 1}` : null;
+    learnTarget = next;
+    if (next) {
+      document.querySelector(`[data-learn="${next}"]`)?.classList.add('target');
+      $('learn-status').textContent = `Linked. Now ${targetName(next)} (or click another control). ${Object.keys(links).length} linked.`;
+    } else {
+      $('learn-status').textContent = `Linked. Click another control, or press "Done learning". ${Object.keys(links).length} linked.`;
+    }
     log(describe(st, d1, d2) + note);
     return;
   }
