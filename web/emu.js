@@ -269,6 +269,12 @@ function setLearning(on) {
 }
 $('learn-btn').addEventListener('click', () => setLearning(!learning));
 $('unlearn-btn').addEventListener('click', () => { links = {}; saveLinks(); setLearning(false); });
+$('copy-log-btn').addEventListener('click', async () => {
+  const text = logLines.slice().reverse().join('\n');      // oldest first, as played
+  try { await navigator.clipboard.writeText(text); $('copy-log-btn').textContent = 'Copied'; }
+  catch (e) { $('copy-log-btn').textContent = 'Select the text below and copy it'; }
+  setTimeout(() => { $('copy-log-btn').textContent = 'Copy messages'; }, 2000);
+});
 for (const type of ['pointerdown', 'mousedown', 'click', 'touchstart']) {
   $('device').addEventListener(type, (e) => {
     if (!learning) return;
@@ -324,7 +330,7 @@ function act(target, key, type, v) {
 const logLines = [];
 function log(text) {
   logLines.unshift(text);
-  if (logLines.length > 40) logLines.pop();
+  if (logLines.length > 300) logLines.pop();
   $('midi-log').textContent = logLines.join('\n');
 }
 function describe(st, d1, d2) {
