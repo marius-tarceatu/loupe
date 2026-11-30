@@ -381,7 +381,7 @@ static void sound_page(void)
     if (synth_engine(t) == ENG_DRUMS)
         scat(title, n == 0 ? synth_drum_name(t, synth_edit_slot(t)) : synth_preset_name(ENG_DRUMS, synth_preset(t)));
     else
-        scat(title, synth_engine_name(synth_engine(t)));
+        scat(title, synth_preset_name(ENG_VA, synth_preset(t)));
     right[0] = 0;
     scat(right, pg->title);
     scat(right, " ");

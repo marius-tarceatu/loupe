@@ -204,6 +204,13 @@ static void pop(const char *label, const char *value, int frac)
     APP.dirty = 1;
 }
 
+/* 2 ^ (x / 65536) in Q16, 0 <= x < 9.5 octaves: the octaves a shift, the rest a quadratic (within 0.2 %) */
+static int32_t exp2_q16(int32_t x)
+{
+    int32_t f = x & 0xFFFF, m = 65536 + (((f >> 1) * (43025 + ((22511 * f) >> 16))) >> 15);
+    return m << (x >> 16);
+}
+
 void param_text(int p, int id, int v, char *out)
 {
     const ppage_t *pg;
@@ -251,10 +258,8 @@ void param_text(int p, int id, int v, char *out)
                 }
                 return;
             }
-            case PF_CUT: {                       /* 0..127 -> ~20 Hz .. 20 kHz, as the SVF's exponential map */
-                int32_t hz = 20, i;
-                for (i = 0; i < v; i++)
-                    hz = hz * 1057 / 1000 + 1;
+            case PF_CUT: {                       /* 0..127 -> 30 Hz .. 16 kHz, the SVF's exponential map */
+                int32_t hz = (30 * exp2_q16(v * 4675)) >> 16;   /* 2 ^ (v x log2(16000 / 30) / 127) */
                 if (hz >= 1000) {
                     fmt_tenths(out, hz / 100);
                     cat(out, "k", 12);
@@ -264,6 +269,34 @@ void param_text(int p, int id, int v, char *out)
                 }
                 return;
             }
+            case PF_HZ: {                        /* 0..127 -> 0.05 .. 30 Hz (the VA's LFO) */
+                int32_t mhz = (((50 * exp2_q16(v * 4762)) >> 6)) >> 10;   /* 2 ^ (v x log2(600) / 127) */
+                if (mhz < 1000) {                /* 0.05 .. 0.99: hundredths */
+                    scopy(out, "0.", 12);
+                    out[2] = (char)('0' + mhz / 100);
+                    out[3] = (char)('0' + mhz / 10 % 10);
+                    out[4] = 0;
+                } else if (mhz < 10000) {
+                    fmt_tenths(out, mhz / 100);
+                } else {
+                    fmt_int(out, (mhz + 500) / 1000);
+                }
+                cat(out, "Hz", 12);
+                return;
+            }
+            case PF_ST:                          /* whole semitones around VA_TUNE0 */
+                if (v > VA_TUNE0) {
+                    out[0] = '+';
+                    fmt_int(out + 1, v - VA_TUNE0);
+                } else {
+                    fmt_int(out, v - VA_TUNE0);
+                }
+                cat(out, "st", 12);
+                return;
+            case PF_CENT:                        /* the VA's detune curve: finer near 0 */
+                fmt_int(out, v * v * 50 / 16129);
+                cat(out, "ct", 12);
+                return;
             default: fmt_int(out, v); return;
             }
         }
@@ -540,7 +573,7 @@ static void edit_param(int k, int delta)
     if (!d) {
         return;
     }
-    step = d->fmt == PF_ENUM ? 1 : (delta > 1 || delta < -1) ? 2 : 1;
+    step = d->fmt == PF_ENUM || d->max - d->min < 64 ? 1 : (delta > 1 || delta < -1) ? 2 : 1;
     v = lp_clamp(synth_param(t, d->id) + delta * step, d->min, d->max);
     push(OP_PARAM, t, d->id, v);
     APP.last_knob = (uint8_t)k;

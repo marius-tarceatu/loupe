@@ -1,0 +1,573 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Loupe: the VA synth (included by synth.c after dsp.c, the parts and the time helpers).
+ *
+ * Per voice: two oscillators (saw, square with pulse width, triangle, sine), OSC 2 tuned in semitones and
+ * detuned in cents, hard sync of OSC 2 to OSC 1, noise, drive, a filter (12 or 24 dB low-pass, band-pass,
+ * high-pass) with resonance and its own ADSR, and the amp ADSR. Per part: an LFO (sine, triangle, saw, square,
+ * sample and hold) to pitch, OSC 2's pitch, the filter, the pulse width or the amp; unison (2 to 4 voices a note,
+ * detuned and spread across the stereo field); poly, mono or legato, with glide.
+ *
+ * Built on Felucca-Engines' DSP (MIT, third_party/felucca-engines): the band-limited oscillators (polyBLEP), the
+ * state-variable filter (A. Simper's trapezoidal SVF; band-pass and high-pass as ANALOG taps them), the soft clip
+ * and the tables. Hard sync: OSC 2 restarts where OSC 1 wraps, its step rounded with a polyBLEP of that step's
+ * height (half on the sample before, half on the one after) for any OSC 2 wave.
+ *
+ * Every parameter is 0..127 (the looper records them in a byte): VA_TUNE 0..48 (VA_TUNE0 = 0 semitones), the
+ * enums from 0. */
+
+static const char *const N_VWAVE[VW_COUNT] = {"SAW", "SQR", "TRI", "SIN"};
+static const char *const N_VFTYPE[VF_COUNT] = {"LP12", "LP24", "BP", "HP"};
+static const char *const N_VLSHAPE[VL_COUNT] = {"SINE", "TRI", "SAW", "SQUARE", "S&H"};
+static const char *const N_VLDEST[VD_COUNT] = {"PITCH", "OSC 2", "FILTER", "PW", "AMP"};
+static const char *const N_VUNI[4] = {"OFF", "2X", "3X", "4X"};
+static const char *const N_VMODE[VM_COUNT] = {"POLY", "MONO", "LEGATO"};
+static const char *const N_ONOFF[2] = {"OFF", "ON"};
+
+/* the four pages, as the spec has them: the knobs left to right */
+static const ppage_t PAGES_VA[4] = {
+    {"MAIN", {
+        {"CUT", "CUTOFF", VA_CUT, 0, 127, PF_CUT, 0},
+        {"RES", "RESONANCE", VA_RES, 0, 127, PF_PCT, 0},
+        {"ENV", "FILTER ENV", VA_FENV, 0, 127, PF_BIP, 0},
+        {"DRV", "DRIVE", VA_DRIVE, 0, 127, PF_PCT, 0},
+        {"ATK", "ATTACK", VA_ATK, 0, 127, PF_TIME, 0},
+        {"DEC", "DECAY", VA_DEC, 0, 127, PF_TIME, 0},
+        {"SUS", "SUSTAIN", VA_SUS, 0, 127, PF_PCT, 0},
+        {"REL", "RELEASE", VA_REL, 0, 127, PF_TIME, 0},
+    }},
+    {"OSC", {
+        {"OSC1", "OSC 1 WAVE", VA_W1, 0, VW_COUNT - 1, PF_ENUM, N_VWAVE},
+        {"OSC2", "OSC 2 WAVE", VA_W2, 0, VW_COUNT - 1, PF_ENUM, N_VWAVE},
+        {"TUNE", "OSC 2 TUNE", VA_TUNE, 0, 2 * VA_TUNE0, PF_ST, 0},
+        {"DTN", "DETUNE", VA_DETUNE, 0, 127, PF_CENT, 0},
+        {"MIX", "OSC 2 LEVEL", VA_MIX, 0, 127, PF_PCT, 0},
+        {"PW", "PULSE WIDTH", VA_PW, 0, 127, PF_PCT, 0},
+        {"NOIS", "NOISE", VA_NOISE, 0, 127, PF_PCT, 0},
+        {"SYNC", "HARD SYNC", VA_SYNC, 0, 1, PF_ENUM, N_ONOFF},
+    }},
+    {"FILTER", {
+        {"TYPE", "FILTER TYPE", VA_FTYPE, 0, VF_COUNT - 1, PF_ENUM, N_VFTYPE},
+        {"KEY", "KEY TRACK", VA_KTRK, 0, 127, PF_PCT, 0},
+        {"VEL", "VELOCITY", VA_VELF, 0, 127, PF_PCT, 0},
+        {"GLID", "GLIDE", VA_GLIDE, 0, 127, PF_TIME, 0},
+        {"F.A", "FILTER ATTACK", VA_FA, 0, 127, PF_TIME, 0},
+        {"F.D", "FILTER DECAY", VA_FD, 0, 127, PF_TIME, 0},
+        {"F.S", "FILTER SUSTAIN", VA_FS, 0, 127, PF_PCT, 0},
+        {"F.R", "FILTER RELEASE", VA_FR, 0, 127, PF_TIME, 0},
+    }},
+    {"LFO", {
+        {"RATE", "LFO RATE", VA_LRATE, 0, 127, PF_HZ, 0},
+        {"DPTH", "LFO DEPTH", VA_LDEPTH, 0, 127, PF_PCT, 0},
+        {"SHPE", "LFO SHAPE", VA_LSHAPE, 0, VL_COUNT - 1, PF_ENUM, N_VLSHAPE},
+        {"DEST", "LFO TARGET", VA_LDEST, 0, VD_COUNT - 1, PF_ENUM, N_VLDEST},
+        {"UNI", "UNISON", VA_UNISON, 0, 3, PF_ENUM, N_VUNI},
+        {"SPRD", "SPREAD", VA_SPREAD, 0, 127, PF_PCT, 0},
+        {"MODE", "VOICE MODE", VA_MODE, 0, VM_COUNT - 1, PF_ENUM, N_VMODE},
+        {"VOL", "VOLUME", VA_VOL, 0, 127, PF_PCT, 0},
+    }},
+};
+
+/* ---------------------------------------------------------------- presets --- */
+/* the values in page order (= the ids): MAIN, OSC, FILTER, LFO */
+typedef struct {
+    const char *name;
+    uint8_t v[VA_COUNT];
+} va_preset_t;
+
+static const va_preset_t VA_PRESETS[] = {
+    /*            CUT RES ENV DRV ATK DEC SUS REL   OSC1 OSC2 TUNE DTN MIX  PW NOIS SYNC
+     *            TYPE KEY VEL GLID F.A F.D F.S F.R  RATE DPTH SHPE DEST UNI SPRD MODE VOL */
+    {"FAT BASS", { 42,  30, 84, 25,  0, 45, 100, 14,   0,  1, 12,  8, 55,  0,  0, 0,
+                    1,  50, 45,  0,  0, 42, 15, 20,  93,  0, 0, 0, 0,  0, 1, 100}},
+    {"SUB BASS", { 64,   0, 64, 20,  2, 50, 115, 14,   3,  2, 24,  0, 30,  0,  0, 0,
+                    0,  30, 20,  0,  0, 50, 100, 20, 93,  0, 0, 0, 0,  0, 1,  80}},
+    {"ACID",     { 36, 108, 100, 45, 0, 40,  80, 12,   0,  0, 24,  0,  0,  0,  0, 0,
+                    1,  40, 70, 22,  0, 36,  0, 14,  93,  0, 0, 0, 0,  0, 2,  78}},
+    {"PLUCK BASS", { 38, 45, 100, 15, 0, 52,  0, 22,   1,  0, 24,  6, 45, 25,  0, 0,
+                    1,  64, 60,  0,  0, 34,  0, 22,  93,  0, 0, 0, 0,  0, 1, 120}},
+    {"WOBBLE",   { 40,  75, 64, 55,  0, 60, 120, 18,   0,  1, 12, 10, 50,  0,  0, 0,
+                    1,  30,  0, 10,  0, 60, 100, 20, 73, 75, 0, 2, 0,  0, 1,  80}},
+    {"SAW LEAD", { 82,  28, 76, 20,  2, 60, 110, 30,   0,  0, 24, 22, 64,  0,  0, 0,
+                    0,  64, 30, 28,  0, 55, 70, 30,  93,  0, 0, 0, 1, 45, 2,  85}},
+    {"SYNC LEAD", { 96, 20, 70, 30,  0, 60, 105, 28,   0,  0, 36,  0, 105, 0,  0, 1,
+                    0,  64, 20, 20,  0, 50, 80, 28,  40, 80, 1, 1, 0,  0, 2,  72}},
+    {"HYPER LEAD", { 100, 10, 64, 10, 4, 70, 115, 45,  0,  0, 36, 14, 45,  0,  0, 0,
+                    0,  40, 20, 15,  0, 60, 100, 40, 93,  0, 0, 0, 3, 90, 2,  76}},
+    {"SOFT PAD", { 62,  12, 72,  0, 75, 90, 110, 92,   0,  0, 24, 16, 64,  0,  4, 0,
+                    0,  40, 10,  0, 85, 90, 100, 90, 36, 20, 1, 2, 1, 60, 0,  90}},
+    {"WARM PAD", { 70,  10, 64,  0, 70, 80, 115, 85,   1,  1, 24, 10, 60, 30,  0, 0,
+                    0,  40, 15,  0, 70, 80, 110, 85, 45, 70, 1, 3, 0,  0, 0,  85}},
+    {"STRINGS",  { 84,   5, 66,  0, 60, 80, 118, 80,   0,  0, 24, 24, 64,  0,  0, 0,
+                    0,  50, 15,  0, 60, 80, 115, 80, 92, 10, 0, 0, 1, 70, 0, 100}},
+    {"SOFT KEYS", { 88,  5, 76,  0,  1, 80,  35, 52,   3,  2, 36,  6, 30,  0,  0, 0,
+                    0,  64, 50,  0,  0, 65, 40, 50,  80,  0, 0, 4, 0,  0, 0,  80}},
+    {"PLUCK",    { 48,  30, 106, 0,  0, 70,   0, 45,   0,  1, 24,  8, 50, 12,  0, 0,
+                    0,  64, 55,  0,  0, 44,  0, 40,  93,  0, 0, 0, 0,  0, 0, 110}},
+    {"GLASS",    { 110,  0, 64,  0,  0, 90,   0, 80,   3,  3, 48, 28, 40,  0,  0, 0,
+                    0,  30, 20,  0,  0, 80,  0, 80,  70,  0, 0, 0, 1, 50, 0,  75}},
+    {"BRASS",    { 46,  15, 96, 10, 22, 70,  95, 35,   0,  0, 24, 12, 64,  0,  0, 0,
+                    1,  64, 40,  0, 26, 62, 55, 35,  92,  8, 0, 0, 1, 35, 0,  85}},
+    {"CHORD STAB", { 66, 35, 90, 15,  0, 48,  0, 28,   0,  0, 31,  8, 55,  0,  0, 0,
+                    0,  50, 40,  0,  0, 40,  0, 28,  93,  0, 0, 0, 0,  0, 0, 100}},
+};
+enum { VA_NPRESET = (int)(sizeof VA_PRESETS / sizeof VA_PRESETS[0]) };
+enum { VP_FAT_BASS = 0, VP_SAW_LEAD = 5, VP_SOFT_PAD = 8, VP_STRINGS = 10, VP_SOFT_KEYS = 11, VP_PLUCK = 12 };
+
+/* ------------------------------------------------------------------ state --- */
+typedef struct {
+    uint8_t note, vel, gate, active;
+    uint8_t stage, fstage;       /* the amp and the filter envelope: 0 off, 1 attack, 2 decay / sustain, 3 release */
+    uint8_t uni, nuni;           /* the voice's place in its unison group, the group's size */
+    uint8_t skip;                /* sync just restarted OSC 2: its own edge at 0 is not there this sample */
+    int32_t env, fenv;           /* Q24 */
+    int32_t pitch, pcur;         /* the note, and where the glide is: 1/16 semitone << 8 */
+    uint32_t ph1, ph2;
+    int32_t ic1, ic2, ic3, ic4;  /* the filter's state (LP24: ic3, ic4 its first stage) */
+    int32_t nst, pend;           /* the noise; the second half of a sync step, for the next sample */
+    int32_t amp;                 /* the amplitude at the end of the last block, Q15 */
+    uint32_t age;
+} va_voice_t;
+
+typedef struct {
+    va_voice_t v[NVOICE];
+    uint32_t lph;                /* the LFO's phase, its value this block (Q15), the held S&H value */
+    int32_t lfo, sh, seed;
+    int32_t last;                /* the last note played (where a poly glide starts), 1/16 semitone << 8; -1 none */
+    int32_t dcx[2], dcy[2];      /* the DC blocker (a synced saw leans to one side), left and right */
+    uint8_t held[12], nheld;     /* mono: the keys held, the latest last */
+} va_part_t;
+
+static va_part_t vpart[NPART];
+static uint32_t va_age;
+
+/* unison: where each voice of a group sits (Q12, -1 .. 1: detune and pan), and the group's gain (1 / sqrt n) */
+static const int16_t UPOS[4][4] = {{0}, {-4096, 4096}, {-4096, 0, 4096}, {-4096, -1365, 1365, 4096}};
+static const int16_t UGAIN[4] = {32767, 23170, 18919, 16384};
+
+static void va_reset(int p)
+{
+    lp_memset(&vpart[p], 0, sizeof vpart[p]);
+    vpart[p].last = -1;
+    vpart[p].seed = (int32_t)(0x2545F491u + (uint32_t)p * 0x9E3779B9u);
+}
+
+static int va_unison(int p) { return 1 + lp_clamp(trk[p].p[VA_UNISON], 0, 3); }
+
+/* ------------------------------------------------------------------ notes --- */
+/* start (or restart) a voice; from: the pitch its glide starts at (-1 none). A voice still sounding goes on from
+ * where its envelopes are (no click); a silent one starts clean */
+static void va_voice_on(int p, va_voice_t *v, int note, int vel, int32_t from, int uni, int nuni)
+{
+    int sounding = v->active && v->stage != 0;
+    v->note = (uint8_t)note;
+    v->vel = (uint8_t)vel;
+    v->gate = 1;
+    v->pitch = note << 12;
+    v->pcur = trk[p].p[VA_GLIDE] && from >= 0 ? from : v->pitch;
+    v->uni = (uint8_t)uni;
+    v->nuni = (uint8_t)nuni;
+    v->stage = v->fstage = 1;
+    v->age = ++va_age;
+    if (!sounding) {
+        v->env = v->fenv = v->amp = 0;
+        v->ic1 = v->ic2 = v->ic3 = v->ic4 = 0;
+        v->pend = 0;
+        v->skip = 0;
+        v->ph1 = nuni > 1 ? noise32(&vpart[p].seed) : 0;     /* unison voices start apart, a single one in phase */
+        v->ph2 = v->ph1 + 0x40000000u;
+        if (!v->nst)
+            v->nst = (int32_t)(0x1234567u + v->age * 2654435761u);
+    }
+    v->active = 1;
+}
+
+static void held_remove(va_part_t *vp, int note)
+{
+    int i, j = 0;
+    for (i = 0; i < vp->nheld; i++)
+        if (vp->held[i] != note)
+            vp->held[j++] = vp->held[i];
+    vp->nheld = (uint8_t)j;
+}
+
+static void held_push(va_part_t *vp, int note)
+{
+    held_remove(vp, note);
+    if (vp->nheld == sizeof vp->held) {          /* full: the oldest goes */
+        lp_memcpy(vp->held, vp->held + 1, sizeof vp->held - 1);
+        vp->nheld--;
+    }
+    vp->held[vp->nheld++] = (uint8_t)note;
+}
+
+/* poly: a group of `unison` voices a note; the same note again takes its group, then a free group, then the
+ * group released longest ago, then the oldest */
+static void va_poly_on(int p, int note, int vel)
+{
+    va_part_t *vp = &vpart[p];
+    int u = va_unison(p), ng = NVOICE / u, g, k, best = -1;
+    for (g = 0; g < ng && best < 0; g++)
+        if (vp->v[g * u].active && vp->v[g * u].note == note && vp->v[g * u].nuni == u)
+            best = g;
+    for (g = 0; g < ng && best < 0; g++) {
+        int busy = 0;
+        for (k = 0; k < u; k++)
+            busy |= vp->v[g * u + k].active;
+        if (!busy)
+            best = g;
+    }
+    if (best < 0) {
+        int brel = 0;
+        uint32_t bage = 0;
+        for (g = 0; g < ng; g++) {
+            int rel = 1;
+            uint32_t age = 0;
+            for (k = 0; k < u; k++) {
+                const va_voice_t *v = &vp->v[g * u + k];
+                if (v->active && v->gate)
+                    rel = 0;
+                if (v->age > age)
+                    age = v->age;
+            }
+            if (best < 0 || (rel && !brel) || (rel == brel && age < bage)) {
+                best = g;
+                brel = rel;
+                bage = age;
+            }
+        }
+    }
+    for (k = 0; k < u; k++) {
+        va_voice_t *v = &vp->v[best * u + k];
+        va_voice_on(p, v, note, vel, v->active ? v->pcur : vp->last, k, u);
+    }
+    vp->last = note << 12;
+}
+
+/* mono and legato: one group, the latest key held sounds. MONO starts the envelopes again on every key, LEGATO
+ * only when no other key is held */
+static void va_mono_on(int p, int note, int vel)
+{
+    va_part_t *vp = &vpart[p];
+    int u = va_unison(p), k;
+    int legato = trk[p].p[VA_MODE] == VM_LEGATO && vp->nheld > 0 && vp->v[0].active && vp->v[0].gate;
+    held_push(vp, note);
+    for (k = 0; k < u; k++) {
+        va_voice_t *v = &vp->v[k];
+        if (legato && v->active && v->gate && v->nuni == u) {
+            v->note = (uint8_t)note;
+            v->pitch = note << 12;
+            if (!trk[p].p[VA_GLIDE])
+                v->pcur = v->pitch;
+        } else {
+            va_voice_on(p, v, note, vel, v->active ? v->pcur : vp->last, k, u);
+        }
+    }
+    vp->last = note << 12;
+}
+
+static void va_note_off(int p, int note)
+{
+    va_part_t *vp = &vpart[p];
+    int k;
+    if (trk[p].p[VA_MODE] != VM_POLY) {
+        int top = vp->nheld && vp->held[vp->nheld - 1] == note;
+        held_remove(vp, note);
+        if (top && vp->nheld) {                  /* back to the key still held: the pitch moves, the envelopes go on */
+            int n = vp->held[vp->nheld - 1];
+            for (k = 0; k < NVOICE; k++) {
+                va_voice_t *v = &vp->v[k];
+                if (v->active && v->gate && v->note == note) {
+                    v->note = (uint8_t)n;
+                    v->pitch = n << 12;
+                    if (!trk[p].p[VA_GLIDE])
+                        v->pcur = v->pitch;
+                }
+            }
+            vp->last = n << 12;
+            return;
+        }
+    }
+    for (k = 0; k < NVOICE; k++) {
+        va_voice_t *v = &vp->v[k];
+        if (v->active && v->gate && v->note == note) {
+            v->gate = 0;
+            v->stage = 3;
+            v->fstage = 3;
+        }
+    }
+}
+
+static void va_note(int p, int note, int vel, int on)
+{
+    note = lp_clamp(note, 0, 127);
+    if (!on)
+        va_note_off(p, note);
+    else if (trk[p].p[VA_MODE] == VM_POLY)
+        va_poly_on(p, note, vel);
+    else
+        va_mono_on(p, note, vel);
+}
+
+static void va_all_off(int p)
+{
+    int k;
+    for (k = 0; k < NVOICE; k++) {
+        va_voice_t *v = &vpart[p].v[k];
+        if (v->active) {
+            v->gate = 0;
+            v->stage = 3;
+            v->fstage = 3;
+        }
+    }
+    vpart[p].nheld = 0;
+}
+
+static int va_voices(int p)
+{
+    int k, n = 0;
+    for (k = 0; k < NVOICE; k++)
+        n += vpart[p].v[k].active;
+    return n;
+}
+
+/* ------------------------------------------------------------- envelopes --- */
+/* an ADSR at the block rate: a linear attack, exponential decay and release (the time is to 1/8). Returns Q15 */
+static int32_t adsr_tick(uint8_t *st, int32_t *e, int32_t a, int32_t d, int32_t s, int32_t r)
+{
+    int32_t sus = s * 132104;                    /* 127 -> 1 << 24 */
+    switch (*st) {
+    case 1:
+        *e += (1 << 24) / blocks_of_ms(time_ms(a));
+        if (*e >= 1 << 24) {
+            *e = 1 << 24;
+            *st = 2;
+        }
+        break;
+    case 2:
+        *e = sus + (int32_t)(((int64_t)(*e - sus) * half_life_k(blocks_of_ms(time_ms(d)) / 3 + 1)) >> 16);
+        break;
+    case 3:
+        *e = (int32_t)(((int64_t)*e * half_life_k(blocks_of_ms(time_ms(r)) / 3 + 1)) >> 16);
+        if (*e < (1 << 24) / 4000) {             /* -72 dB: done */
+            *e = 0;
+            *st = 0;
+        }
+        break;
+    default:
+        break;
+    }
+    return *e >> 9;
+}
+
+/* ------------------------------------------------------------------ sound --- */
+typedef struct {                 /* a voice's block: what the sample loop needs */
+    uint32_t inc1, inc2, pw;
+    int32_t m1, m2, nz, drv, fk;
+    uint32_t w1, w2, sync, ft;
+    tsvf_t c1, c2;               /* c1: LP24's first stage */
+    int32_t a0, a1, gl, gr;      /* the amplitude ramp (Q15), the pan gains (Q13) */
+} va_blk_t;
+
+/* an oscillator; edge0 = 0 leaves out the band-limiting of its edge at phase 0 (sync has just made that step) */
+static inline int32_t va_osc(uint32_t w, uint32_t ph, uint32_t inc, uint32_t pw, uint32_t edge0)
+{
+    switch (w) {
+    case VW_SQR: return ((edge0 ? osc_saw(ph, inc) : (int32_t)(ph >> 16) - 32768) - osc_saw(ph + pw, inc)) >> 1;
+    case VW_TRI: return osc_tri(ph);
+    case VW_SIN: return osc_sine(ph);
+    default: return edge0 ? osc_saw(ph, inc) : (int32_t)(ph >> 16) - 32768;
+    }
+}
+
+/* the same wave without band-limiting: the height of a sync step */
+static inline int32_t va_naive(uint32_t w, uint32_t ph, uint32_t pw)
+{
+    switch (w) {
+    case VW_SQR: return ((int32_t)(ph >> 16) - (int32_t)((ph + pw) >> 16)) >> 1;
+    case VW_TRI: return osc_tri(ph);
+    case VW_SIN: return osc_sine(ph);
+    default: return (int32_t)(ph >> 16) - 32768;
+    }
+}
+
+/* the SVF's band-pass (1) or high-pass (2) output (Felucca-Engines ANALOG's analog_tap): k the damping, Q12 */
+static inline int32_t va_tap(const tsvf_t *c, int32_t k, int32_t in, int32_t *ic1, int32_t *ic2, uint32_t ft)
+{
+    int32_t v3 = in - *ic2;
+    int32_t v1 = (c->a1 * *ic1 + c->a2 * v3) >> 13;
+    int32_t v2 = *ic2 + ((c->a2 * *ic1 + c->a3 * v3) >> 13);
+    *ic1 = clamp(2 * v1 - *ic1, -150000, 150000);
+    *ic2 = clamp(2 * v2 - *ic2, -150000, 150000);
+    return ft == 1u ? v1 : in - ((k * v1) >> 12) - v2;
+}
+
+static void va_voice_run(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *R)
+{
+    uint32_t ph1 = v->ph1, ph2 = v->ph2, skip = v->skip, i;
+    int32_t ic1 = v->ic1, ic2 = v->ic2, ic3 = v->ic3, ic4 = v->ic4, nst = v->nst, pend = v->pend;
+    for (i = 0; i < LP_BLOCK; i++) {
+        int32_t a = va_osc(b->w1, ph1, b->inc1, b->pw, 1);
+        int32_t o2 = va_osc(b->w2, ph2, b->inc2, b->pw, !skip) + pend, s, y, amp, o;
+        skip = 0;
+        pend = 0;
+        if (b->sync && ph1 > 0xFFFFFFFFu - b->inc1) {   /* OSC 1 wraps before the next sample: OSC 2 restarts there */
+            int32_t tau = (int32_t)((0u - ph1) / ((b->inc1 >> 15) | 1u)), h;   /* how far into the step, Q15 */
+            uint32_t u;
+            if (tau > 32767)
+                tau = 32767;
+            u = 32768u - (uint32_t)tau;
+            h = (va_naive(b->w2, 0, b->pw) - va_naive(b->w2, ph2 + (b->inc2 >> 15) * (uint32_t)tau, b->pw)) >> 1;
+            o2 += (h * (int32_t)((u * u) >> 15)) >> 15;          /* the step's first half, before it */
+            pend = -((h * ((tau * tau) >> 15)) >> 15);             /* its second half, the sample after */
+            ph2 = (b->inc2 >> 15) * u;
+            skip = 1;
+        } else {
+            ph2 += b->inc2;
+        }
+        ph1 += b->inc1;
+        s = mulq15(a, b->m1) + mulq15(o2, b->m2);
+        if (b->nz)
+            s += mulq15((int32_t)(noise32(&nst) >> 17) - 16384, b->nz);
+        if (b->drv)
+            s = softclip(((s >> 2) * ((32768 + b->drv * 512) >> 2)) >> 11);   /* 1x .. 3x into a soft clip */
+        switch (b->ft) {
+        case VF_LP24: y = tsvf_lp(&b->c2, tsvf_lp(&b->c1, s >> 1, &ic3, &ic4), &ic1, &ic2); break;
+        case VF_BP: y = va_tap(&b->c2, b->fk, s >> 1, &ic1, &ic2, 1); break;
+        case VF_HP: y = va_tap(&b->c2, b->fk, s >> 1, &ic1, &ic2, 2); break;
+        default: y = tsvf_lp(&b->c2, s >> 1, &ic1, &ic2); break;
+        }
+        y = soft_knee(y, 16000) * 2;             /* linear to half scale, then only resonant peaks saturate */
+        amp = b->a0 + (((b->a1 - b->a0) * (int32_t)i) >> 5);
+        o = mulq15(mulq15(y, amp), VOICE_FS) * 2;
+        L[i] += (o * b->gl) >> 13;
+        R[i] += (o * b->gr) >> 13;
+    }
+    v->ph1 = ph1;
+    v->ph2 = ph2;
+    v->skip = (uint8_t)skip;
+    v->ic1 = ic1;
+    v->ic2 = ic2;
+    v->ic3 = ic3;
+    v->ic4 = ic4;
+    v->nst = nst;
+    v->pend = pend;
+}
+
+/* the part's LFO, once a block: 0..127 -> 0.05 .. 30 Hz (the pitch table, 2^-8 of MIDI notes 7.8 .. 118.5) */
+static void va_lfo(int p)
+{
+    va_part_t *vp = &vpart[p];
+    const int16_t *pp = trk[p].p;
+    uint32_t old = vp->lph;
+    vp->lph += pitch_inc((uint32_t)(124 + pp[VA_LRATE] * 1772 / 127)) >> 3;   /* /256 a sample, x32 a block */
+    if (vp->lph < old)
+        vp->sh = (int32_t)(noise32(&vp->seed) >> 16) - 32768;
+    switch (pp[VA_LSHAPE]) {
+    case VL_TRI: vp->lfo = osc_tri(vp->lph); break;
+    case VL_SAW: vp->lfo = 32767 - (int32_t)(vp->lph >> 16); break;
+    case VL_SQR: vp->lfo = vp->lph < 0x80000000u ? 32767 : -32767; break;
+    case VL_SH: vp->lfo = vp->sh; break;
+    default: vp->lfo = sine_i(vp->lph); break;
+    }
+}
+
+static void va_render(int p, int32_t *L, int32_t *R)
+{
+    const int16_t *pp = trk[p].p;
+    const part_t *pt = &part[p];
+    va_part_t *vp = &vpart[p];
+    va_blk_t b;
+    int32_t depth, dest, lpitch = 0, lcut = 0, lamp = 32767, pw16, dct, maxct, gk, cut0, k;
+    va_lfo(p);
+    depth = lp_clamp(pp[VA_LDEPTH] + pt->mod * 32 / 127, 0, 127);   /* the mod wheel brings in more of the LFO */
+    dest = pp[VA_LDEST];
+    if (dest == VD_PITCH || dest == VD_OSC2)
+        lpitch = (vp->lfo * (depth * depth * 192 / 16129)) >> 15;  /* up to an octave, 1/16 semitone */
+    else if (dest == VD_FILTER)
+        lcut = (vp->lfo * depth * 113) >> 15;                      /* up to 4 octaves of cutoff */
+    else if (dest == VD_AMP)
+        lamp = 32767 - (((depth * 258) * ((vp->lfo + 32768) >> 1)) >> 15);
+    pw16 = 0x8000 + pp[VA_PW] * 0xE0;                              /* 50 % .. ~7 % */
+    if (dest == VD_PW)
+        pw16 += ((vp->lfo * depth) >> 15) * 0xC0;
+    b.pw = (uint32_t)lp_clamp(pw16, 0x0A00, 0xF600) << 16;
+    b.w1 = (uint32_t)pp[VA_W1];
+    b.w2 = (uint32_t)pp[VA_W2];
+    b.sync = (uint32_t)pp[VA_SYNC];
+    b.ft = (uint32_t)pp[VA_FTYPE];
+    b.m2 = pp[VA_MIX] * 258;
+    b.m1 = 32767 - b.m2;
+    b.nz = pp[VA_NOISE] * 200;
+    b.drv = pp[VA_DRIVE];
+    b.fk = 8192 - pp[VA_RES] * 7600 / 127;
+    dct = pp[VA_DETUNE] * pp[VA_DETUNE] * 50 / 16129;             /* cents */
+    maxct = pp[VA_SPREAD] * 30 / 127;                             /* unison: the outer voices +- this many cents */
+    gk = half_life_k(blocks_of_ms(time_ms(pp[VA_GLIDE])) / 3 + 1);
+    cut0 = (pp[VA_CUT] << 8) + pt->press * 48 + lcut;
+    for (k = 0; k < NVOICE; k++) {
+        va_voice_t *v = &vp->v[k];
+        int32_t a, fe, p16, uct, pos, cut, pan;
+        uint32_t ang;
+        if (!v->active)
+            continue;
+        a = adsr_tick(&v->stage, &v->env, pp[VA_ATK], pp[VA_DEC], pp[VA_SUS], pp[VA_REL]);
+        if (!v->stage || (v->stage == 2 && !pp[VA_SUS] && v->env < (1 << 24) / 4000)) {
+            v->active = 0;                       /* released, or decayed away with no sustain */
+            v->stage = 0;
+            v->amp = 0;
+            continue;
+        }
+        fe = adsr_tick(&v->fstage, &v->fenv, pp[VA_FA], pp[VA_FD], pp[VA_FS], pp[VA_FR]);
+        if (v->pcur != v->pitch) {               /* glide */
+            int32_t d = v->pitch - v->pcur;
+            if (!pp[VA_GLIDE] || (d < 16 && d > -16))
+                v->pcur = v->pitch;
+            else                                 /* rounded away from 0: the tail arrives */
+                v->pcur += (int32_t)(((int64_t)d * (65536 - gk) + (d > 0 ? 65535 : -65535)) >> 16);
+        }
+        p16 = (v->pcur >> 8) + pt->bend16;
+        pos = UPOS[(v->nuni - 1) & 3][v->uni & 3];
+        uct = (pos * maxct) >> 12;
+        b.inc1 = cents_inc(p16 + (dest == VD_PITCH ? lpitch : 0), uct, 0);
+        b.inc2 = cents_inc(p16 + lpitch + (pp[VA_TUNE] - VA_TUNE0) * 16, uct + dct, 0);   /* lpitch: PITCH or OSC 2 */
+        cut = cut0 + (((pp[VA_FENV] - 64) * fe) >> 15) * 512                  /* the filter envelope: +- 9 octaves */
+            + ((v->pcur >> 8) - 60 * 16) * pp[VA_KTRK] * 187 / 1270             /* key track: 100 % follows the note */
+            + (v->vel - 64) * pp[VA_VELF] * 113 / 128;                          /* velocity: +- 2 octaves */
+        tsvf_coef(&b.c2, cut, pp[VA_RES]);
+        if (b.ft == VF_LP24)
+            tsvf_coef_k(&b.c1, cut, 7578);       /* the first stage without resonance (Q 0.54) */
+        a = (a * (11500 + v->vel * 167)) >> 15;  /* velocity: 0.35 .. 1.0 */
+        a = (a * UGAIN[(v->nuni - 1) & 3]) >> 15;
+        a = (a * lamp) >> 15;
+        b.a0 = v->amp;
+        b.a1 = a;
+        v->amp = a;
+        pan = (pos * pp[VA_SPREAD]) / 141;       /* -> -3700 .. 3700 of 4096: the outer voices near the sides */
+        ang = 0x20000000u + (uint32_t)(pan * 131072);   /* pi/4 +- pi/4 x pan */
+        b.gr = (sine_i(ang) * 23170) >> 16;            /* x sqrt 2, Q13: 1.0 each side in the middle */
+        b.gl = (sine_i(ang + 0x40000000u) * 23170) >> 16;
+        va_voice_run(v, &b, L, R);
+    }
+    {   /* DC blocker, -3 dB at 7 Hz (-0.2 dB at 32 Hz): y = x - x[-1] + y[-1] (1 - 1/1024); y kept x16, and
+         * nudged down while above 0, so what is left decays to exactly 0 on both sides */
+        int32_t *io[2] = {L, R}, c, i;
+        for (c = 0; c < 2; c++) {
+            int32_t x1 = vp->dcx[c], y1 = vp->dcy[c];
+            for (i = 0; i < LP_BLOCK; i++) {
+                int32_t x = io[c][i];
+                y1 += (x - x1) * 16 - (y1 >> 10) - (y1 > 0);
+                x1 = x;
+                io[c][i] = y1 >> 4;
+            }
+            vp->dcx[c] = x1;
+            vp->dcy[c] = y1;
+        }
+    }
+}
+
+static void va_load_preset(int p, int pr)
+{
+    int k;
+    for (k = 0; k < VA_COUNT; k++)
+        trk[p].p[k] = VA_PRESETS[pr].v[k];
+}

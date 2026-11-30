@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "loupe_api.h"
 #include "loupe.h"
 #include "looper.h"
@@ -263,6 +264,13 @@ int main(void)
     run_ms(20);
     shot("10_sound_page2");
     loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+    run_ms(20);
+    shot("10b_sound_page3");
+    loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+    run_ms(20);
+    shot("10c_sound_page4");
+    CHECK(APP.sound_page == 3, "the VA has four sound pages");
+    loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
     CHECK(APP.page == PG_MAIN, "PARA after the last page goes home");
     loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
     loupe_encoder(1, 1);
@@ -428,6 +436,312 @@ int main(void)
         loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(100);
+    }
+
+    /* 7. the VA: every preset sounds under full scale; pitch, OSC 2's tune, hard sync, the filter types, unison and
+     * its spread, poly stealing, mono and legato with glide, the LFO; knob moves recorded; the values shown */
+    if (LP.xport != XP_STOPPED) {
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    }
+    run_ms(300);
+    {
+        int pr, silent = 0, hot = 0, worst = 0, bad_range = 0, k, n;
+        char where[64] = "", quiet[64] = "";
+        for (pr = 0; pr < synth_npresets(ENG_VA); pr++) {
+            long t1;
+            int pk, lo = 1 << 30;
+            synth_load_preset(2, pr);
+            for (n = 0; n < 4; n++)
+                for (k = 0; k < 8; k++) {
+                    const pdesc_t *d = &synth_page(2, n)->p[k];
+                    int v = synth_param(2, d->id);
+                    if (v < d->min || v > d->max)
+                        bad_range++;
+                }
+            t1 = frame_pos;
+            synth_note(2, 48, 110, 1); synth_note(2, 52, 110, 1); synth_note(2, 55, 110, 1);
+            run_ms(700);
+            synth_note(2, 48, 0, 0); synth_note(2, 52, 0, 0); synth_note(2, 55, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            if (pk < lo)
+                lo = pk;
+            if (pk < 2000) {
+                silent++;
+                snprintf(quiet, sizeof quiet, "%s", synth_preset_name(ENG_VA, pr));
+            }
+            if (pk > 30000)
+                hot++;
+            if (pk > worst) {
+                worst = pk;
+                snprintf(where, sizeof where, "%s", synth_preset_name(ENG_VA, pr));
+            }
+            printf("   %-11s peak %5d\n", synth_preset_name(ENG_VA, pr), pk);
+            synth_all_off(2);
+            run_ms(400);
+        }
+        printf("   loudest VA preset: %d %s %s\n", worst, where, quiet);
+        CHECK(!bad_range, "every VA preset value is in its knob's range");
+        CHECK(!silent, "every VA preset sounds");
+        CHECK(!hot, "no VA preset chord near full scale");
+    }
+    {
+        /* a clean sine: OSC 1 alone, the filter open */
+        static const struct { int id, v; } clean[] = {
+            {VA_W1, VW_SIN}, {VA_W2, VW_SIN}, {VA_MIX, 0}, {VA_CUT, 127}, {VA_RES, 0}, {VA_DRIVE, 0}, {VA_NOISE, 0},
+            {VA_FENV, 64}, {VA_KTRK, 0}, {VA_VELF, 0}, {VA_LDEPTH, 0}, {VA_UNISON, 0}, {VA_SYNC, 0}, {VA_MODE, VM_MONO},
+            {VA_GLIDE, 0}, {VA_ATK, 0}, {VA_SUS, 127}, {VA_TUNE, VA_TUNE0}, {VA_DETUNE, 0}, {VA_FTYPE, VF_LP12}};
+        long t1, i, cross = 0;
+        int got;
+        synth_load_preset(2, 0);
+        for (i = 0; i < (long)(sizeof clean / sizeof clean[0]); i++)
+            synth_set_param(2, clean[i].id, clean[i].v);
+        synth_note(2, 69, 100, 1);
+        run_ms(100);
+        t1 = frame_pos;
+        run_ms(1000);
+        for (i = t1 + 1; i < frame_pos; i++)
+            cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
+        printf("   A4: %ld Hz\n", cross);
+        CHECK(cross >= 438 && cross <= 442, "note 69 plays 440 Hz");
+        synth_set_param(2, VA_MIX, 127);         /* OSC 2 alone, an octave up */
+        synth_set_param(2, VA_TUNE, VA_TUNE0 + 12);
+        run_ms(100);
+        t1 = frame_pos;
+        run_ms(1000);
+        for (cross = 0, i = t1 + 1; i < frame_pos; i++)
+            cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
+        printf("   OSC 2 +12: %ld Hz\n", cross);
+        CHECK(cross >= 876 && cross <= 884, "OSC 2 tuned +12 plays 880 Hz");
+        synth_note(2, 69, 0, 0);
+        run_ms(100);
+
+        /* hard sync: OSC 2 (+7, alone) repeats with OSC 1's cycle, not its own */
+        {
+            double c[2];
+            int sy;
+            for (sy = 0; sy < 2; sy++) {
+                double xy = 0, xx = 0, yy = 0;
+                long lag = 401;                  /* 44100 / 110 Hz */
+                synth_set_param(2, VA_W1, VW_SAW);
+                synth_set_param(2, VA_W2, VW_SAW);
+                synth_set_param(2, VA_TUNE, VA_TUNE0 + 7);
+                synth_set_param(2, VA_SYNC, sy);
+                synth_note(2, 45, 100, 1);
+                run_ms(100);
+                t1 = frame_pos;
+                run_ms(300);
+                for (i = t1; i + lag < frame_pos; i++) {
+                    double x = wav[i * 2], y = wav[(i + lag) * 2];
+                    xy += x * y;
+                    xx += x * x;
+                    yy += y * y;
+                }
+                c[sy] = xy / (sqrt(xx * yy) + 1);
+                synth_note(2, 45, 0, 0);
+                run_ms(150);
+            }
+            printf("   one OSC 1 cycle on: correlation %.2f free, %.2f synced\n", c[0], c[1]);
+            CHECK(c[1] > 0.95 && c[0] < 0.5, "hard sync locks OSC 2 to OSC 1's cycle");
+        }
+
+        /* the filter types on a low saw: high-pass and band-pass take out the fundamental */
+        {
+            static const char *const nm[4] = {"LP12", "LP24", "BP", "HP"};
+            double rms[4];
+            int ft;
+            synth_set_param(2, VA_SYNC, 0);
+            synth_set_param(2, VA_MIX, 0);
+            synth_set_param(2, VA_CUT, 60);
+            for (ft = 0; ft < 4; ft++) {
+                double e = 0;
+                synth_set_param(2, VA_FTYPE, ft);
+                synth_note(2, 36, 100, 1);
+                run_ms(100);
+                t1 = frame_pos;
+                run_ms(300);
+                for (i = t1; i < frame_pos; i++)
+                    e += (double)wav[i * 2] * wav[i * 2];
+                rms[ft] = sqrt(e / (double)(frame_pos - t1));
+                synth_note(2, 36, 0, 0);
+                run_ms(150);
+                printf("   %s rms %.0f\n", nm[ft], rms[ft]);
+            }
+            CHECK(rms[VF_HP] < rms[VF_LP12] * 0.6 && rms[VF_BP] < rms[VF_LP12] * 0.8, "high-pass and band-pass thin a low saw");
+            CHECK(rms[VF_LP24] < rms[VF_LP12], "the 24 dB low-pass is steeper");
+            synth_set_param(2, VA_FTYPE, VF_LP12);
+        }
+
+        /* unison: four voices on one key; spread puts them apart in stereo */
+        {
+            double d = 0, e = 0;
+            synth_set_param(2, VA_UNISON, 3);
+            synth_set_param(2, VA_SPREAD, 0);
+            synth_set_param(2, VA_CUT, 100);
+            synth_note(2, 57, 100, 1);
+            run_ms(200);
+            got = synth_voices(2);
+            t1 = frame_pos;
+            run_ms(200);
+            for (i = t1; i < frame_pos; i++)
+                d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+            CHECK(got == 4 && d == 0, "unison 4X: four voices on one key, centred without spread");
+            synth_set_param(2, VA_SPREAD, 127);
+            run_ms(100);
+            t1 = frame_pos;
+            run_ms(300);
+            for (d = 0, i = t1; i < frame_pos; i++) {
+                double l = wav[i * 2], r = wav[i * 2 + 1];
+                d += (l - r) * (l - r);
+                e += l * l + r * r;
+            }
+            printf("   spread: side / total energy %.2f\n", d / (e + 1));
+            CHECK(d / (e + 1) > 0.1, "spread moves the unison voices apart in stereo");
+            synth_note(2, 57, 0, 0);
+            run_ms(200);
+            synth_set_param(2, VA_UNISON, 0);
+            synth_set_param(2, VA_SPREAD, 0);
+        }
+
+        /* poly: eight voices, a ninth note steals; 2X unison is four notes */
+        {
+            int nt;
+            synth_set_param(2, VA_MODE, VM_POLY);
+            synth_set_param(2, VA_REL, 10);
+            for (nt = 0; nt < 9; nt++)
+                synth_note(2, 48 + nt * 2, 100, 1);
+            run_ms(50);
+            got = synth_voices(2);
+            for (nt = 0; nt < 9; nt++)
+                synth_note(2, 48 + nt * 2, 0, 0);
+            run_ms(300);
+            printf("   poly: %d voices, %d after release\n", got, synth_voices(2));
+            CHECK(got == 8 && synth_voices(2) == 0, "poly: 8 voices, the 9th note steals, all end after release");
+            synth_set_param(2, VA_UNISON, 1);
+            for (nt = 0; nt < 5; nt++)
+                synth_note(2, 60 + nt, 100, 1);
+            run_ms(50);
+            got = synth_voices(2);
+            for (nt = 0; nt < 5; nt++)
+                synth_note(2, 60 + nt, 0, 0);
+            run_ms(300);
+            printf("   2X unison: %d voices\n", got);
+            CHECK(got == 8, "poly with 2X unison: four notes of two voices");
+            synth_set_param(2, VA_UNISON, 0);
+        }
+
+        /* mono retriggers, legato does not; letting go goes back to the key still held; glide slides */
+        {
+            int note, gate, stage, p16, st_mono, st_leg, back, mid, end;
+            synth_set_param(2, VA_MODE, VM_MONO);
+            synth_set_param(2, VA_ATK, 60);
+            synth_note(2, 60, 100, 1);
+            run_ms(1200);                        /* attack done */
+            synth_note(2, 64, 100, 1);
+            synth_voice_state(2, 0, &note, &gate, &st_mono, &p16);
+            synth_note(2, 64, 0, 0);
+            synth_note(2, 60, 0, 0);
+            run_ms(300);
+            synth_set_param(2, VA_MODE, VM_LEGATO);
+            synth_set_param(2, VA_GLIDE, 40);
+            synth_note(2, 60, 100, 1);
+            run_ms(1200);
+            synth_note(2, 64, 100, 1);
+            synth_voice_state(2, 0, &note, &gate, &st_leg, &p16);
+            run_ms(30);
+            synth_voice_state(2, 0, &note, &gate, &stage, &mid);
+            run_ms(1000);
+            synth_voice_state(2, 0, &note, &gate, &stage, &end);
+            synth_note(2, 64, 0, 0);
+            synth_voice_state(2, 0, &back, &gate, &stage, &p16);
+            printf("   mono stage %d, legato stage %d, glide %d -> %d, back to %d (held %d)\n", st_mono, st_leg, mid, end, back, gate);
+            CHECK(st_mono == 1 && st_leg == 2, "MONO starts the envelope again, LEGATO goes on");
+            CHECK(mid > 960 && mid < 1024 && end == 1024, "glide slides from the last note");
+            CHECK(back == 60 && gate, "letting go goes back to the key still held");
+            synth_note(2, 60, 0, 0);
+            run_ms(300);
+            synth_set_param(2, VA_GLIDE, 0);
+            synth_set_param(2, VA_ATK, 0);
+        }
+
+        /* the LFO on the amp: a square at full depth swings the level */
+        {
+            int lo = 1 << 30, hi = 0, b;
+            synth_set_param(2, VA_W1, VW_SAW);
+            synth_set_param(2, VA_LDEST, VD_AMP);
+            synth_set_param(2, VA_LSHAPE, VL_SQR);
+            synth_set_param(2, VA_LRATE, 70);
+            synth_set_param(2, VA_LDEPTH, 127);
+            synth_note(2, 57, 100, 1);
+            run_ms(100);
+            t1 = frame_pos;
+            run_ms(1000);
+            for (b = 0; b < 20; b++) {
+                int pk = peak_in(t1 + b * 2205, t1 + b * 2205 + 2205);
+                if (pk < lo)
+                    lo = pk;
+                if (pk > hi)
+                    hi = pk;
+            }
+            printf("   LFO > AMP: 50 ms peaks %d .. %d\n", lo, hi);
+            CHECK(hi > 3000 && lo < hi / 8, "the LFO swings the amp");
+            synth_note(2, 57, 0, 0);
+            run_ms(300);
+        }
+    }
+    {   /* the values shown */
+        char b[16];
+        param_text(2, VA_TUNE, VA_TUNE0 + 7, b);
+        CHECK(!strcmp(b, "+7st"), "TUNE shows +7st");
+        param_text(2, VA_LRATE, 0, b);
+        CHECK(!strcmp(b, "0.05Hz"), "LFO RATE 0 shows 0.05Hz");
+        param_text(2, VA_LRATE, 127, b);
+        CHECK(!strcmp(b, "30Hz"), "LFO RATE 127 shows 30Hz");
+        param_text(2, VA_CUT, 0, b);
+        CHECK(!strcmp(b, "30Hz"), "CUTOFF 0 shows 30Hz");
+        param_text(2, VA_CUT, 127, b);
+        printf("   cutoff 127: %s\n", b);
+        CHECK(!strcmp(b, "16.0k") || !strcmp(b, "15.9k"), "CUTOFF 127 shows 16k");
+        param_text(2, VA_DETUNE, 127, b);
+        CHECK(!strcmp(b, "50ct"), "DETUNE 127 shows 50ct");
+    }
+    {   /* the pages through the panel, and a knob on the OSC page recorded into the bass loop */
+        int k, found = 0;
+        track_lp_t *t = &LP.t[2];
+        synth_load_preset(2, 0);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3 */
+        CHECK(APP.sel == 2, "track 3 selected");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(200);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* OSC */
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);     /* overdub */
+        run_ms(30);
+        loupe_encoder(2, 7);                                    /* TUNE +7 */
+        run_ms(30);
+        shot("18_va_osc_page");
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        for (k = 0; k < t->nev; k++)
+            if (t->ev[k].kind == EV_PARAM && t->ev[k].d1 == VA_TUNE)
+                found = 1;
+        CHECK(found, "a VA knob move on the OSC page is recorded");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* FILTER */
+        loupe_encoder(0, 2);                                    /* LP24 -> HP */
+        run_ms(20);
+        shot("19_va_filter_page");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* LFO */
+        loupe_encoder(0, 5);
+        loupe_encoder(4, 2);
+        run_ms(20);
+        shot("20_va_lfo_page");
+        CHECK(synth_param(2, VA_UNISON) == 2, "UNISON from the LFO page");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_encoder(0, 6);
+        run_ms(20);
+        shot("21_va_patch");
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(300);
     }
 
     write_wav("build/session.wav");

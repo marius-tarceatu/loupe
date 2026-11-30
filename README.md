@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 (the looper core) and 2 (drums) run in the browser emulator. Nothing here is ready to
+**Status: early development.** Steps 1 (the looper core), 2 (drums) and 3 (the VA synth) run in the browser emulator. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -18,7 +18,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - overdub or replace, undo and redo per track, mute, clear
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: a two-oscillator VA (Felucca's ANALOG engine) and drums (step 2)
+- sounds: drums (step 2) and the VA synth (step 3)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
 
 ## Drums (step 2)
@@ -32,14 +32,32 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   PAD BANK turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
 - reverb and delay sends are kept and act once the FX arrive (step 7)
 
+## VA synth (step 3)
+
+Loupe's own two-oscillator synth, built on Felucca-Engines' oscillators and filter. Four pages of 8 knobs:
+
+| Page | Knobs |
+| --- | --- |
+| MAIN | cutoff, resonance, filter envelope amount, drive, attack, decay, sustain, release |
+| OSC | OSC 1 wave, OSC 2 wave (saw, square, triangle, sine), OSC 2 tune (-24..+24 st), detune, OSC 2 level, pulse width, noise, hard sync |
+| FILTER | type (12 or 24 dB low-pass, band-pass, high-pass), key tracking, velocity, glide, filter attack, decay, sustain, release |
+| LFO | rate (0.05..30 Hz), depth, shape (sine, triangle, saw, square, S&H), target (pitch, OSC 2, filter, pulse width, amp), unison (off, 2X..4X), spread, voice mode (poly, mono, legato), volume |
+
+- 8 voices a track; unison uses 2 to 4 of them a note, detuned and spread across the stereo field
+- mono and legato keep the keys held: letting go of a key goes back to the one still held; glide slides between notes
+- hard sync works with any OSC 2 wave and is band-limited; LFO > OSC 2 sweeps the synced timbre
+- the mod wheel brings in more of the LFO, pressure opens the filter
+- 16 presets: FAT BASS, SUB BASS, ACID, PLUCK BASS, WOBBLE, SAW LEAD, SYNC LEAD, HYPER LEAD, SOFT PAD, WARM PAD,
+  STRINGS, SOFT KEYS, PLUCK, GLASS, BRASS, CHORD STAB (PATCH, then knob 1 or the arrows)
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
-| `third_party/` | Felucca-Engines (MIT), Felucca's drum voices (GPL-3.0), Barlow Condensed (OFL) |
+| `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), Barlow Condensed (OFL) |
 | `build.sh` | the firmware build (stage 0: a pipeline test of the SMK-37 base) |
 
 ## Building

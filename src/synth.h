@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Loupe: the sound. Eight parts (one per track), each an engine with its voices, an ADSR, a level and a mute.
- * Engines now: VA (Felucca-Engines' ANALOG, a two-oscillator subtractive voice) and DRUMS (drums.inc: Felucca's
+/* Loupe: the sound. Eight parts (one per track), each an engine with its voices, a level and a mute.
+ * Engines now: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP) and DRUMS (drums.inc: Felucca's
  * drum voices in Loupe's 16-sound kits). Audio context, except the parameter tables. The mix is stereo. */
 #ifndef LOUPE_SYNTH_H
 #define LOUPE_SYNTH_H
@@ -8,15 +8,30 @@
 
 enum { ENG_VA, ENG_DRUMS, ENG_COUNT };
 
-/* a part's parameters (what the knobs edit and the looper records as EV_PARAM: id < 16) */
+/* a part's parameters (what the knobs edit and the looper records as EV_PARAM): ids 0..31 are the part's own,
+ * what they mean is the engine's (below); 64.. are a drum sound's */
 enum {
-    SP_E0, SP_E1, SP_E2, SP_E3, SP_E4, SP_E5, SP_E6, SP_E7,   /* the engine's eight */
-    SP_ATK, SP_DEC, SP_SUS, SP_REL, SP_FENV, SP_FTYPE, SP_GLIDE, SP_VOL,
-    SP_COUNT,
+    SP_E0, SP_E1, SP_E2, SP_E3, SP_E4, SP_E5, SP_E6, SP_E7,   /* drums: the kit's (E0 KIT, E1 TUNE, E2 DECAY, */
+    SP_ATK, SP_DEC, SP_SUS, SP_REL, SP_FENV, SP_FTYPE, SP_GLIDE, SP_VOL,  /* E3 CRUSH, E4 COMP, E5 SWING, E6 DELAY, */
+    SP_COUNT = 32,                                            /* SP_VOL LEVEL) */
     SP_SLOT0 = 64                /* drums: sound s's parameter k is SP_SLOT0 + s * 8 + k (TUNE DECAY TONE EXTRA DRIVE
-                                  * LEVEL PAN REVERB); the kit's: SP_E0 KIT, E1 TUNE, E2 DECAY, E3 CRUSH, E4 COMP,
-                                  * E5 SWING, E6 DELAY, SP_VOL LEVEL */
+                                  * LEVEL PAN REVERB) */
 };
+
+/* the VA's parameters: page n's knob k is n * 8 + k (the screen's order: MAIN, OSC, FILTER, LFO) */
+enum {
+    VA_CUT, VA_RES, VA_FENV, VA_DRIVE, VA_ATK, VA_DEC, VA_SUS, VA_REL,
+    VA_W1, VA_W2, VA_TUNE, VA_DETUNE, VA_MIX, VA_PW, VA_NOISE, VA_SYNC,
+    VA_FTYPE, VA_KTRK, VA_VELF, VA_GLIDE, VA_FA, VA_FD, VA_FS, VA_FR,
+    VA_LRATE, VA_LDEPTH, VA_LSHAPE, VA_LDEST, VA_UNISON, VA_SPREAD, VA_MODE, VA_VOL,
+    VA_COUNT
+};
+enum { VW_SAW, VW_SQR, VW_TRI, VW_SIN, VW_COUNT };                 /* VA_W1, VA_W2 */
+enum { VF_LP12, VF_LP24, VF_BP, VF_HP, VF_COUNT };                 /* VA_FTYPE */
+enum { VL_SIN, VL_TRI, VL_SAW, VL_SQR, VL_SH, VL_COUNT };         /* VA_LSHAPE */
+enum { VD_PITCH, VD_OSC2, VD_FILTER, VD_PW, VD_AMP, VD_COUNT };    /* VA_LDEST */
+enum { VM_POLY, VM_MONO, VM_LEGATO, VM_COUNT };                    /* VA_MODE */
+#define VA_TUNE0 24              /* VA_TUNE: 0..48, OSC 2 from -24 to +24 semitones */
 
 typedef struct {
     const char *label;           /* on the knob column (4 letters) */
@@ -26,7 +41,10 @@ typedef struct {
     uint8_t fmt;                 /* PF_* */
     const char *const *names;    /* PF_ENUM */
 } pdesc_t;
-enum { PF_INT, PF_PCT, PF_BIP, PF_TIME, PF_CUT, PF_ENUM, PF_SEMI, PF_PAN };
+enum { PF_INT, PF_PCT, PF_BIP, PF_TIME, PF_CUT, PF_ENUM, PF_SEMI, PF_PAN,
+       PF_ST,                    /* whole semitones, VA_TUNE0 = 0 */
+       PF_CENT,                  /* the VA's detune: 0..127 -> 0..50 cents */
+       PF_HZ };                  /* the VA's LFO rate: 0..127 -> 0.05..30 Hz */
 
 typedef struct {
     const char *title;           /* "MAIN" */
@@ -60,5 +78,8 @@ int synth_peak(int part);                            /* decaying level meter 0..
 const char *synth_drum_name(int part, int slot);
 void synth_set_edit_slot(int part, int slot);         /* the drum sound the SOUND page shows (UI) */
 int synth_edit_slot(int part);
+int synth_voices(int part);                          /* voices sounding (tests, UI) */
+/* a VA voice (tests): 1 if it sounds, its note, key held, amp envelope stage, pitch now (1/16 semitone) */
+int synth_voice_state(int part, int k, int *note, int *gate, int *stage, int *pitch16);
 
 #endif

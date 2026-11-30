@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 CC="${CC:-gcc}"
 "$CC" -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -Isrc src/*.c tests/host.c -o build/host
+    -fno-sanitize-recover=all -Isrc src/*.c tests/host.c -lm -o build/host
 ./build/host
