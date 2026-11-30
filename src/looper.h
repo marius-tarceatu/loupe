@@ -13,7 +13,12 @@
  * Passes: each recording pass has a number. An event is visible while born <= cur_pass and it is not dead
  * (dead == 0 or dead > cur_pass): undo steps cur_pass back, redo forward. Replace mode marks the older events it
  * records over as dead in its pass, so undo brings them back. Edits are passes too: doubling or halving the loop
- * (with the length it had, `lenh`) and clearing its knob moves.
+ * (with the length it had, `lenh`) and clearing its knob moves. An overdub is a pass for each loop cycle it changes
+ * something in (begun at its first change; in replace mode at once, as it erases); a note-off belongs to its
+ * note-on's pass, so no undo leaves a note hanging. The cycles of one overdub are a session (sess_pass on).
+ *
+ * Undo is one history for all tracks: the last 32 passes, newest first (looper_undo_any); redo forward again until
+ * something new is recorded.
  *
  * Automation: knob moves (PARAM, one lane per id), pitch bend, mod wheel and pressure are lanes. A move recorded in
  * an overdub replaces that lane's older moves for the stretch it covers (while the moves keep coming). The lanes
@@ -51,6 +56,8 @@ typedef struct {
     int32_t close_at;            /* TS_REC: the boundary it closes at (0x7fffffff = open) */
     uint8_t state, od;           /* od: overdubbing a playing loop */
     uint8_t cur_pass, max_pass, rec_pass, fresh_pass;
+    uint8_t sess_pass;           /* overdubbing: the session's first pass (its cycles are passes from here on) */
+    uint8_t pend;                /* overdubbing: this cycle's pass begins at its first change */
     uint8_t muted, replace;
     uint8_t q_on, q_grid, q_str; /* quantize: on, grid (QG_*), strength 0..100 % */
     uint8_t swing;               /* 0..127: the off-beats of the grid (1/16 when quantize is off) late, up to a triplet */
@@ -103,8 +110,14 @@ void looper_live(int trk, int kind, int d1, int d2);   /* something played on th
 void looper_param(int trk, int id, int value, int old); /* a knob move (old: the value before it), recorded if recording */
 int looper_set_length(int trk, int dir);        /* +1 doubles the loop, -1 halves it (an undoable pass); 1 = done */
 int looper_clear_auto(int trk);                 /* drop the knob, wheel and pressure moves (an undoable pass) */
-void looper_undo(int trk);
+void looper_undo(int trk);                      /* the track's last pass (the history: looper_undo_any) */
 void looper_redo(int trk);
+int looper_undo_any(void);                      /* the newest step of any track: a first take being recorded is
+                                                 * cancelled, else the history's last pass; the track, -1 none */
+int looper_redo_any(void);
+int looper_undo_peek(void);                     /* the track the next undo / redo acts on, -1 none (any context) */
+int looper_redo_peek(void);
+#define LP_UNDO_STEPS 32
 void looper_clear(int trk);
 void looper_mute(int trk, int on);
 void looper_set_quant(int trk, int on, int grid, int strength);

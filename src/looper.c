@@ -19,6 +19,11 @@ static int16_t hdelta[LP_NTRK][128];   /* quantize shift of each held note's not
 static uint8_t fresh_until[LP_NTRK];   /* cycle at which fresh_pass stops mattering */
 static uint8_t cursor_dirty[LP_NTRK];
 static uint16_t ridx[LP_MAXEV];        /* scratch: raw-order index list (rebuild) */
+static uint8_t hpass[LP_NTRK][128];    /* the pass of each held note's note-on (its note-off goes in it) */
+
+/* the undo history: hist[0 .. hn) can be undone (the newest last), hist[hn .. hn + hr) redone */
+static struct { uint8_t trk, pass; } hist[LP_UNDO_STEPS];
+static uint8_t hn, hr;
 
 /* ------------------------------------------------------------------ helpers --- */
 static int32_t floordiv(int32_t a, int32_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
@@ -175,6 +180,59 @@ static int32_t qdelta(const track_lp_t *t, int32_t tick)
     return d;
 }
 
+/* ------------------------------------------------------------- history --- */
+static void hist_drop_track(int i)
+{
+    uint8_t r, w = 0, nu = 0;
+    for (r = 0; r < hn + hr; r++) {
+        if (hist[r].trk == i)
+            continue;
+        if (r < hn)
+            nu++;
+        hist[w++] = hist[r];
+    }
+    hr = (uint8_t)(w - nu);
+    hn = nu;
+}
+
+/* forget what redo could bring back on track i: the events born after cur_pass, the deaths after it, the length
+ * edits after it */
+static void purge(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    uint16_t r, w = 0;
+    while (t->nlenh && t->lenh[t->nlenh - 1].pass > t->cur_pass)
+        t->nlenh--;
+    for (r = 0; r < t->nev; r++) {
+        lev_t e = t->ev[r];
+        if (e.born > t->cur_pass)
+            continue;
+        if (e.dead > t->cur_pass)
+            e.dead = 0;
+        t->ev[w++] = e;
+    }
+    t->nev = w;
+    t->max_pass = t->cur_pass;
+    cursor_dirty[i] = 1;
+}
+
+/* a new step: the redo steps go (and what they would have brought back); past 32 the oldest can't be undone */
+static void hist_push(int i, int pass)
+{
+    uint8_t k;
+    for (k = hn; k < hn + hr; k++)
+        if (hist[k].trk != i)
+            purge(hist[k].trk);
+    hr = 0;
+    if (hn == LP_UNDO_STEPS) {
+        lp_memcpy(&hist[0], &hist[1], sizeof hist - sizeof hist[0]);
+        hn--;
+    }
+    hist[hn].trk = (uint8_t)i;
+    hist[hn].pass = (uint8_t)pass;
+    hn++;
+}
+
 static void reset_track(int i)
 {
     track_lp_t *t = &LP.t[i];
@@ -190,41 +248,63 @@ static void reset_track(int i)
     t->close_at = OPEN;
     fresh_until[i] = 0;
     cursor_dirty[i] = 1;
+    hist_drop_track(i);                              /* its passes are gone: so are their steps */
 }
 
 /* ------------------------------------------------------------------ passes --- */
-/* remove the redo history (events born after cur_pass, deaths after it), and flatten when the pass numbers run out */
-static void begin_pass(int i)
+/* a new pass (and undo step) on track i: the redo history goes; when the pass numbers run out the visible passes
+ * become one (pass 1: their steps go). cont: another cycle of the overdub session (its first pass stays fresh) */
+static void begin_pass(int i, int cont)
 {
     track_lp_t *t = &LP.t[i];
     uint16_t r, w = 0;
-    int flatten = t->cur_pass >= 250;
-    while (t->nlenh && (flatten || t->lenh[t->nlenh - 1].pass > t->cur_pass))
-        t->nlenh--;                                  /* length edits in the redo history go with it */
-    for (r = 0; r < t->nev; r++) {
-        lev_t e = t->ev[r];
-        if (e.born > t->cur_pass)
-            continue;
-        if (e.dead > t->cur_pass)
-            e.dead = 0;
-        if (flatten) {
+    purge(i);
+    if (t->cur_pass >= 250) {
+        for (r = 0; r < t->nev; r++) {
+            lev_t e = t->ev[r];
             if (e.dead)
                 continue;
             e.born = 1;
+            t->ev[w++] = e;
         }
-        t->ev[w++] = e;
-    }
-    t->nev = w;
-    if (flatten)
+        t->nev = w;
         t->cur_pass = 1;
+        t->nlenh = 0;
+        t->sess_pass = 2;
+        lp_memset(hpass[i], 1, sizeof hpass[i]);
+        hist_drop_track(i);
+        cont = 0;
+    }
     t->cur_pass++;
     t->max_pass = t->cur_pass;
     t->rec_pass = t->cur_pass;
-    t->fresh_pass = t->cur_pass;
+    if (!cont)
+        t->fresh_pass = t->cur_pass;
     fresh_until[i] = 0;
     for (r = 0; r < LN_COUNT; r++)
         t->touch_tick[r] = -1;
     cursor_dirty[i] = 1;
+    hist_push(i, t->cur_pass);
+}
+
+/* overdubbing: this cycle's pass, begun at its first change (or at once in replace mode, which erases as it goes) */
+static void need_pass(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    if (!t->pend)
+        return;
+    t->pend = 0;
+    begin_pass(i, t->cur_pass >= t->sess_pass);
+}
+
+static void start_overdub(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    t->od = 1;
+    t->sess_pass = (uint8_t)(t->cur_pass + 1);
+    t->pend = 1;
+    if (t->replace)
+        need_pass(i);
 }
 
 /* quantize: recompute every event's etick from its played tick, then sort by etick (stable) */
@@ -318,9 +398,11 @@ static void rec_event(int i, int32_t p, int kind, int d1, int d2)
     e.kind = (uint8_t)kind;
     e.d1 = (uint8_t)d1;
     e.d2 = (uint8_t)d2;
-    e.born = t->rec_pass;
+    e.born = kind == EV_NOTEOFF ? hpass[i][d1 & 127] : t->rec_pass;   /* a note-off goes with its note-on */
     e.dead = 0;
     e.cyc = 0;
+    if (kind == EV_NOTEON)
+        hpass[i][d1 & 127] = t->rec_pass;
     if (t->state == TS_REC || t->state == TS_ARMED) {   /* first take: in played order; quantized at the close */
         e.etick = e.tick;
         t->ev[t->nev++] = e;
@@ -386,6 +468,8 @@ void looper_live(int i, int kind, int d1, int d2)
     }
     if (p < 0)
         return;
+    if (t->state == TS_PLAY && t->od)
+        need_pass(i);                                /* the cycle's first change begins its pass */
     if (kind == EV_NOTEON) {
         set_bit(t->held, d1 & 127, 1);
         rec_event(i, p, kind, d1, d2);
@@ -434,6 +518,8 @@ void looper_param(int i, int id, int value, int old)
 {
     track_lp_t *t = &LP.t[i];
     id &= 255;
+    if (rec_pos(i) >= 0 && t->state == TS_PLAY && t->od)
+        need_pass(i);
     if (rec_pos(i) >= 0 && t->touch_tick[id] < 0) {    /* the lane's first move in this pass */
         uint16_t k;
         int older = 0;
@@ -486,8 +572,8 @@ static void erase_range(int i, int32_t a, int32_t b)
     for (; k < t->nev && t->ev[k].etick < b; k++) {
         lev_t *e = &t->ev[k];
         uint16_t j, c;
-        if (e->born >= t->rec_pass || !vis(t, e) || e->kind == EV_NOTEOFF)
-            continue;
+        if (e->born >= t->sess_pass || !vis(t, e) || e->kind == EV_NOTEOFF)
+            continue;                                /* this session's own takes stay; note-offs go with their notes */
         e->dead = t->rec_pass;
         if (e->kind != EV_NOTEON)
             continue;
@@ -515,7 +601,7 @@ static void play_range(int i, int32_t a, int32_t b)   /* positions a .. b - 1 */
         const lev_t *e = &t->ev[t->cursor++];
         if (!vis(t, e) || t->muted)
             continue;
-        if (e->born == t->fresh_pass && e->cyc == t->wraps)
+        if (t->fresh_pass && e->born >= t->fresh_pass && e->cyc == t->wraps)
             continue;                                /* heard live in this cycle */
         fire(i, e);
     }
@@ -528,6 +614,11 @@ static void wrap(int i)
     t->cursor = 0;
     cursor_dirty[i] = 0;
     chase(i, 0);                                     /* each cycle from the lanes' first values */
+    if (t->od) {                                     /* overdubbing: each cycle its own pass (undo step) */
+        t->pend = 1;
+        if (t->replace)
+            need_pass(i);
+    }
     if (fresh_until[i] && t->wraps == fresh_until[i] && !t->od) {
         t->fresh_pass = 0;
         fresh_until[i] = 0;
@@ -575,6 +666,7 @@ void looper_init(void)
         LP.t[i].q_on = i < 2;                        /* drums and percussion quantized by default */
         reset_track(i);
     }
+    hn = hr = 0;
     LP.close_q = CQ_BAR;
     LP.countin = 1;
     LP.stop_at = (int32_t)0x80000000;
@@ -653,6 +745,7 @@ void looper_end_recording(int i)
             looper_rec_button(i);
     } else if (t->state == TS_PLAY && t->od) {
         t->od = 0;
+        t->pend = 0;
         fresh_until[i] = (uint8_t)(t->wraps + 2);
     }
 }
@@ -678,12 +771,11 @@ void looper_rec_button(int i)
     if (LP.xport == XP_STOPPED) {
         if (t->state == TS_EMPTY) {
             reset_track(i);
-            begin_pass(i);
+            begin_pass(i, 0);
             t->state = TS_ARMED;
             t->rec_start = 0;
         } else {
-            begin_pass(i);
-            t->od = 1;
+            start_overdub(i);
         }
         LP.met_on = 1;
         start_transport(LP.countin);
@@ -695,7 +787,7 @@ void looper_rec_button(int i)
         if (g < 0)
             prev = next = 0;                         /* during the count-in: at the downbeat */
         reset_track(i);
-        begin_pass(i);
+        begin_pass(i, 0);
         t->rec_start = (g >= 0 && g - prev <= LATE_GRACE) ? prev : (g == prev ? prev : next);
         t->state = t->rec_start <= g ? TS_REC : TS_ARMED;
         LP.met_on = 1;
@@ -716,11 +808,11 @@ void looper_rec_button(int i)
     }
     case TS_PLAY:
         if (!t->od) {
-            begin_pass(i);
-            t->od = 1;
+            start_overdub(i);
             LP.met_on = 1;
         } else {
             t->od = 0;
+            t->pend = 0;
             fresh_until[i] = (uint8_t)(t->wraps + 2);
         }
         break;
@@ -752,6 +844,7 @@ void looper_undo(int i)
     }
     if (t->od) {
         t->od = 0;
+        t->pend = 0;
         fresh_until[i] = (uint8_t)(t->wraps + 2);
     }
     if (t->cur_pass > 0) {
@@ -783,6 +876,58 @@ void looper_redo(int i)
         restore_gone(i, before);
         chase(i, play_pos(t));
     }
+}
+
+int looper_undo_peek(void)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        if (LP.t[i].state == TS_ARMED || LP.t[i].state == TS_REC)
+            return i;
+    return hn ? hist[hn - 1].trk : -1;
+}
+
+int looper_redo_peek(void) { return hr ? hist[hn].trk : -1; }
+
+int looper_undo_any(void)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)                    /* a first take on its way is the newest thing: cancelled */
+        if (LP.t[i].state == TS_ARMED || LP.t[i].state == TS_REC) {
+            looper_undo(i);
+            return i;
+        }
+    while (hn) {
+        track_lp_t *t;
+        i = hist[hn - 1].trk;
+        t = &LP.t[i];
+        if (t->cur_pass != hist[hn - 1].pass) {      /* out of step (never expected): the entry goes */
+            hn--;
+            lp_memcpy(&hist[hn], &hist[hn + 1], hr * sizeof hist[0]);
+            continue;
+        }
+        looper_undo(i);
+        hn--;
+        hr++;
+        return i;
+    }
+    return -1;
+}
+
+int looper_redo_any(void)
+{
+    int i;
+    track_lp_t *t;
+    if (!hr)
+        return -1;
+    i = hist[hn].trk;
+    t = &LP.t[i];
+    if (t->cur_pass + 1 != hist[hn].pass || t->od || t->state != TS_PLAY)
+        return -1;
+    looper_redo(i);
+    hn++;
+    hr--;
+    return i;
 }
 
 void looper_clear(int i)
@@ -904,7 +1049,8 @@ int looper_set_length(int i, int dir)
         return 0;
     nl = (uint16_t)(dir > 0 ? 2 * len : len / 2);
     t->od = 0;
-    begin_pass(i);
+    t->pend = 0;
+    begin_pass(i, 0);
     t->fresh_pass = 0;
     if (dir > 0) {                                   /* doubling: the loop again after itself */
         n0 = t->nev;
@@ -932,7 +1078,8 @@ int looper_clear_auto(int i)
         return 0;
     lanes_present(t, before);
     t->od = 0;
-    begin_pass(i);
+    t->pend = 0;
+    begin_pass(i, 0);
     t->fresh_pass = 0;
     for (k = 0; k < t->nev; k++) {
         lev_t *e = &t->ev[k];

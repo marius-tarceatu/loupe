@@ -156,8 +156,8 @@ static void run(const cmd_t *c)
     case OP_REC: looper_rec_button(t); break;
     case OP_PLAY: looper_play(); break;
     case OP_STOP: looper_stop(c->a); break;
-    case OP_UNDO: looper_undo(t); break;
-    case OP_REDO: looper_redo(t); break;
+    case OP_UNDO: looper_undo_any(); break;
+    case OP_REDO: looper_redo_any(); break;
     case OP_CLEAR: looper_clear(t); break;
     case OP_MUTE: looper_mute(t, c->b); break;
     case OP_QUANT: looper_set_quant(t, c->b & 1, c->b >> 1, c->c); break;
@@ -487,10 +487,19 @@ void loupe_button(int id, int down)
             push(OP_REC, t, 0, 0);
         }
         break;
-    case BTN_SCALE:
-        push(s ? OP_REDO : OP_UNDO, t, 0, 0);
-        toast(s ? "REDO" : "UNDO");
+    case BTN_SCALE: {                            /* one history for all tracks, newest first */
+        int k = s ? looper_redo_peek() : looper_undo_peek();
+        char b[24];
+        if (k < 0) {
+            toast(s ? "NOTHING TO REDO" : "NOTHING TO UNDO");
+            break;
+        }
+        push(s ? OP_REDO : OP_UNDO, k, 0, 0);
+        scopy(b, s ? "REDO: " : "UNDO: ", sizeof b);
+        cat(b, TRACK_NAME[k], sizeof b);
+        toast(b);
         break;
+    }
     case BTN_CHORD:
         if (s) {
             tap_tempo();

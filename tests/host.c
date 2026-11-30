@@ -1190,6 +1190,108 @@ int main(void)
         run_ms(100);
     }
 
+    /* 10. undo is one history for all tracks: back through every track's recordings to the first take, each overdub
+     * cycle its own step, empty cycles none, no note left hanging, 32 steps kept */
+    if (LP.xport != XP_STOPPED) {
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    }
+    run_ms(100);
+    {
+        int k, n, ok, steps;
+        track_lp_t *d = &LP.t[0], *b = &LP.t[2];
+        for (k = 0; k < LP_NTRK; k++) {          /* every track cleared (not undoable: the history empties) */
+            loupe_pad(k, 100, 1); loupe_pad(k, 100, 0);
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+            run_ms(5);
+        }
+        CHECK(looper_undo_peek() < 0, "cleared tracks: nothing to undo");
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        CHECK(!strcmp(APP.toast, "NOTHING TO UNDO"), "undo says when there is nothing to undo");
+        /* track 1: a take; track 3: a take, then one overdub of three cycles; track 1: an overdub */
+        loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(200);
+        tap_key(0, 100, 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP_BAR + 100);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* arm track 3 on the next bar */
+        run_to_tick(2 * LP_BAR + 200);
+        tap_key(12, 100, 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(3 * LP_BAR + 100);
+        CHECK(d->state == TS_PLAY && b->state == TS_PLAY && b->cur_pass == 1, "two takes on two tracks");
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub track 3: three cycles, a note in each */
+        for (k = 0; k < 3; k++) {
+            run_to_tick((3 + k) * LP_BAR + 400 + k * 200);
+            tap_key(14 + k, 100, 100);
+        }
+        run_to_tick(6 * LP_BAR + 100);           /* a fourth cycle with nothing played */
+        run_to_tick(6 * LP_BAR + 900);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        printf("   overdub of 4 cycles (3 with notes): track 3 at pass %d\n", b->cur_pass);
+        CHECK(b->cur_pass == 4, "each overdub cycle that changed something is its own step, the empty one none");
+        loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);   /* track 1: an overdub */
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(7 * LP_BAR + 600);
+        tap_key(4, 100, 80);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_ms(20);
+        /* undo, newest first, until nothing is left */
+        {
+            static const int want_trk[6] = {0, 2, 2, 2, 2, 0};
+            static const int want_pass[6] = {1, 3, 2, 1, 0, 0};
+            ok = 1;
+            for (k = 0; k < 6; k++) {
+                int who = looper_undo_peek();
+                loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+                run_ms(10);
+                if (who != want_trk[k] || LP.t[who].cur_pass != want_pass[k])
+                    ok = 0;
+                printf("   undo %d: track %d, now at pass %d (toast %s)\n", k + 1, who + 1, who >= 0 ? LP.t[who].cur_pass : -1, APP.toast);
+            }
+            CHECK(ok, "undo goes back through both tracks, newest first, to the first take");
+            CHECK(looper_undo_peek() < 0 && !looper_has_loop(d) && !looper_has_loop(b), "and then everything is undone");
+        }
+        for (n = 0; looper_redo_peek() >= 0 && n < 10; n++) {
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0); loupe_button(BTN_BT, 0);
+            run_ms(10);
+        }
+        CHECK(n == 6 && d->cur_pass == 2 && b->cur_pass == 4, "redo brings all six steps back");
+        /* a note held over a cycle's end, then the next cycle undone: nothing hangs */
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR - 300);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        loupe_key(20, 100, 1);                   /* held from late in this cycle ... */
+        run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + 300);
+        tap_key(22, 100, 80);                    /* something else in the new cycle: its own pass begins ... */
+        loupe_key(20, 100, 0);                   /* ... then the held key comes up, in it */
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_ms(10);
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);   /* undo the new cycle */
+        run_ms(10);
+        printf("   after undoing the cycle: %d note-ons, %d note-offs\n", count_ev(b, EV_NOTEON, -1, 0), count_ev(b, EV_NOTEOFF, -1, 0));
+        CHECK(count_ev(b, EV_NOTEON, -1, 0) == count_ev(b, EV_NOTEOFF, -1, 0)
+              && count_ev(b, EV_NOTEON, LP_KEY_LOW + APP.oct * 12 + 20, 0) == 1
+              && count_ev(b, EV_NOTEOFF, LP_KEY_LOW + APP.oct * 12 + 20, 0) == 1,
+              "a note across a cycle's end belongs to its start: undoing the next cycle leaves it whole");
+        /* 32 steps: 40 length edits, then count the undos */
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        for (k = 0; k < 40; k++) {
+            loupe_encoder(5, k & 1 ? -1 : 1);
+            run_ms(5);
+        }
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        for (steps = 0; looper_undo_peek() >= 0 && steps < 100; steps++) {
+            loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+            run_ms(5);
+        }
+        printf("   undo steps kept: %d\n", steps);
+        CHECK(steps == LP_UNDO_STEPS, "the history keeps the last 32 steps");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(100);
+    }
+
     write_wav("build/session.wav");
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
