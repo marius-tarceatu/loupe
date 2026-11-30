@@ -45,12 +45,13 @@ typedef struct {
     uint8_t cur_pass, max_pass, rec_pass, fresh_pass;
     uint8_t muted, replace;
     uint8_t q_on, q_grid, q_str; /* quantize: on, grid (QG_*), strength 0..100 % */
+    uint8_t swing;               /* 0..127: the off-beats of the grid (1/16 when quantize is off) late, up to a triplet */
     uint8_t wraps;               /* loop cycles played (low 8 bits) */
     uint16_t cursor;             /* next event to play */
     uint16_t pos;                /* last playback position (for the UI) */
     uint16_t full;               /* 1 once an event was dropped for lack of room */
     uint8_t held[16];            /* notes whose note-on is in the loop and whose key is still down (bitmap) */
-    int32_t touch_tick[16];      /* PARAM automation: the tick of this pass's last event of each id, -1 none */
+    int16_t touch_tick[256];     /* PARAM automation: the tick of this pass's last event of each id, -1 none */
 } track_lp_t;
 
 typedef struct {
@@ -92,6 +93,7 @@ void looper_redo(int trk);
 void looper_clear(int trk);
 void looper_mute(int trk, int on);
 void looper_set_quant(int trk, int on, int grid, int strength);
+void looper_set_swing(int trk, int swing);      /* 0..127 */
 void looper_set_tempo(int bpm10);
 
 /* queries (any context) */

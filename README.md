@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Step 1 (the looper core) runs in the browser emulator. Nothing here is ready to
+**Status: early development.** Steps 1 (the looper core) and 2 (drums) run in the browser emulator. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -18,8 +18,19 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - overdub or replace, undo and redo per track, mute, clear
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: a two-oscillator VA (Felucca's ANALOG engine) and a synthesized drum and percussion kit
+- sounds: a two-oscillator VA (Felucca's ANALOG engine) and drums (step 2)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
+
+## Drums (step 2)
+
+- Felucca's drum voices (kick, snare, clap, six-square hats, toms, congas, rims, claves, bells, cymbals), in
+  9 kits of 16 sounds: BASIC (Felucca's own), PERC (hand percussion), and the model kits 80, 77, 66, 55, 10, DEEP, TIGHT
+- each sound its own voice and 8 parameters (SOUND page): tune, decay, tone, its extra (snap, spread, sizzle, bend,
+  crack, strike), drive, level, pan, reverb send
+- the kit (KIT page): kit, tune, decay, crush, compressor, swing (the track's off-beats), level, delay send
+- play a sound to edit it; on the keys the drums follow a General MIDI-like layout (C kick, D snare, F# closed hat...);
+  PAD BANK turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
+- reverb and delay sends are kept and act once the FX arrive (step 7)
 
 ## Layout
 
@@ -28,7 +39,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 | `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
-| `third_party/` | Felucca-Engines (MIT), Barlow Condensed (OFL) |
+| `third_party/` | Felucca-Engines (MIT), Felucca's drum voices (GPL-3.0), Barlow Condensed (OFL) |
 | `build.sh` | the firmware build (stage 0: a pipeline test of the SMK-37 base) |
 
 ## Building

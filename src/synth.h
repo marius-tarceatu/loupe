@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Loupe: the sound. Eight parts (one per track), each an engine with its voices, an ADSR, a level and a mute.
- * Engines now: VA (Felucca-Engines' ANALOG, a two-oscillator subtractive voice) and DRUMS (a small synthesized kit:
- * a drum kit and a percussion kit). Audio context, except the parameter tables. */
+ * Engines now: VA (Felucca-Engines' ANALOG, a two-oscillator subtractive voice) and DRUMS (drums.inc: Felucca's
+ * drum voices in Loupe's 16-sound kits). Audio context, except the parameter tables. The mix is stereo. */
 #ifndef LOUPE_SYNTH_H
 #define LOUPE_SYNTH_H
 #include "loupe.h"
@@ -12,7 +12,10 @@ enum { ENG_VA, ENG_DRUMS, ENG_COUNT };
 enum {
     SP_E0, SP_E1, SP_E2, SP_E3, SP_E4, SP_E5, SP_E6, SP_E7,   /* the engine's eight */
     SP_ATK, SP_DEC, SP_SUS, SP_REL, SP_FENV, SP_FTYPE, SP_GLIDE, SP_VOL,
-    SP_COUNT
+    SP_COUNT,
+    SP_SLOT0 = 64                /* drums: sound s's parameter k is SP_SLOT0 + s * 8 + k (TUNE DECAY TONE EXTRA DRIVE
+                                  * LEVEL PAN REVERB); the kit's: SP_E0 KIT, E1 TUNE, E2 DECAY, E3 CRUSH, E4 COMP,
+                                  * E5 SWING, E6 DELAY, SP_VOL LEVEL */
 };
 
 typedef struct {
@@ -23,7 +26,7 @@ typedef struct {
     uint8_t fmt;                 /* PF_* */
     const char *const *names;    /* PF_ENUM */
 } pdesc_t;
-enum { PF_INT, PF_PCT, PF_BIP, PF_TIME, PF_CUT, PF_ENUM, PF_SEMI };
+enum { PF_INT, PF_PCT, PF_BIP, PF_TIME, PF_CUT, PF_ENUM, PF_SEMI, PF_PAN };
 
 typedef struct {
     const char *title;           /* "MAIN" */
@@ -55,5 +58,7 @@ int synth_npages(int part);
 const ppage_t *synth_page(int part, int n);
 int synth_peak(int part);                            /* decaying level meter 0..255 (UI) */
 const char *synth_drum_name(int part, int slot);
+void synth_set_edit_slot(int part, int slot);         /* the drum sound the SOUND page shows (UI) */
+int synth_edit_slot(int part);
 
 #endif

@@ -68,21 +68,31 @@ static uint16_t upper_bound(const track_lp_t *t, int32_t etick)
     return lo;
 }
 
+/* where a note plays: quantized (to the grid, by the strength), then swung: a note on an off-beat of the grid
+ * (1/16 without quantize) moves late by up to a third of the grid (a triplet feel at 127) */
 static int32_t qdelta(const track_lp_t *t, int32_t tick)
 {
-    int32_t g, n;
-    if (!t->q_on)
-        return 0;
-    g = QG_TICKS[t->q_grid];
-    n = (tick + g / 2) / g * g;
-    return (n - tick) * t->q_str / 100;
+    int32_t g = t->q_on ? QG_TICKS[t->q_grid] : 120, n, d = 0, at;
+    if (t->q_on) {
+        n = (tick + g / 2) / g * g;
+        d = (n - tick) * t->q_str / 100;
+    }
+    if (t->swing) {
+        at = tick + d;
+        n = (at + g / 2) / g;                      /* the nearest grid line */
+        if ((n & 1) && (at - n * g < g / 4) && (n * g - at < g / 4))
+            d += t->swing * g / (3 * 127);
+    }
+    return d;
 }
 
 static void reset_track(int i)
 {
     track_lp_t *t = &LP.t[i];
     uint8_t q_on = t->q_on, q_grid = t->q_grid, q_str = t->q_str, replace = t->replace, muted = t->muted;
+    uint8_t swing = t->swing;
     lp_memset(t, 0, sizeof *t);
+    t->swing = swing;
     t->q_on = q_on;
     t->q_grid = q_grid;
     t->q_str = q_str;
@@ -121,7 +131,7 @@ static void begin_pass(int i)
     t->rec_pass = t->cur_pass;
     t->fresh_pass = t->cur_pass;
     fresh_until[i] = 0;
-    for (r = 0; r < 16u; r++)
+    for (r = 0; r < 256u; r++)
         t->touch_tick[r] = -1;
     cursor_dirty[i] = 1;
 }
@@ -290,7 +300,7 @@ void looper_live(int i, int kind, int d1, int d2)
         return;
     }
     if (kind == EV_PARAM && t->state == TS_PLAY) {   /* automation: a new move replaces the old one where it passes */
-        int id = d1 & 15;
+        int id = d1 & 255;
         int32_t from = t->touch_tick[id];
         uint16_t k;
         if (from < 0 || modp(p - from, t->len) > LP_BEAT / 2)
@@ -301,7 +311,7 @@ void looper_live(int i, int kind, int d1, int d2)
                 && modp(e->etick - from, t->len) > 0 && modp(e->etick - from, t->len) <= modp(p - from, t->len))
                 e->dead = t->rec_pass;
         }
-        t->touch_tick[id] = p;
+        t->touch_tick[id] = (int16_t)p;
     }
     if (kind != EV_NOTEOFF) {                        /* thin a stream: the same tick keeps the latest value */
         uint16_t k;
@@ -625,6 +635,16 @@ void looper_mute(int i, int on)
     LP.t[i].muted = (uint8_t)(on != 0);
     if (on)
         out_all_off(i);
+}
+
+void looper_set_swing(int i, int swing)
+{
+    track_lp_t *t = &LP.t[i];
+    t->swing = (uint8_t)lp_clamp(swing, 0, 127);
+    if (t->state == TS_PLAY && t->len) {
+        rebuild(t);
+        cursor_dirty[i] = 1;
+    }
 }
 
 void looper_set_quant(int i, int on, int grid, int strength)

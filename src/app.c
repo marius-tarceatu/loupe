@@ -132,6 +132,11 @@ static void run(const cmd_t *c)
         break;
     case OP_PARAM:
         synth_set_param(t, c->b, c->c);
+        if (synth_engine(t) == ENG_DRUMS && (c->b == SP_E0 || c->b == SP_E5)) {
+            if (c->b == SP_E5)
+                looper_set_swing(t, c->c);   /* swing is the track's timing: set, not recorded */
+            break;                           /* nor is a kit change */
+        }
         looper_live(t, EV_PARAM, c->b, c->c);
         break;
     case OP_BEND:
@@ -212,6 +217,28 @@ void param_text(int p, int id, int v, char *out)
             switch (d->fmt) {
             case PF_ENUM: scopy(out, d->names[lp_clamp(v, d->min, d->max)], 12); return;
             case PF_BIP: fmt_int(out, v - 64); return;
+            case PF_SEMI: {                      /* (v - 64) x 3/16 semitone */
+                int t10 = (v - 64) * 30 / 16;
+                if (t10 > 0) {
+                    out[0] = '+';
+                    fmt_tenths(out + 1, t10);
+                } else if (t10 < 0) {
+                    out[0] = '-';
+                    fmt_tenths(out + 1, -t10);
+                } else {
+                    scopy(out, "0", 12);
+                }
+                cat(out, "st", 12);
+                return;
+            }
+            case PF_PAN:
+                if (v == 64) {
+                    scopy(out, "C", 12);
+                } else {
+                    scopy(out, v < 64 ? "L" : "R", 12);
+                    fmt_int(out + 1, v < 64 ? 64 - v : v - 64);
+                }
+                return;
             case PF_PCT: fmt_int(out, v * 100 / 127); cat(out, "%", 12); return;
             case PF_TIME: {
                 int ms = 1 + v * v / 4;
@@ -306,7 +333,7 @@ static void play_note(int note, int vel, int down)
         key_track[note] = APP.sel;
         push(OP_NOTE, APP.sel, note, lp_clamp(vel, 1, 127));
         if (synth_engine(APP.sel) == ENG_DRUMS) {
-            APP.drum_slot = (uint8_t)((note - 36) & 15);
+            synth_set_edit_slot(APP.sel, (note - 36) & 15);   /* the SOUND page follows the drum played */
             APP.dirty = 1;
         }
     } else {
@@ -325,8 +352,10 @@ void loupe_pad(int i, int vel, int down)
 {
     if (i < 0 || i >= LP_NPADS)
         return;
-    if (APP.padmode) {                           /* drum mode: the pads play the selected track */
-        int note = synth_engine(APP.sel) == ENG_DRUMS ? 36 + i : LP_KEY_LOW + APP.oct * 12 + i;
+    if (APP.padmode) {                           /* play mode: the pads play the selected track; as on drum pads,
+                                                  * the bottom row first (sound 1, the kick, bottom left) */
+        int n = i < 8 ? i + 8 : i - 8;
+        int note = synth_engine(APP.sel) == ENG_DRUMS ? 36 + n : LP_KEY_LOW + APP.oct * 12 + n;
         play_note(note, vel, down);
         return;
     }
@@ -724,9 +753,12 @@ uint32_t loupe_pad_rgb(int i)
     const track_lp_t *t;
     if (i < 0 || i >= LP_NPADS)
         return 0;
-    if (APP.padmode) {
+    if (APP.padmode) {                           /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];
-        return scale_rgb(c, (i & 7) == 0 ? 220 : 110);
+        int n = i < 8 ? i + 8 : i - 8;
+        if (synth_engine(APP.sel) == ENG_DRUMS && n == synth_edit_slot(APP.sel))
+            return 0xFFFFFF;
+        return scale_rgb(c, n < 8 ? 200 : 110);
     }
     t = &LP.t[i & 7];
     if (i < 8) {

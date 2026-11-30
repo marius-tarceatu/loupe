@@ -113,7 +113,7 @@ static void footer_bar(void)
         scat(b, TRACK_NAME[t]);
         scat(b, " - ");
         if (synth_engine(t) == ENG_DRUMS)
-            scat(b, synth_drum_name(t, APP.drum_slot));
+            scat(b, synth_drum_name(t, synth_edit_slot(t)));
         else
             scat(b, synth_preset_name(ENG_VA, synth_preset(t)));
         gfx_text(x, FOOT_Y + 1, &FONT_M, b, C_INK);
@@ -272,6 +272,31 @@ typedef struct {
     int frac;                    /* 0..256, -1 = no bar */
 } cell_t;
 
+/* a column's value must fit its 28 pixels: drop the unit, then letters (the large readout shows it whole) */
+static void fit_text(char *v, int w)
+{
+    static const char *const units[] = {"st", "ms", "Hz", "%", "s"};
+    int n = 0, i;
+    while (v[n])
+        n++;
+    for (i = 0; i < 5 && gfx_text_w(&FONT_S, v) > w; i++) {
+        int u = 0;
+        while (units[i][u])
+            u++;
+        if (n > u && v[n - u - 1] >= '0' && v[n - u - 1] <= '9') {
+            int k, same = 1;
+            for (k = 0; k < u; k++)
+                same &= v[n - u + k] == units[i][k];
+            if (same) {
+                n -= u;
+                v[n] = 0;
+            }
+        }
+    }
+    while (n > 1 && gfx_text_w(&FONT_S, v) > w)
+        v[--n] = 0;
+}
+
 /* the knob page: a large readout of the last knob touched over eight columns, one per knob, left to right */
 static void knob_page(const char *title, const char *right, const cell_t *c, const char *big_label,
                       const char *big_value, int big_frac, const char *nav_l, const char *nav_r, int dots, int dot)
@@ -300,7 +325,15 @@ static void knob_page(const char *title, const char *right, const cell_t *c, con
             gfx_fill(x, 98, w, 116, C_SEL);
             gfx_frame(x, 98, w, 116, 1, C_ACC);
         }
-        gfx_text_c(x + w / 2, 100, &FONT_S, c[i].value, act ? C_ACC : C_SOFT);
+        {
+            char v[12];
+            int k;
+            for (k = 0; k < 11 && c[i].value[k]; k++)
+                v[k] = c[i].value[k];
+            v[k] = 0;
+            fit_text(v, w);
+            gfx_text_c(x + w / 2, 100, &FONT_S, v, act ? C_ACC : C_SOFT);
+        }
         if (c[i].frac >= 0) {
             int bh = 74, fh = bh * lp_clamp(c[i].frac, 0, 256) / 256;
             gfx_fill(x + 8, 118, 12, bh, C_LANE);
@@ -345,7 +378,10 @@ static void sound_page(void)
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - ");
-    scat(title, synth_engine_name(synth_engine(t)));
+    if (synth_engine(t) == ENG_DRUMS)
+        scat(title, n == 0 ? synth_drum_name(t, synth_edit_slot(t)) : synth_preset_name(ENG_DRUMS, synth_preset(t)));
+    else
+        scat(title, synth_engine_name(synth_engine(t)));
     right[0] = 0;
     scat(right, pg->title);
     scat(right, " ");

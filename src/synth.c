@@ -19,72 +19,6 @@ static track_t trk[NPART];
 #include "../third_party/felucca-engines/src/dsp.c"
 #include "../third_party/felucca-engines/src/eng_analog.c"
 
-/* ---------------------------------------------------------------- drums --- */
-enum { DT_TONE, DT_SNARE, DT_NOISE, DT_CLAP, DT_METAL, DT_SHAKE };
-typedef struct {
-    const char *name;
-    uint8_t type;
-    uint16_t hz;                 /* base pitch */
-    uint8_t sweep;               /* pitch envelope depth: start = hz * (1 + sweep / 16) */
-    uint8_t sweep_ms;            /* its half-life */
-    uint16_t decay_ms;           /* amplitude half-life */
-    uint8_t noise;               /* noise level 0..255 (DT_TONE: the attack click) */
-    uint8_t tone;                /* noise colour: one-pole high-pass amount 0..255 (higher = brighter) */
-    uint8_t level;               /* 0..255 */
-} dkit_t;
-
-static const dkit_t KIT_DRUM[16] = {
-    {"KICK", DT_TONE, 48, 48, 9, 140, 60, 0, 255},
-    {"SNARE", DT_SNARE, 185, 8, 6, 70, 200, 150, 210},
-    {"CLAP", DT_CLAP, 1100, 0, 0, 90, 255, 180, 200},
-    {"CL HAT", DT_METAL, 400, 0, 0, 22, 120, 235, 150},
-    {"OP HAT", DT_METAL, 400, 0, 0, 160, 120, 235, 140},
-    {"LO TOM", DT_TONE, 95, 12, 30, 170, 30, 0, 220},
-    {"MID TOM", DT_TONE, 135, 12, 30, 150, 30, 0, 215},
-    {"HI TOM", DT_TONE, 190, 12, 30, 130, 30, 0, 210},
-    {"RIM", DT_TONE, 1650, 4, 2, 12, 140, 200, 170},
-    {"COWBELL", DT_METAL, 540, 0, 0, 90, 0, 120, 150},
-    {"CLAVE", DT_TONE, 2400, 0, 0, 25, 0, 0, 170},
-    {"SHAKER", DT_SHAKE, 0, 0, 0, 40, 255, 220, 120},
-    {"CRASH", DT_METAL, 330, 0, 0, 700, 255, 245, 120},
-    {"KICK 2", DT_TONE, 60, 80, 5, 70, 120, 0, 255},
-    {"SNARE 2", DT_SNARE, 240, 6, 4, 40, 220, 190, 200},
-    {"ZAP", DT_TONE, 120, 200, 18, 90, 0, 0, 190},
-};
-static const dkit_t KIT_PERC[16] = {
-    {"CONGA LO", DT_TONE, 190, 6, 8, 120, 40, 0, 220},
-    {"CONGA HI", DT_TONE, 285, 6, 8, 100, 40, 0, 215},
-    {"BONGO LO", DT_TONE, 360, 5, 6, 70, 50, 0, 210},
-    {"BONGO HI", DT_TONE, 520, 5, 6, 60, 50, 0, 205},
-    {"TIMBAL LO", DT_SNARE, 330, 3, 4, 110, 90, 200, 180},
-    {"TIMBAL HI", DT_SNARE, 480, 3, 4, 100, 90, 210, 175},
-    {"COWBELL", DT_METAL, 560, 0, 0, 110, 0, 120, 150},
-    {"CLAVE", DT_TONE, 2500, 0, 0, 30, 0, 0, 170},
-    {"WOODBLOCK", DT_TONE, 1100, 2, 1, 35, 60, 120, 180},
-    {"SHAKER", DT_SHAKE, 0, 0, 0, 50, 255, 220, 120},
-    {"TAMBOURINE", DT_SHAKE, 0, 0, 0, 120, 255, 245, 130},
-    {"TRIANGLE", DT_TONE, 3300, 0, 0, 900, 0, 0, 90},
-    {"GUIRO", DT_CLAP, 2200, 0, 0, 120, 255, 200, 140},
-    {"CABASA", DT_SHAKE, 0, 0, 0, 30, 255, 250, 110},
-    {"AGOGO LO", DT_METAL, 700, 0, 0, 140, 0, 140, 140},
-    {"AGOGO HI", DT_METAL, 1050, 0, 0, 120, 0, 140, 140},
-};
-
-#define NDRUM 8
-typedef struct {
-    uint8_t active, slot, kit;
-    int32_t amp;                 /* Q16, amplitude envelope */
-    int32_t amp_k;               /* Q16 per block */
-    int32_t sweep;               /* Q16, pitch envelope */
-    int32_t sweep_k;
-    int32_t namp;                /* noise envelope */
-    int32_t namp_k;
-    int32_t vel;                 /* Q15 */
-    uint32_t ph, ph2;
-    int32_t nstate, hp, lp, bp1, bp2;
-    uint32_t age;
-} dvoice_t;
-
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
     uint8_t eng, preset, level, mute_live, mono;
@@ -95,17 +29,16 @@ typedef struct {
     int32_t last_amp[NVOICE];
     uint32_t age;
     int32_t peak;
-    dvoice_t d[NDRUM];
 } part_t;
 
 static part_t part[NPART];
+#include "drums.inc"
 static int32_t master_q12 = 1900;
 static int32_t click_amp, click_k, click_level = 90;
 static uint32_t click_ph, click_inc;
 static uint32_t vage;
 
 static const char *const N_FTYPE[] = {"LP", "BP", "HP"};
-static const char *const N_KIT[] = {"DRUM", "PERC"};
 
 static const ppage_t PAGES_VA[2] = {
     {"MAIN", {
@@ -129,18 +62,17 @@ static const ppage_t PAGES_VA[2] = {
         {"VOL", "VOLUME", SP_VOL, 0, 127, PF_PCT, 0},
     }},
 };
-static const ppage_t PAGES_DRUM[1] = {
-    {"KIT", {
-        {"KIT", "KIT", SP_E0, 0, 1, PF_ENUM, N_KIT},
-        {"TUNE", "KIT TUNE", SP_E1, 0, 127, PF_BIP, 0},
-        {"DCAY", "KIT DECAY", SP_E2, 0, 127, PF_BIP, 0},
-        {"TONE", "KIT TONE", SP_E3, 0, 127, PF_BIP, 0},
-        {"CRSH", "CRUSH", SP_E4, 0, 127, PF_PCT, 0},
-        {0, 0, 0, 0, 0, 0, 0},
-        {0, 0, 0, 0, 0, 0, 0},
-        {"VOL", "VOLUME", SP_VOL, 0, 127, PF_PCT, 0},
-    }},
-};
+static const ppage_t PAGE_KIT = {"KIT", {
+    {"KIT", "KIT", SP_E0, 0, KIT_COUNT - 1, PF_ENUM, N_DRUMKIT},
+    {"TUNE", "KIT TUNE", SP_E1, 0, 127, PF_SEMI, 0},
+    {"DCAY", "KIT DECAY", SP_E2, 0, 127, PF_BIP, 0},
+    {"CRSH", "CRUSH", SP_E3, 0, 127, PF_PCT, 0},
+    {"COMP", "COMPRESSOR", SP_E4, 0, 127, PF_PCT, 0},
+    {"SWNG", "SWING", SP_E5, 0, 127, PF_PCT, 0},
+    {"LVL", "KIT LEVEL", SP_VOL, 0, 127, PF_PCT, 0},
+    {"DLY", "DELAY SEND", SP_E6, 0, 127, PF_PCT, 0},
+}};
+static ppage_t page_sound[NPART];        /* the drum SOUND page, built for the sound being edited */
 
 /* ------------------------------------------------------------- helpers --- */
 static int32_t blocks_of_ms(int32_t ms)
@@ -166,33 +98,59 @@ static int32_t time_ms(int32_t x)            /* 0..127 -> 1 ms .. ~4 s */
 static uint32_t hz_inc(int32_t hz) { return (uint32_t)hz * 97391u; }   /* 2^32 / 44100 */
 
 /* --------------------------------------------------------------- setup --- */
-int synth_npresets(int eng) { return eng == ENG_VA ? ENG_ANALOG.npresets : 2; }
+int synth_npresets(int eng) { return eng == ENG_VA ? ENG_ANALOG.npresets : KIT_COUNT; }
 const char *synth_engine_name(int eng) { return eng == ENG_VA ? "VA" : "DRUMS"; }
 const char *synth_preset_name(int eng, int pr)
 {
     if (eng == ENG_VA)
         return ENG_ANALOG.presets[lp_clamp(pr, 0, ENG_ANALOG.npresets - 1)].name;
-    return pr ? "PERC KIT" : "DRUM KIT";
+    return N_DRUMKIT[lp_clamp(pr, 0, KIT_COUNT - 1)];
 }
 int synth_engine(int p) { return part[p].eng; }
 int synth_preset(int p) { return part[p].preset; }
-int synth_param(int p, int id) { return trk[p].p[id & 15]; }
+int synth_param(int p, int id)
+{
+    if (id >= SP_SLOT0)
+        return dpart[p].sp[((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1)][(id - SP_SLOT0) % DS_COUNT];
+    return trk[p].p[id & 15];
+}
 int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
-int synth_npages(int p) { return part[p].eng == ENG_VA ? 2 : 1; }
+int synth_npages(int p) { return 2; }
+
+/* the drum SOUND page: the eight parameters of the sound being edited (its extra named by what it plays) */
+static const ppage_t *drum_sound_page(int p)
+{
+    static const char *const LBL[DS_COUNT] = {"TUNE", "DCAY", "TONE", 0, "DRV", "LVL", "PAN", "REV"};
+    static const char *const NAME[DS_COUNT] = {"TUNE", "DECAY", "TONE", 0, "DRIVE", "LEVEL", "PAN", "REVERB SEND"};
+    static const uint8_t FMT[DS_COUNT] = {PF_SEMI, PF_BIP, PF_BIP, PF_BIP, PF_PCT, PF_PCT, PF_PAN, PF_PCT};
+    ppage_t *pg = &page_sound[p];
+    int s = dpart[p].edit, k, run = (int)dv_run_type(kit_slot(trk[p].p[SP_E0], s).type);
+    pg->title = "SOUND";
+    for (k = 0; k < DS_COUNT; k++) {
+        pdesc_t *d = &pg->p[k];
+        d->label = LBL[k] ? LBL[k] : slot_extra(run, 0);
+        d->name = NAME[k] ? NAME[k] : slot_extra(run, 1);
+        d->id = (uint8_t)DSLOT_ID(s, k);
+        d->min = 0;
+        d->max = 127;
+        d->fmt = FMT[k];
+        d->names = 0;
+    }
+    return pg;
+}
+
 const ppage_t *synth_page(int p, int n)
 {
     if (part[p].eng == ENG_VA)
         return &PAGES_VA[lp_clamp(n, 0, 1)];
-    return &PAGES_DRUM[0];
+    return n ? &PAGE_KIT : drum_sound_page(p);
 }
 
-const char *synth_drum_name(int p, int slot)
-{
-    const dkit_t *k = trk[p].p[SP_E0] ? KIT_PERC : KIT_DRUM;
-    return k[slot & 15].name;
-}
+const char *synth_drum_name(int p, int slot) { return kit_slot(trk[p].p[SP_E0], slot).name; }
+void synth_set_edit_slot(int p, int slot) { dpart[p].edit = (uint8_t)(slot & (NSLOT - 1)); }
+int synth_edit_slot(int p) { return dpart[p].edit; }
 
 void synth_all_off(int p)
 {
@@ -211,7 +169,6 @@ void synth_set_engine(int p, int eng)
     int k;
     for (k = 0; k < NVOICE; k++)
         lp_memset(&trk[p].v[k], 0, sizeof(voice_t));
-    lp_memset(part[p].d, 0, sizeof part[p].d);
     part[p].eng = (uint8_t)eng;
     synth_load_preset(p, 0);
 }
@@ -236,15 +193,21 @@ void synth_load_preset(int p, int pr)
         t->p[SP_GLIDE] = ps->mono ? 12 : 0;
         pt->mono = ps->mono;
     } else {
-        t->p[SP_E0] = (int16_t)pr;
-        t->p[SP_E1] = t->p[SP_E2] = t->p[SP_E3] = 64;
+        t->p[SP_E0] = (int16_t)pr;                   /* the kit */
+        t->p[SP_E1] = t->p[SP_E2] = 64;
         pt->mono = 0;
+        drum_init_part(p);
     }
     t->p[SP_VOL] = 100;
 }
 
 void synth_set_param(int p, int id, int v)
 {
+    if (id >= SP_SLOT0) {                            /* a drum sound's parameter */
+        int s = ((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1), k = (id - SP_SLOT0) % DS_COUNT;
+        dpart[p].sp[s][k] = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
     id &= 15;
     if (part[p].eng == ENG_VA) {
         const ppage_t *pg;
@@ -255,8 +218,14 @@ void synth_set_param(int p, int id, int v)
                 if (pg->p[k].label && pg->p[k].id == id)
                     v = lp_clamp(v, pg->p[k].min, pg->p[k].max);
         }
-    } else if (id == SP_E0) {
-        v = lp_clamp(v, 0, 1);
+    } else if (id == SP_E0) {                        /* another kit: its sounds' parameters from their design */
+        v = lp_clamp(v, 0, KIT_COUNT - 1);
+        if (v != trk[p].p[SP_E0]) {
+            trk[p].p[SP_E0] = (int16_t)v;
+            part[p].preset = (uint8_t)v;
+            drum_reset_sounds(p);
+        }
+        return;
     }
     trk[p].p[id] = (int16_t)lp_clamp(v, 0, 127);
 }
@@ -271,12 +240,13 @@ void synth_press(int p, int v) { part[p].press = lp_clamp(v, 0, 127); }
 void synth_init(void)
 {
     static const uint8_t def_eng[NPART] = {ENG_DRUMS, ENG_DRUMS, ENG_VA, ENG_VA, ENG_VA, ENG_VA, ENG_VA, ENG_VA};
-    static const uint8_t def_pre[NPART] = {0, 1, 2, 5, 1, 0, 8, 11};   /* kit, perc, SQR BASS, SINE KEY, SOFT PAD,
-                                                                        * SAW LEAD, PLUCK, STRINGS */
+    static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, 2, 5, 1, 0, 8, 11};   /* BASIC, PERC, SQR BASS,
+                                                                        * SINE KEY, SOFT PAD, SAW LEAD, PLUCK, STRINGS */
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);
     for (p = 0; p < NPART; p++) {
+        drum_init_part(p);
         part[p].eng = def_eng[p];
         synth_load_preset(p, def_pre[p]);
         part[p].level = 100;
@@ -445,139 +415,12 @@ static void va_render(int p, int32_t *out)
     }
 }
 
-/* ---------------------------------------------------------- drum voices --- */
-static void drum_hit(int p, int slot, int vel)
-{
-    part_t *pt = &part[p];
-    track_t *t = &trk[p];
-    const dkit_t *kit = t->p[SP_E0] ? KIT_PERC : KIT_DRUM;
-    const dkit_t *d = &kit[slot & 15];
-    dvoice_t *v = 0;
-    int k, oldest = 0;
-    int32_t dec = d->decay_ms * (64 + t->p[SP_E2]) / 128;   /* KIT DECAY: x0.5 .. x1.5 */
-    for (k = 0; k < NDRUM; k++)                      /* the same sound again: choke it (hats too) */
-        if (pt->d[k].active && (pt->d[k].slot == (slot & 15) || ((slot & 15) == 3 && pt->d[k].slot == 4))) {
-            v = &pt->d[k];
-            break;
-        }
-    if (!v)
-        for (k = 0; k < NDRUM; k++)
-            if (!pt->d[k].active) {
-                v = &pt->d[k];
-                break;
-            }
-    if (!v) {
-        for (k = 1; k < NDRUM; k++)
-            if (pt->d[k].age < pt->d[oldest].age)
-                oldest = k;
-        v = &pt->d[oldest];
-    }
-    v->active = 1;
-    v->slot = (uint8_t)(slot & 15);
-    v->kit = (uint8_t)(t->p[SP_E0] != 0);
-    v->amp = 65536;
-    v->amp_k = half_life_k(blocks_of_ms(dec < 2 ? 2 : dec));
-    v->sweep = d->sweep ? 65536 : 0;
-    v->sweep_k = half_life_k(blocks_of_ms(d->sweep_ms ? d->sweep_ms : 1));
-    v->namp = d->noise << 8;
-    v->namp_k = half_life_k(blocks_of_ms(d->type == DT_TONE ? 3 : (d->type == DT_SNARE ? dec * 2 / 3 + 1 : dec)));
-    v->vel = 6000 + vel * 210;
-    v->ph = v->ph2 = 0;
-    if (!v->nstate)
-        v->nstate = 0x13579BDF + (int32_t)vage;
-    v->hp = v->lp = v->bp1 = v->bp2 = 0;
-    v->age = ++vage;
-}
-
-static void drum_render(int p, int32_t *out)
-{
-    part_t *pt = &part[p];
-    track_t *t = &trk[p];
-    int k, i;
-    int32_t tune = t->p[SP_E1] - 64;                 /* +-64: about +-1 octave */
-    int32_t tone = t->p[SP_E3] - 64;
-    int32_t crush = t->p[SP_E4];
-    for (k = 0; k < NDRUM; k++) {
-        dvoice_t *v = &pt->d[k];
-        const dkit_t *d;
-        int32_t a0, a1, n0, n1, hz, hpk;
-        uint32_t inc;
-        if (!v->active)
-            continue;
-        d = &(v->kit ? KIT_PERC : KIT_DRUM)[v->slot];
-        a0 = v->amp;
-        n0 = v->namp;
-        v->amp = (int32_t)(((int64_t)v->amp * v->amp_k) >> 16);
-        v->namp = (int32_t)(((int64_t)v->namp * v->namp_k) >> 16);
-        v->sweep = (int32_t)(((int64_t)v->sweep * v->sweep_k) >> 16);
-        a1 = v->amp;
-        n1 = v->namp;
-        if (a1 < 40 && n1 < 40) {
-            v->active = 0;
-            continue;
-        }
-        hz = d->hz + (int32_t)(((int64_t)d->hz * d->sweep * v->sweep) >> 20);
-        hz = hz * (256 + tune * 3) / 256;
-        inc = hz_inc(lp_clamp(hz, 20, 12000));
-        hpk = lp_clamp(d->tone + tone * 2, 0, 250);
-        for (i = 0; i < LP_BLOCK; i++) {
-            int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK;
-            int32_t na = n0 + ((n1 - n0) * i) / LP_BLOCK;
-            int32_t s = 0, nz, y;
-            nz = (int32_t)(noise32(&v->nstate) >> 17) - 16384;      /* +-16384 */
-            v->hp += ((nz - v->hp) * (256 - hpk)) >> 8;            /* the noise colour: nz - lowpass = high-pass */
-            nz = nz - v->hp;
-            switch (d->type) {
-            case DT_TONE:
-                v->ph += inc;
-                s = (osc_sine(v->ph) * a) >> 16;
-                s += (nz * na) >> 16;
-                break;
-            case DT_SNARE:
-                v->ph += inc;
-                s = ((osc_sine(v->ph) * a) >> 17) + ((nz * na) >> 15);
-                break;
-            case DT_CLAP: {                                  /* three quick bursts, then the tail */
-                int32_t burst;
-                v->ph += 1u << 17;                           /* the burst clock: 2^32 / 2^17 samples = 0.74 s a turn */
-                burst = (v->ph >> 26) < 3u ? ((v->ph >> 24) & 3u) < 2u : 1;   /* ~6 ms on/off, three times */
-                v->bp1 += (nz - v->bp1) >> 2;
-                s = burst ? (v->bp1 * na) >> 15 : 0;
-                break;
-            }
-            case DT_METAL:
-                v->ph += inc;
-                v->ph2 += inc + (inc >> 1) + (inc >> 4);           /* an inharmonic partner */
-                y = ((v->ph >> 31) ? 9000 : -9000) + ((v->ph2 >> 31) ? 9000 : -9000);
-                v->bp1 += (y - v->bp1) >> 1;
-                y = y - v->bp1;                                     /* a little brighter */
-                s = (y * a) >> 16;
-                s += (nz * na) >> 17;
-                break;
-            case DT_SHAKE:
-                s = (nz * na) >> 15;
-                (void)a;
-                break;
-            default:
-                break;
-            }
-            s = (s * v->vel) >> 15;
-            s = (s * d->level) >> 8;
-            if (crush > 8) {
-                int32_t q = 64 + (127 - crush) * 12;
-                s = s / q * q;
-            }
-            out[i] += s;
-        }
-    }
-}
-
 /* -------------------------------------------------------------- the API --- */
 void synth_note(int p, int note, int vel, int on)
 {
     if (part[p].eng == ENG_DRUMS) {
         if (on)
-            drum_hit(p, ((note - 36) % 16 + 16) % 16, vel);
+            drum_hit(p, ((note - 36) % NSLOT + NSLOT) % NSLOT, vel);
         return;
     }
     va_note(p, note, vel, on);
@@ -611,29 +454,36 @@ static int32_t soft(int32_t x)
 
 void synth_render(int16_t *lr, int frames)
 {
-    int32_t mix[LP_BLOCK], buf[LP_BLOCK];
+    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK];
     int f, p, i;
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
         app_audio_block();                           /* the looper and the queued commands, once a block */
-        lp_memset(mix, 0, sizeof mix);
+        lp_memset(mixl, 0, sizeof mixl);
+        lp_memset(mixr, 0, sizeof mixr);
         for (p = 0; p < NPART; p++) {
             part_t *pt = &part[p];
             int32_t g, pk = 0;
-            lp_memset(buf, 0, sizeof buf);
-            if (pt->eng == ENG_VA)
-                va_render(p, buf);
-            else
-                drum_render(p, buf);
+            lp_memset(bl, 0, sizeof bl);
+            if (pt->eng == ENG_VA) {
+                va_render(p, bl);
+                lp_memcpy(br, bl, sizeof br);
+            } else {
+                lp_memset(br, 0, sizeof br);
+                drum_render(p, bl, br);
+            }
             g = (pt->level * pt->level) * trk[p].p[SP_VOL] / 127;   /* fader squared x volume: 0 .. 16129 */
             if (pt->mute_live)
                 g = 0;
             for (i = 0; i < LP_BLOCK; i++) {
-                int32_t s = (int32_t)(((int64_t)buf[i] * g) >> 14);
-                int32_t as = s < 0 ? -s : s;
-                if (as > pk)
-                    pk = as;
-                mix[i] += s;
+                int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+                if (al > pk)
+                    pk = al;
+                if (ar > pk)
+                    pk = ar;
+                mixl[i] += l;
+                mixr[i] += r;
             }
             pk >>= 6;
             if (pk > 255)
@@ -647,19 +497,18 @@ void synth_render(int16_t *lr, int frames)
             click_amp = (int32_t)(((int64_t)click_amp * click_k) >> 16);
             a1 = click_amp;
             for (i = 0; i < LP_BLOCK; i++) {
-                int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK;
+                int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK, c;
                 click_ph += click_inc;
-                mix[i] += ((osc_sine(click_ph) * a) >> 17) * click_level / 127;
+                c = ((osc_sine(click_ph) * a) >> 17) * click_level / 127;
+                mixl[i] += c;
+                mixr[i] += c;
             }
         }
         for (i = 0; i < LP_BLOCK; i++) {
-            int32_t s = soft((int32_t)(((int64_t)mix[i] * master_q12) >> 12));
-            if (s > 32767)
-                s = 32767;
-            if (s < -32768)
-                s = -32768;
-            lr[(f + i) * 2] = (int16_t)s;
-            lr[(f + i) * 2 + 1] = (int16_t)s;
+            int32_t l = soft((int32_t)(((int64_t)mixl[i] * master_q12) >> 12));
+            int32_t r = soft((int32_t)(((int64_t)mixr[i] * master_q12) >> 12));
+            lr[(f + i) * 2] = (int16_t)lp_clamp(l, -32768, 32767);
+            lr[(f + i) * 2 + 1] = (int16_t)lp_clamp(r, -32768, 32767);
         }
     }
 }

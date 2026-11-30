@@ -27,7 +27,6 @@ typedef struct {
     uint32_t taps[4];
     uint8_t ntaps;
     uint8_t dirty;
-    uint8_t drum_slot;           /* last drum hit (the drum name in the footer) */
 } app_t;
 
 extern app_t APP;

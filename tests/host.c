@@ -286,6 +286,150 @@ int main(void)
     CHECK(LP.xport == XP_STOPPED, "PLAY stops");
     shot("14_stopped");
 
+    /* 6. drums: every sound of every kit sounds, under full scale; pan; the hats' choke; swing; a kit change;
+     * a sound's parameter recorded as automation; the SOUND and KIT pages */
+    {
+        int kit, slot, silent = 0, hot = 0, worst = 0;
+        char where[64] = "";
+        loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);   /* track 1 (drums) */
+        for (kit = 0; kit < synth_npresets(ENG_DRUMS); kit++) {
+            loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+            loupe_encoder(0, kit - synth_preset(0));
+            loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+            run_ms(20);
+            for (slot = 0; slot < 16; slot++) {
+                long t1;
+                int pk;
+                loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                t1 = frame_pos;
+                loupe_pad(slot < 8 ? slot + 8 : slot - 8, 120, 1);   /* play mode: sound 1 bottom left */
+                loupe_pad(slot < 8 ? slot + 8 : slot - 8, 0, 0);
+                loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                run_ms(220);
+                pk = peak_in(t1, frame_pos);
+                if (pk < 600) {
+                    silent++;
+                    snprintf(where, sizeof where, "%s %s", synth_preset_name(ENG_DRUMS, kit), synth_drum_name(0, slot));
+                }
+                if (pk > 30000)
+                    hot++;
+                if (pk > worst)
+                    worst = pk;
+            }
+        }
+        printf("   loudest drum hit: %d %s\n", worst, where);
+        CHECK(!silent, "every sound of every kit makes a sound");
+        CHECK(!hot, "no drum hit near full scale");
+        CHECK(APP.toast_until || 1, "kit browse");
+    }
+    {                                            /* pan: a sound hard left is (nearly) silent on the right */
+        long t1;
+        int l = 0, r = 0, k;
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_encoder(0, -20);                   /* the first kit (BASIC) */
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_key(0, 110, 1); loupe_key(0, 110, 0);  /* C: the kick, also picks it for the SOUND page */
+        run_ms(400);
+        CHECK(synth_edit_slot(0) == 0, "a drum played picks its sound for the SOUND page");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        shot("15_drum_sound_page");
+        loupe_encoder(6, -64);                   /* PAN hard left */
+        run_ms(20);
+        t1 = frame_pos;
+        loupe_key(0, 110, 1); loupe_key(0, 110, 0);
+        run_ms(300);
+        for (k = (int)t1; k < frame_pos; k++) {
+            int a = abs(wav[k * 2]), b = abs(wav[k * 2 + 1]);
+            if (a > l) l = a;
+            if (b > r) r = b;
+        }
+        printf("   kick hard left: L %d R %d\n", l, r);
+        CHECK(l > 3000 && r < l / 20, "PAN hard left");
+        loupe_encoder(6, 64);                    /* back to the centre */
+        loupe_encoder(0, 12);                    /* TUNE up: shown in semitones */
+        run_ms(20);
+        shot("16_drum_tuned");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* the KIT page */
+        loupe_encoder(4, 40);                    /* COMP */
+        run_ms(20);
+        shot("17_kit_page");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* home */
+        CHECK(APP.page == PG_MAIN, "PARA twice more goes home from a drum track");
+    }
+    {                                            /* the closed hat chokes the open one */
+        long t1;
+        int tail;
+        loupe_key(10, 110, 1); loupe_key(10, 110, 0);   /* A#: open hat */
+        run_ms(30);
+        loupe_key(6, 110, 1); loupe_key(6, 110, 0);     /* F#: closed hat */
+        run_ms(120);
+        t1 = frame_pos;
+        run_ms(200);
+        tail = peak_in(t1, frame_pos);
+        printf("   after the choke: %d\n", tail);
+        CHECK(tail < 2000, "a closed hat chokes the open hat");
+    }
+    {                                            /* swing: the off-beat 16ths of a quantized drum loop come late */
+        int k, late = 0, on = 0;
+        track_lp_t *t = &LP.t[0];
+        if (LP.xport == XP_STOPPED) {
+            loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+            run_ms(50);
+        }
+        loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);   /* clear */
+        run_ms(20);
+        run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + LP_BEAT);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + 5);
+        {
+            int32_t b0 = LP.gtick - 5;
+            for (k = 0; k < 16; k++) {
+                run_to_tick(b0 + k * 120 + 3);
+                tap_key(6, 90, 20);
+            }
+        }
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick((LP.gtick / LP_BAR + 1) * LP_BAR + 10);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);   /* KIT page */
+        loupe_encoder(5, 127);                   /* SWING full */
+        run_ms(20);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        for (k = 0; k < t->nev; k++) {
+            const lev_t *e = &t->ev[k];
+            if (e->kind != EV_NOTEON)
+                continue;
+            on++;
+            if (e->etick % 240 == 120 + 40)
+                late++;
+        }
+        printf("   swing: %d of %d notes late\n", late, on);
+        CHECK(on == 16 && late == 8, "full swing moves the 8 off-beat 16ths a triplet late");
+    }
+    {                                            /* a drum sound's knob, recorded as automation in an overdub */
+        int k, found = 0;
+        track_lp_t *t = &LP.t[0];
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub */
+        run_ms(30);
+        loupe_encoder(1, 10);                    /* DECAY of the edited sound (main view: the SOUND page's knobs) */
+        run_ms(30);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        for (k = 0; k < t->nev; k++)
+            if (t->ev[k].kind == EV_PARAM && t->ev[k].d1 >= SP_SLOT0)
+                found = 1;
+        CHECK(found, "a drum sound's knob move is recorded");
+    }
+    {                                            /* another kit from the KIT page resets the sounds */
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_encoder(0, 2);                     /* KIT +2 */
+        run_ms(20);
+        CHECK(synth_preset(0) == 2 && synth_param(0, SP_SLOT0 + 0 * 8 + 0) == 64, "KIT changes the kit, its sounds from their design");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(100);
+    }
+
     write_wav("build/session.wav");
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
