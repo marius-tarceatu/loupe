@@ -103,7 +103,7 @@ static void cat(char *d, const char *s, int max)
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_MASTER, OP_CLICK,
-    OP_ENDREC
+    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -130,15 +130,17 @@ static void run(const cmd_t *c)
         synth_note(t, c->b, c->c, c->c != 0);
         looper_live(t, c->c ? EV_NOTEON : EV_NOTEOFF, c->b, c->c);
         break;
-    case OP_PARAM:
+    case OP_PARAM: {
+        int old = synth_param(t, c->b);
         synth_set_param(t, c->b, c->c);
         if (synth_engine(t) == ENG_DRUMS && (c->b == SP_E0 || c->b == SP_E5)) {
             if (c->b == SP_E5)
                 looper_set_swing(t, c->c);   /* swing is the track's timing: set, not recorded */
             break;                           /* nor is a kit change */
         }
-        looper_live(t, EV_PARAM, c->b, c->c);
+        looper_param(t, c->b, synth_param(t, c->b), old);
         break;
+    }
     case OP_BEND:
         synth_bend(t, c->b | c->c << 7);
         looper_live(t, EV_BEND, c->b, c->c);
@@ -170,6 +172,13 @@ static void run(const cmd_t *c)
     case OP_MASTER: synth_set_master(c->a); break;
     case OP_CLICK: synth_set_click_level(c->a); break;
     case OP_ENDREC: looper_end_recording(t); break;
+    case OP_LENGTH: looper_set_length(t, c->b ? 1 : -1); break;
+    case OP_CLEARAUTO: looper_clear_auto(t); break;
+    case OP_SWING:                           /* the loop page's swing; a drum track's KIT page shows it too */
+        looper_set_swing(t, c->b);
+        if (synth_engine(t) == ENG_DRUMS)
+            synth_set_param(t, SP_E5, c->b);
+        break;
     default: break;
     }
 }
@@ -585,6 +594,22 @@ static void edit_param(int k, int delta)
     APP.dirty = 1;
 }
 
+/* LENGTH on the loop page: one step a turn, x2 or / 2 (the looper refuses what it can't; the reason is shown here) */
+static void loop_length(int t, int delta)
+{
+    const track_lp_t *tr = &LP.t[t];
+    if (!looper_has_loop(tr) || tr->state != TS_PLAY) {
+        toast("RECORD A LOOP FIRST");
+    } else if (delta > 0 && 2 * tr->len > LP_MAXLEN) {
+        toast("8 BARS IS THE LONGEST");
+    } else if (delta < 0 && ((tr->len & 1u) || tr->len / 2 < LP_BEAT)) {
+        toast("1 BEAT IS THE SHORTEST");
+    } else {
+        push(OP_LENGTH, t, delta > 0, 0);
+        toast(delta > 0 ? "LOOP DOUBLED" : "LOOP HALVED");
+    }
+}
+
 void loupe_encoder(int k, int delta)
 {
     int t = APP.sel;
@@ -607,6 +632,16 @@ void loupe_encoder(int k, int delta)
             set_quant(t, tr->q_on, tr->q_grid, lp_clamp(tr->q_str + delta * 5, 0, 100));
         else if (k == 3)
             push(OP_MODE, t, delta > 0, 0);
+        else if (k == 4)
+            push(OP_SWING, t, lp_clamp(tr->swing + delta * (delta > 1 || delta < -1 ? 4 : 2), 0, 127), 0);
+        else if (k == 5)
+            loop_length(t, delta);
+        else if (k == 6 && delta < 0) {
+            if (looper_auto_lanes(tr)) {
+                push(OP_CLEARAUTO, t, 0, 0);
+                toast("KNOB MOVES CLEARED");
+            }
+        }
         break;
     case PG_GLOBAL:
         if (k == 0) {

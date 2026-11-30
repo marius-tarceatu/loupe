@@ -114,6 +114,49 @@ static void tap_key(int idx, int vel, int hold_ms)
     loupe_key(idx, vel, 0);
 }
 
+static int vis_ev(const track_lp_t *t, const lev_t *e)
+{
+    return e->born <= t->cur_pass && (!e->dead || e->dead > t->cur_pass);
+}
+
+/* visible events of a kind (and a PARAM id: -1 any), optionally of one pass (0 any) */
+static int count_ev(const track_lp_t *t, int kind, int id, int pass)
+{
+    int k, n = 0;
+    for (k = 0; k < t->nev; k++) {
+        const lev_t *e = &t->ev[k];
+        if (e->kind == kind && (id < 0 || e->d1 == id) && (!pass || e->born == pass) && vis_ev(t, e))
+            n++;
+    }
+    return n;
+}
+
+/* the value a PARAM lane holds at position pos (its last move before pos, else its first) */
+static int lane_at(const track_lp_t *t, int id, int pos)
+{
+    int k, v = -1;
+    for (k = 0; k < t->nev; k++) {
+        const lev_t *e = &t->ev[k];
+        if (e->kind != EV_PARAM || e->d1 != id || !vis_ev(t, e))
+            continue;
+        if (e->etick < pos || v < 0)
+            v = e->d2;
+    }
+    return v;
+}
+
+/* run until the track's loop position reaches pos (its next pass there) */
+static void run_to_pos(const track_lp_t *t, int pos)
+{
+    int guard = 0, last = t->pos;
+    while (guard++ < 200000) {
+        run_frames(128);
+        if ((last < pos && t->pos >= pos) || (t->pos < last && t->pos >= pos))
+            return;
+        last = t->pos;
+    }
+}
+
 int main(void)
 {
     int i;
@@ -974,6 +1017,177 @@ int main(void)
         loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(300);
+    }
+
+    /* 9. knob recording and quantize polish (track 6, LEAD): a take of notes, knob moves overdubbed (thinned, their
+     * base kept), the loop chasing them each cycle and at play / unmute, a second overdub replacing the first where
+     * it passes, undo and redo with the knob going back, clearing the knob moves, bend thinned, the loop length
+     * doubled and halved (undoable), swing on the loop page */
+    if (LP.xport != XP_STOPPED) {
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    }
+    run_ms(200);
+    {
+        track_lp_t *t = &LP.t[5];
+        int v0, first, last, k, n, p2, p3, before, cut;
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* select track 6 */
+        CHECK(APP.sel == 5 && t->state == TS_EMPTY, "track 6 selected, empty");
+        v0 = synth_param(5, VA_CUT);
+        /* take 1: two notes, one bar */
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(100);
+        loupe_key(12, 100, 1); run_ms(200); loupe_key(12, 100, 0);
+        run_to_tick(LP_BAR / 2 + 100);
+        loupe_key(16, 100, 1); run_ms(200); loupe_key(16, 100, 0);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* close at the bar */
+        run_to_tick(LP_BAR + 50);
+        CHECK(t->state == TS_PLAY && t->len == LP_BAR, "take 1: a one-bar loop");
+        /* overdub 2: a cutoff sweep across the second half, ten moves 20 ms apart */
+        run_to_pos(t, LP_BAR / 2 - 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_pos(t, LP_BAR / 2);
+        for (k = 0; k < 10; k++) {
+            loupe_encoder(0, 1);
+            run_ms(20);
+        }
+        run_to_pos(t, LP_BAR - 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        p2 = t->cur_pass;
+        n = count_ev(t, EV_PARAM, VA_CUT, p2);
+        first = lane_at(t, VA_CUT, 0);
+        last = lane_at(t, VA_CUT, LP_BAR - 1);
+        printf("   knob pass: %d moves, %d -> %d (it was %d)\n", n, first, last, v0);
+        CHECK(n >= 8 && n <= 10 && first == v0 + 1 && last == v0 + 10, "ten knob moves recorded");
+        CHECK(synth_param(5, VA_CUT) == last, "after the sweep the cutoff is where it ended");
+        run_to_pos(t, 200);
+        CHECK(synth_param(5, VA_CUT) == first, "a new cycle starts from the sweep's first value (chase)");
+        run_to_pos(t, LP_BAR - 50);
+        CHECK(synth_param(5, VA_CUT) == last, "and the sweep plays again");
+        /* overdub 3: new moves over the same stretch replace the old */
+        run_to_pos(t, LP_BAR / 2 - 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_pos(t, LP_BAR / 2 - 20);
+        for (k = 0; k < 16; k++) {
+            loupe_encoder(0, k & 1 ? -1 : -2);
+            run_ms(20);
+        }
+        run_to_pos(t, LP_BAR - 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        p3 = t->cur_pass;
+        printf("   overdub over it: pass %d moves left %d, pass %d moves %d\n", p2, count_ev(t, EV_PARAM, VA_CUT, p2),
+               p3, count_ev(t, EV_PARAM, VA_CUT, p3));
+        CHECK(count_ev(t, EV_PARAM, VA_CUT, p2) == 0 && count_ev(t, EV_PARAM, VA_CUT, p3) > 8,
+              "moves overdubbed over the old ones replace them");
+        /* undo: the old moves back; undo again: the knob back where it was before any */
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        run_ms(20);
+        CHECK(t->cur_pass == p2 && count_ev(t, EV_PARAM, VA_CUT, p2) == n, "undo brings the first moves back");
+        CHECK(synth_param(5, VA_CUT) == lane_at(t, VA_CUT, t->pos), "and the cutoff follows them at once");
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        run_ms(20);
+        printf("   undo to before the knob moves: cutoff %d (was %d)\n", synth_param(5, VA_CUT), v0);
+        CHECK(synth_param(5, VA_CUT) == v0 && count_ev(t, EV_NOTEON, -1, 0) == 2, "undo takes the knob back, the notes stay");
+        loupe_button(BTN_BT, 1); loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0); loupe_button(BTN_BT, 0);
+        run_ms(20);
+        CHECK(t->cur_pass == p2 && synth_param(5, VA_CUT) == lane_at(t, VA_CUT, t->pos), "redo: the moves and the value back");
+        /* unmute and play chase the knob too */
+        loupe_pad(13, 100, 1); loupe_pad(13, 100, 0);  /* mute track 6 */
+        run_ms(20);
+        loupe_encoder(0, -20);                   /* moved live, not recording */
+        run_ms(20);
+        cut = synth_param(5, VA_CUT);
+        loupe_pad(13, 100, 1); loupe_pad(13, 100, 0);  /* unmute */
+        run_ms(20);
+        CHECK(t->muted == 0 && synth_param(5, VA_CUT) != cut && synth_param(5, VA_CUT) == lane_at(t, VA_CUT, t->pos),
+              "unmuting puts the knob where the loop has it");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);   /* stop */
+        run_ms(50);
+        loupe_encoder(0, -20);
+        run_ms(20);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);   /* play */
+        run_ms(20);
+        CHECK(synth_param(5, VA_CUT) == first, "play starts from the loop's first knob value");
+        /* the loop page: knob moves cleared (undoable), the marks on the main view */
+        shot("26_auto_marks");
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_encoder(6, -1);
+        run_ms(20);
+        shot("27_loop_page");
+        printf("   cleared: %d lanes, cutoff %d\n", looper_auto_lanes(t), synth_param(5, VA_CUT));
+        CHECK(looper_auto_lanes(t) == 0 && synth_param(5, VA_CUT) == v0, "KNOB turned down clears the moves, the knob goes back");
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        run_ms(20);
+        CHECK(looper_auto_lanes(t) == 1, "and undo brings them back");
+        /* bend: a dense stream thinned */
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        run_to_pos(t, 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        for (k = 0; k < 60; k++) {
+            loupe_wheel(0, 8192 + k * 60);
+            run_frames(128);                     /* ~3 ms apart: 61 messages over ~170 ticks */
+        }
+        loupe_wheel(0, 8192);
+        run_ms(30);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        n = count_ev(t, EV_BEND, -1, t->cur_pass);
+
+        printf("   bend: 61 messages -> %d events (%d.%d BPM)\n", n, LP.bpm10 / 10, LP.bpm10 % 10);
+        CHECK(n >= 8 && n <= 18, "a bend stream is thinned (one move every ~12 ms)");
+        /* the length: doubled and halved, each undoable */
+        before = looper_visible_count(t);
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_encoder(5, 1);
+        run_ms(20);
+        printf("   doubled: %d ticks, %d events (was %d)\n", t->len, looper_visible_count(t), before);
+        CHECK(t->len == 2 * LP_BAR && looper_visible_count(t) == 2 * before, "LENGTH up doubles the loop");
+        run_to_pos(t, LP_BAR + LP_BAR / 2);
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        run_ms(20);
+        CHECK(t->len == LP_BAR && looper_visible_count(t) == before, "undo: one bar again");
+        loupe_encoder(5, -1);
+        run_ms(20);
+        printf("   halved: %d ticks, %d notes\n", t->len, count_ev(t, EV_NOTEON, -1, 0));
+        CHECK(t->len == LP_BAR / 2 && count_ev(t, EV_NOTEON, -1, 0) == 1 && count_ev(t, EV_NOTEOFF, -1, 0) == 1,
+              "LENGTH down halves it: the second half's note goes");
+        loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
+        run_ms(20);
+        CHECK(t->len == LP_BAR && count_ev(t, EV_NOTEON, -1, 0) == 2, "undo: the whole bar back");
+        /* swing from the loop page, on any track */
+        loupe_encoder(4, 10);
+        run_ms(20);
+        CHECK(t->swing > 30, "SWING on the loop page swings a synth track");
+        shot("28_loop_page_swing");
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(100);
+    }
+    {   /* a note held over the new end of a halved loop ends there */
+        track_lp_t *t = &LP.t[6];
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);   /* track 7 */
+        if (t->state != TS_EMPTY) {
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+        }
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP_BAR / 2 - 200);
+        loupe_key(12, 100, 1);
+        run_to_tick(LP_BAR / 2 + 300);
+        loupe_key(12, 100, 0);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP_BAR + 50);
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_encoder(5, -1);
+        run_ms(20);
+        {
+            int k, off = -1;
+            for (k = 0; k < t->nev; k++)
+                if (t->ev[k].kind == EV_NOTEOFF && vis_ev(t, &t->ev[k]))
+                    off = t->ev[k].tick;
+            printf("   halved with a note across: note-off at %d of %d\n", off, t->len);
+            CHECK(t->len == LP_BAR / 2 && off == LP_BAR / 2 - 1, "a note crossing the new end ends at it");
+        }
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(100);
     }
 
     write_wav("build/session.wav");

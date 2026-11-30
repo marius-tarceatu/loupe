@@ -12,7 +12,14 @@
  *
  * Passes: each recording pass has a number. An event is visible while born <= cur_pass and it is not dead
  * (dead == 0 or dead > cur_pass): undo steps cur_pass back, redo forward. Replace mode marks the older events it
- * records over as dead in its pass, so undo brings them back.
+ * records over as dead in its pass, so undo brings them back. Edits are passes too: doubling or halving the loop
+ * (with the length it had, `lenh`) and clearing its knob moves.
+ *
+ * Automation: knob moves (PARAM, one lane per id), pitch bend, mod wheel and pressure are lanes. A move recorded in
+ * an overdub replaces that lane's older moves for the stretch it covers (while the moves keep coming). The lanes
+ * chase: each loop cycle starts from the lane's first value, and play, unmute, undo and redo set every lane to its
+ * value at the play position. A lane no pass has any more goes back to where it was before its first move (`base`;
+ * bend to the middle, mod and pressure to 0).
  *
  * Threading: everything here runs in the audio context (lp_block). The control side talks to it through
  * commands (looper_cmd_*), queued by app.c and applied at the start of a block. The UI only reads. */
@@ -21,6 +28,7 @@
 #include "loupe.h"
 
 enum { EV_NOTEON, EV_NOTEOFF, EV_PARAM, EV_BEND, EV_PRESS, EV_MOD };
+enum { LN_BEND = 256, LN_MOD, LN_PRESS, LN_COUNT };   /* automation lanes: PARAM ids 0..255, then these */
 
 typedef struct {
     uint16_t tick, etick;        /* played at / plays at (0 .. len - 1) */
@@ -51,7 +59,11 @@ typedef struct {
     uint16_t pos;                /* last playback position (for the UI) */
     uint16_t full;               /* 1 once an event was dropped for lack of room */
     uint8_t held[16];            /* notes whose note-on is in the loop and whose key is still down (bitmap) */
-    int16_t touch_tick[256];     /* PARAM automation: the tick of this pass's last event of each id, -1 none */
+    int16_t touch_tick[LN_COUNT];   /* automation: the tick of this pass's last event in each lane, -1 none */
+    uint8_t base[256];           /* a PARAM lane's value before its first recorded move (has_base) */
+    uint8_t has_base[32];
+    struct { uint8_t pass; uint16_t from, to; } lenh[8];   /* length edits: the pass, the length before and after */
+    uint8_t nlenh;
 } track_lp_t;
 
 typedef struct {
@@ -88,6 +100,9 @@ void looper_rec_button(int trk);                /* arm / start / close / overdub
                                                  * starting one ends the others' recording (one take at a time) */
 void looper_end_recording(int trk);             /* cancel an armed take, close a first take, stop an overdub */
 void looper_live(int trk, int kind, int d1, int d2);   /* something played on the track: recorded if recording */
+void looper_param(int trk, int id, int value, int old); /* a knob move (old: the value before it), recorded if recording */
+int looper_set_length(int trk, int dir);        /* +1 doubles the loop, -1 halves it (an undoable pass); 1 = done */
+int looper_clear_auto(int trk);                 /* drop the knob, wheel and pressure moves (an undoable pass) */
 void looper_undo(int trk);
 void looper_redo(int trk);
 void looper_clear(int trk);
@@ -100,6 +115,8 @@ void looper_set_tempo(int bpm10);
 int looper_bar_beat(int *bar, int *beat);        /* 1-based; returns 0 while stopped */
 int looper_track_bars(const track_lp_t *t);      /* length in bars, rounded up */
 int looper_visible_count(const track_lp_t *t);
+int looper_auto_lanes(const track_lp_t *t);      /* automation lanes with visible moves */
+static inline int looper_is_auto(const lev_t *e) { return e->kind >= EV_PARAM; }
 static inline int looper_has_loop(const track_lp_t *t) { return t->len && t->cur_pass; }
 static inline int looper_recording(const track_lp_t *t) { return t->state == TS_REC || (t->state == TS_PLAY && t->od); }
 extern const uint16_t QG_TICKS[QG_COUNT];

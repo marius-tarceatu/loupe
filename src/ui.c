@@ -202,6 +202,42 @@ static void lane(int x, int y, int w, int h, const track_lp_t *t, uint16_t col)
     }
 }
 
+/* where a loop's knob, wheel and pressure moves are: a 1 px mark under its lane for each pixel with a move.
+ * Kept per track until its events, pass or length change (while recording, every frame) */
+#define LANE_W 138
+static struct {
+    uint16_t nev, len;
+    uint8_t pass, ok;
+    uint8_t px[(LANE_W + 7) / 8];
+} automarks[LP_NTRK];
+
+static void auto_marks(int i, int x, int y)
+{
+    const track_lp_t *t = &LP.t[i];
+    int k;
+    if (!looper_has_loop(t) || t->state != TS_PLAY)
+        return;
+    if (!automarks[i].ok || automarks[i].nev != t->nev || automarks[i].len != t->len
+        || automarks[i].pass != t->cur_pass || t->od) {
+        lp_memset(automarks[i].px, 0, sizeof automarks[i].px);
+        for (k = 0; k < t->nev; k++) {
+            const lev_t *e = &t->ev[k];
+            int px;
+            if (!looper_is_auto(e) || e->born > t->cur_pass || (e->dead && e->dead <= t->cur_pass))
+                continue;
+            px = (int)((int32_t)e->etick * LANE_W / t->len);
+            automarks[i].px[px >> 3] |= (uint8_t)(1u << (px & 7));
+        }
+        automarks[i].nev = t->nev;
+        automarks[i].len = t->len;
+        automarks[i].pass = t->cur_pass;
+        automarks[i].ok = 1;
+    }
+    for (k = 0; k < LANE_W; k++)
+        if (automarks[i].px[k >> 3] & (1u << (k & 7)))
+            gfx_fill(x + k, y, 1, 2, t->muted ? RGB(70, 70, 74) : RGB(176, 176, 182));
+}
+
 static void track_row(int i)
 {
     const track_lp_t *t = &LP.t[i];
@@ -213,7 +249,8 @@ static void track_row(int i)
     }
     gfx_fill(6, y + 4, 4, ROW_H - 10, has ? col : RGB(51, 51, 51));
     gfx_text(14, y + 3, &FONT_S, TRACK_NAME[i], has ? C_INK : C_DIM);
-    lane(52, y + 5, 138, ROW_H - 12, t, col);
+    lane(52, y + 5, LANE_W, ROW_H - 12, t, col);
+    auto_marks(i, 52, y + ROW_H - 6);
     if (t->q_on && looper_has_loop(t))
         gfx_text(195, y + 3, &FONT_S, "Q", C_ACC);
     if (t->full)
@@ -406,13 +443,30 @@ static void sound_page(void)
     }
 }
 
+/* a loop length as text: "2 BARS" / "3 BEATS" (big) or "2BAR" / "3BT" (a column) */
+static void len_text(char *out, int len, int big)
+{
+    char n[8];
+    out[0] = 0;
+    if (len % LP_BAR == 0) {
+        fmt_int(n, len / LP_BAR);
+        scat(out, n);
+        scat(out, big ? (len > LP_BAR ? " BARS" : " BAR") : "BAR");
+    } else {
+        fmt_int(n, len / LP_BEAT);
+        scat(out, n);
+        scat(out, big ? (len > LP_BEAT ? " BEATS" : " BEAT") : "BT");
+    }
+}
+
 static void loop_page(void)
 {
-    int t = APP.sel, i;
+    int t = APP.sel, i, has = looper_has_loop(&LP.t[t]), lanes = has ? looper_auto_lanes(&LP.t[t]) : 0, k;
     const track_lp_t *tr = &LP.t[t];
     cell_t c[8];
-    char title[24], num[8], big[16];
-    static const char *const names[4] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE"};
+    char title[24], num[8], big[16], right[20];
+    static const char *const names[7] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE", "SWING", "LOOP LENGTH",
+                                         "KNOB MOVES"};
     for (i = 0; i < 8; i++) {
         c[i].label = 0;
         c[i].value[0] = 0;
@@ -428,41 +482,49 @@ static void loop_page(void)
     c[2].frac = tr->q_str * 256 / 100;
     c[3].label = "MODE";
     scat(c[3].value, tr->replace ? "RPL" : "OVR");
+    c[4].label = "SWNG";
+    fmt_int(c[4].value, tr->swing * 100 / 127);
+    scat(c[4].value, "%");
+    c[4].frac = tr->swing * 256 / 127;
+    c[5].label = "LEN";
+    if (has)
+        len_text(c[5].value, tr->len, 0);
+    else
+        scat(c[5].value, "-");
+    c[6].label = "KNOB";
+    fmt_int(c[6].value, lanes);
     title[0] = 0;
     fmt_int(num, t + 1);
     scat(title, num);
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - LOOP");
+    k = APP.last_knob < 7 ? APP.last_knob : 0;
     big[0] = 0;
-    {
-        int k = APP.last_knob < 4 ? APP.last_knob : 0;
-        if (k == 0)
-            scat(big, tr->q_on ? "ON" : "OFF");
-        else if (k == 1)
-            scat(big, QG_NAME[tr->q_grid]);
-        else if (k == 2)
-            scat(big, c[2].value);
-        else
-            scat(big, tr->replace ? "REPLACE" : "OVERDUB");
-        {
-            char right[20] = "";
-            if (looper_has_loop(tr)) {
-                if (tr->len >= LP_BAR) {
-                    fmt_int(num, looper_track_bars(tr));
-                    scat(right, num);
-                    scat(right, tr->len > LP_BAR ? " BARS" : " BAR");
-                } else {
-                    fmt_int(num, tr->len / LP_BEAT);
-                    scat(right, num);
-                    scat(right, tr->len > LP_BEAT ? " BEATS" : " BEAT");
-                }
-            } else {
-                scat(right, "EMPTY");
-            }
-            knob_page(title, right, c, names[k], big, k == 2 ? c[2].frac : -1, 0, 0, 0, 0);
-        }
+    if (k == 0)
+        scat(big, tr->q_on ? "ON" : "OFF");
+    else if (k == 1)
+        scat(big, QG_NAME[tr->q_grid]);
+    else if (k == 2 || k == 4)
+        scat(big, c[k].value);
+    else if (k == 3)
+        scat(big, tr->replace ? "REPLACE" : "OVERDUB");
+    else if (k == 5)
+        scat(big, has ? "" : "EMPTY");
+    else if (lanes) {
+        fmt_int(big, lanes);
+        scat(big, lanes > 1 ? " LANES" : " LANE");
+    } else {
+        scat(big, "NONE");
     }
+    if (k == 5 && has)
+        len_text(big, tr->len, 1);
+    if (has)
+        len_text(right, tr->len, 1);
+    else
+        { right[0] = 0; scat(right, "EMPTY"); }
+    knob_page(title, right, c, names[k], big, k == 2 || k == 4 ? c[k].frac : -1,
+              k == 5 ? "< HALVE" : k == 6 ? "< CLEAR" : 0, k == 5 ? "DOUBLE >" : 0, 0, 0);
 }
 
 static void global_page(void)

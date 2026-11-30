@@ -10,6 +10,9 @@ const char *const QG_NAME[QG_COUNT] = {"1/8", "1/16", "1/32", "1/8T", "1/16T"};
 #define OPEN 0x7fffffff
 #define LATE_GRACE 60            /* a press up to 1/32 note after a boundary still counts as on it */
 #define PREROLL (LP_BEAT / 2)    /* notes up to half a beat before a take starts land on its first tick */
+#define THIN 12                  /* automation: a move this close (ticks, ~12 ms) after the lane's last takes its place */
+#define TOUCH_GAP (LP_BEAT / 2)  /* moves further apart than this are separate touches (each replaces its stretch) */
+#define LANE_BYTES ((LN_COUNT + 7) / 8)
 
 static uint32_t tick_inc;        /* ticks a block, Q16 */
 static int16_t hdelta[LP_NTRK][128];   /* quantize shift of each held note's note-on (for its note-off) */
@@ -41,6 +44,92 @@ static void set_bit(uint8_t *b, int n, int on)
         b[n >> 3] &= (uint8_t)~(1u << (n & 7));
 }
 static int get_bit(const uint8_t *b, int n) { return (b[n >> 3] >> (n & 7)) & 1; }
+
+/* ------------------------------------------------------------- automation --- */
+static int lane_of(const lev_t *e)
+{
+    switch (e->kind) {
+    case EV_PARAM: return e->d1;
+    case EV_BEND: return LN_BEND;
+    case EV_MOD: return LN_MOD;
+    case EV_PRESS: return LN_PRESS;
+    default: return -1;
+    }
+}
+static int lane_val(const lev_t *e)
+{
+    return e->kind == EV_PARAM ? e->d2 : e->kind == EV_BEND ? e->d1 | e->d2 << 7 : e->d1;
+}
+static void out_lane(int i, int lane, int v)
+{
+    if (lane < 256)
+        out_param(i, lane, v);
+    else if (lane == LN_BEND)
+        out_bend(i, v);
+    else if (lane == LN_MOD)
+        out_mod(i, v);
+    else
+        out_press(i, v);
+}
+
+static void lanes_present(const track_lp_t *t, uint8_t *bits)
+{
+    uint16_t k;
+    lp_memset(bits, 0, LANE_BYTES);
+    for (k = 0; k < t->nev; k++) {
+        const lev_t *e = &t->ev[k];
+        int ln = lane_of(e);
+        if (ln >= 0 && vis(t, e))
+            set_bit(bits, ln, 1);
+    }
+}
+
+/* every lane to its value at position pos (the next to play): its last move before pos, else its first */
+static int16_t cval[LN_COUNT];
+static uint8_t cset[LN_COUNT];
+static void chase(int i, int32_t pos)
+{
+    track_lp_t *t = &LP.t[i];
+    uint16_t k;
+    int ln;
+    if (!t->len || t->muted)
+        return;
+    lp_memset(cset, 0, sizeof cset);
+    for (k = 0; k < t->nev; k++) {                  /* in etick order */
+        const lev_t *e = &t->ev[k];
+        if ((ln = lane_of(e)) < 0 || !vis(t, e))
+            continue;
+        if (e->etick < pos || !cset[ln]) {
+            cval[ln] = (int16_t)lane_val(e);
+            cset[ln] = 1;
+        }
+    }
+    for (ln = 0; ln < LN_COUNT; ln++)
+        if (cset[ln])
+            out_lane(i, ln, cval[ln]);
+}
+
+/* the lanes that were in `before` and no visible pass has now: back to where they were before any move */
+static void restore_gone(int i, const uint8_t *before)
+{
+    track_lp_t *t = &LP.t[i];
+    uint8_t now[LANE_BYTES];
+    int ln;
+    lanes_present(t, now);
+    for (ln = 0; ln < LN_COUNT; ln++) {
+        if (!get_bit(before, ln) || get_bit(now, ln))
+            continue;
+        if (ln >= 256)
+            out_lane(i, ln, ln == LN_BEND ? 8192 : 0);
+        else if (get_bit(t->has_base, ln))
+            out_param(i, ln, t->base[ln]);
+    }
+}
+
+static int32_t play_pos(const track_lp_t *t)
+{
+    return LP.xport == XP_PLAYING && t->len && LP.gtick >= t->anchor ? tpos(t, LP.gtick) : 0;
+}
 
 static uint16_t lower_bound(const track_lp_t *t, int32_t etick)
 {
@@ -110,6 +199,8 @@ static void begin_pass(int i)
     track_lp_t *t = &LP.t[i];
     uint16_t r, w = 0;
     int flatten = t->cur_pass >= 250;
+    while (t->nlenh && (flatten || t->lenh[t->nlenh - 1].pass > t->cur_pass))
+        t->nlenh--;                                  /* length edits in the redo history go with it */
     for (r = 0; r < t->nev; r++) {
         lev_t e = t->ev[r];
         if (e.born > t->cur_pass)
@@ -131,7 +222,7 @@ static void begin_pass(int i)
     t->rec_pass = t->cur_pass;
     t->fresh_pass = t->cur_pass;
     fresh_until[i] = 0;
-    for (r = 0; r < 256u; r++)
+    for (r = 0; r < LN_COUNT; r++)
         t->touch_tick[r] = -1;
     cursor_dirty[i] = 1;
 }
@@ -210,6 +301,7 @@ static void finalize(int i)
     fresh_until[i] = 3;
     t->cursor = 0;
     cursor_dirty[i] = 1;
+    chase(i, 0);                                     /* the loop starts again from its first knob values */
 }
 
 /* ------------------------------------------------------------- recording --- */
@@ -299,34 +391,62 @@ void looper_live(int i, int kind, int d1, int d2)
         rec_event(i, p, kind, d1, d2);
         return;
     }
-    if (kind == EV_PARAM && t->state == TS_PLAY) {   /* automation: a new move replaces the old one where it passes */
-        int id = d1 & 255;
-        int32_t from = t->touch_tick[id];
+    {   /* automation (knobs, bend, mod, pressure) */
+        lev_t probe;
+        int ln;
+        int32_t last;
         uint16_t k;
-        if (from < 0 || modp(p - from, t->len) > LP_BEAT / 2)
-            from = p - 1;
-        for (k = 0; k < t->nev; k++) {
-            lev_t *e = &t->ev[k];
-            if (e->kind == EV_PARAM && e->d1 == id && e->born < t->rec_pass && vis(t, e)
-                && modp(e->etick - from, t->len) > 0 && modp(e->etick - from, t->len) <= modp(p - from, t->len))
-                e->dead = t->rec_pass;
-        }
-        t->touch_tick[id] = (int16_t)p;
-    }
-    if (kind != EV_NOTEOFF) {                        /* thin a stream: the same tick keeps the latest value */
-        uint16_t k;
-        for (k = t->nev; k > 0; k--) {
-            lev_t *e = &t->ev[k - 1];
-            if (e->born == t->rec_pass && e->kind == kind && e->tick == p && (kind != EV_PARAM || e->d1 == d1)) {
-                e->d1 = (uint8_t)d1;
-                e->d2 = (uint8_t)d2;
-                return;
+        probe.kind = (uint8_t)kind;
+        probe.d1 = (uint8_t)d1;
+        ln = lane_of(&probe);
+        last = t->touch_tick[ln];
+        if (t->state == TS_PLAY) {                  /* a new move replaces the older passes' where it passes */
+            int32_t from = last, span;
+            if (from < 0 || modp(p - from, t->len) > TOUCH_GAP)
+                from = p - 1;
+            span = modp(p - from, t->len);
+            for (k = 0; k < t->nev; k++) {
+                lev_t *e = &t->ev[k];
+                int32_t d;
+                if (lane_of(e) != ln || e->born >= t->rec_pass || !vis(t, e))
+                    continue;
+                d = modp(e->etick - from, t->len);
+                if (d > 0 && d <= span)
+                    e->dead = t->rec_pass;
             }
-            if (t->state != TS_PLAY && k + 8 < t->nev)
-                break;
         }
+        if (last >= 0 && p >= last && p - last < THIN) {   /* thin the stream: the latest value at the first tick */
+            for (k = t->nev; k > 0; k--) {
+                lev_t *e = &t->ev[k - 1];
+                if (e->born == t->rec_pass && e->tick == last && lane_of(e) == ln) {
+                    e->d1 = (uint8_t)d1;
+                    e->d2 = (uint8_t)d2;
+                    return;
+                }
+            }
+        }
+        t->touch_tick[ln] = (int16_t)p;
     }
     rec_event(i, p, kind, d1, d2);
+}
+
+void looper_param(int i, int id, int value, int old)
+{
+    track_lp_t *t = &LP.t[i];
+    id &= 255;
+    if (rec_pos(i) >= 0 && t->touch_tick[id] < 0) {    /* the lane's first move in this pass */
+        uint16_t k;
+        int older = 0;
+        for (k = 0; k < t->nev && !older; k++) {
+            const lev_t *e = &t->ev[k];
+            older = e->kind == EV_PARAM && e->d1 == id && e->born < t->rec_pass && vis(t, e);
+        }
+        if (!older) {                                /* no moves under it: where undo takes the knob back to */
+            t->base[id] = (uint8_t)old;
+            set_bit(t->has_base, id, 1);
+        }
+    }
+    looper_live(i, EV_PARAM, id, value);
 }
 
 /* notes still held when the transport stops get their note-off at the stop position */
@@ -407,6 +527,7 @@ static void wrap(int i)
     t->wraps++;
     t->cursor = 0;
     cursor_dirty[i] = 0;
+    chase(i, 0);                                     /* each cycle from the lanes' first values */
     if (fresh_until[i] && t->wraps == fresh_until[i] && !t->od) {
         t->fresh_pass = 0;
         fresh_until[i] = 0;
@@ -477,6 +598,8 @@ static void start_transport(int countin)
         t->fresh_pass = 0;
         fresh_until[i] = 0;
         cursor_dirty[i] = 1;
+        if (t->state == TS_PLAY)
+            chase(i, 0);
     }
 }
 
@@ -500,8 +623,16 @@ void looper_stop(int at_bar_end)
         if (t->state == TS_ARMED || t->state == TS_REC) {
             reset_track(i);                          /* an unfinished first take is dropped */
         } else {
+            uint8_t ln[LANE_BYTES];
             close_held(i);
             t->od = 0;
+            lanes_present(t, ln);                    /* a loop's bend, mod and pressure don't hang after it */
+            if (get_bit(ln, LN_BEND))
+                out_bend(i, 8192);
+            if (get_bit(ln, LN_MOD))
+                out_mod(i, 0);
+            if (get_bit(ln, LN_PRESS))
+                out_press(i, 0);
         }
         out_all_off(i);
     }
@@ -598,9 +729,22 @@ void looper_rec_button(int i)
     }
 }
 
+/* a length edit's pass undone or redone: its length back */
+static void len_apply(int i, uint16_t len)
+{
+    track_lp_t *t = &LP.t[i];
+    t->len = len;
+    rebuild(t);
+    cursor_dirty[i] = 1;
+    lp_memset(t->held, 0, sizeof t->held);
+    out_all_off(i);
+}
+
 void looper_undo(int i)
 {
     track_lp_t *t = &LP.t[i];
+    uint8_t before[LANE_BYTES];
+    int k;
     if (t->state == TS_ARMED || t->state == TS_REC) {
         reset_track(i);
         out_all_off(i);
@@ -611,30 +755,192 @@ void looper_undo(int i)
         fresh_until[i] = (uint8_t)(t->wraps + 2);
     }
     if (t->cur_pass > 0) {
+        lanes_present(t, before);
         t->cur_pass--;
+        for (k = t->nlenh - 1; k >= 0; k--)
+            if (t->lenh[k].pass == t->cur_pass + 1)
+                len_apply(i, t->lenh[k].from);
         lp_memset(t->held, 0, sizeof t->held);
         out_all_off(i);
+        cursor_dirty[i] = 1;
+        restore_gone(i, before);
+        chase(i, play_pos(t));
     }
 }
 
 void looper_redo(int i)
 {
     track_lp_t *t = &LP.t[i];
-    if (t->state == TS_PLAY && !t->od && t->cur_pass < t->max_pass)
+    int k;
+    if (t->state == TS_PLAY && !t->od && t->cur_pass < t->max_pass) {
+        uint8_t before[LANE_BYTES];
+        lanes_present(t, before);
         t->cur_pass++;
+        for (k = 0; k < t->nlenh; k++)
+            if (t->lenh[k].pass == t->cur_pass)
+                len_apply(i, t->lenh[k].to);
+        cursor_dirty[i] = 1;
+        restore_gone(i, before);
+        chase(i, play_pos(t));
+    }
 }
 
 void looper_clear(int i)
 {
+    track_lp_t *t = &LP.t[i];
+    uint8_t before[LANE_BYTES];
+    lanes_present(t, before);
+    t->cur_pass = 0;                                 /* nothing visible: every lane goes back */
+    restore_gone(i, before);
     reset_track(i);
     out_all_off(i);
 }
 
 void looper_mute(int i, int on)
 {
-    LP.t[i].muted = (uint8_t)(on != 0);
+    track_lp_t *t = &LP.t[i];
+    t->muted = (uint8_t)(on != 0);
     if (on)
         out_all_off(i);
+    else if (LP.xport == XP_PLAYING)
+        chase(i, play_pos(t));                       /* back in: the knobs where the loop has them now */
+}
+
+/* ------------------------------------------------------------------ edits --- */
+static void len_push(track_lp_t *t, uint16_t from, uint16_t to)
+{
+    if (t->nlenh == sizeof t->lenh / sizeof t->lenh[0]) {
+        lp_memcpy(&t->lenh[0], &t->lenh[1], sizeof t->lenh - sizeof t->lenh[0]);
+        t->nlenh--;
+    }
+    t->lenh[t->nlenh].pass = t->cur_pass;
+    t->lenh[t->nlenh].from = from;
+    t->lenh[t->nlenh].to = to;
+    t->nlenh++;
+}
+
+static void add_event(track_lp_t *t, uint16_t tick, int kind, int d1, int d2)
+{
+    lev_t *e;
+    if (t->nev >= LP_MAXEV) {
+        t->full = 1;
+        return;
+    }
+    e = &t->ev[t->nev++];
+    e->tick = e->etick = tick;
+    e->kind = (uint8_t)kind;
+    e->d1 = (uint8_t)d1;
+    e->d2 = (uint8_t)d2;
+    e->born = t->cur_pass;
+    e->dead = 0;
+    e->cyc = 0;
+}
+
+/* halving: the second half goes; a note that starts in the first half and ends in the second ends at the new end.
+ * Notes are paired in played order around the loop (a note-off before any note-on is the end of a note that wraps) */
+static void halve(track_lp_t *t, uint16_t nl)
+{
+    int16_t open[128], wrapped[128];
+    uint16_t n = t->nev, k, j;
+    uint8_t ends[128], nends = 0;
+    for (k = 0; k < n; k++)
+        ridx[k] = k;
+    for (k = 1; k < n; k++) {                        /* played order */
+        uint16_t v = ridx[k];
+        j = k;
+        while (j > 0 && t->ev[ridx[j - 1]].tick > t->ev[v].tick) {
+            ridx[j] = ridx[j - 1];
+            j--;
+        }
+        ridx[j] = v;
+    }
+    for (k = 0; k < 128; k++)
+        open[k] = wrapped[k] = -1;
+    for (k = 0; k < n; k++) {
+        lev_t *e = &t->ev[ridx[k]];
+        int note = e->d1 & 127;
+        if (!vis(t, e))
+            continue;
+        if (e->kind == EV_NOTEON) {
+            if (open[note] >= 0 && t->ev[open[note]].tick >= nl)
+                t->ev[open[note]].dead = t->cur_pass;   /* a note-on without its note-off */
+            open[note] = (int16_t)ridx[k];
+        } else if (e->kind == EV_NOTEOFF) {
+            if (open[note] < 0) {
+                wrapped[note] = (int16_t)ridx[k];
+                continue;
+            }
+            if (t->ev[open[note]].tick >= nl) {      /* the note starts in the second half: it goes, with its end */
+                t->ev[open[note]].dead = t->cur_pass;
+                e->dead = t->cur_pass;
+            } else if (e->tick >= nl) {              /* it ends in the second half: it ends at the new end */
+                e->dead = t->cur_pass;
+                if (nends < 128)
+                    ends[nends++] = (uint8_t)note;
+            }
+            open[note] = -1;
+        } else if (e->tick >= nl) {
+            e->dead = t->cur_pass;                   /* a knob or wheel move in the second half */
+        }
+    }
+    for (k = 0; k < 128; k++) {                      /* notes that wrap: their ends are at the start */
+        if (open[k] < 0 || t->ev[open[k]].tick < nl)
+            continue;
+        t->ev[open[k]].dead = t->cur_pass;
+        if (wrapped[k] >= 0)
+            t->ev[wrapped[k]].dead = t->cur_pass;
+    }
+    for (k = 0; k < nends; k++)
+        add_event(t, (uint16_t)(nl - 1), EV_NOTEOFF, ends[k], 0);
+}
+
+int looper_set_length(int i, int dir)
+{
+    track_lp_t *t = &LP.t[i];
+    uint16_t len = t->len, nl, k, n0;
+    if (t->state != TS_PLAY || !looper_has_loop(t))
+        return 0;
+    if (dir > 0 ? 2 * len > LP_MAXLEN : (len & 1u) || len / 2 < LP_BEAT)
+        return 0;
+    nl = (uint16_t)(dir > 0 ? 2 * len : len / 2);
+    t->od = 0;
+    begin_pass(i);
+    t->fresh_pass = 0;
+    if (dir > 0) {                                   /* doubling: the loop again after itself */
+        n0 = t->nev;
+        for (k = 0; k < n0; k++) {
+            lev_t e = t->ev[k];
+            if (!vis(t, &e))
+                continue;
+            add_event(t, (uint16_t)(e.tick + len), e.kind, e.d1, e.d2);
+        }
+    } else {
+        halve(t, nl);
+    }
+    len_push(t, len, nl);
+    len_apply(i, nl);
+    chase(i, play_pos(t));
+    return 1;
+}
+
+int looper_clear_auto(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    uint8_t before[LANE_BYTES];
+    uint16_t k;
+    if (t->state != TS_PLAY || !looper_auto_lanes(t))
+        return 0;
+    lanes_present(t, before);
+    t->od = 0;
+    begin_pass(i);
+    t->fresh_pass = 0;
+    for (k = 0; k < t->nev; k++) {
+        lev_t *e = &t->ev[k];
+        if (lane_of(e) >= 0 && vis(t, e))
+            e->dead = t->cur_pass;
+    }
+    restore_gone(i, before);
+    return 1;
 }
 
 void looper_set_swing(int i, int swing)
@@ -726,6 +1032,16 @@ int looper_bar_beat(int *bar, int *beat)
 int looper_track_bars(const track_lp_t *t)
 {
     return (t->len + LP_BAR - 1) / LP_BAR;
+}
+
+int looper_auto_lanes(const track_lp_t *t)
+{
+    uint8_t bits[LANE_BYTES];
+    int n = 0, k;
+    lanes_present(t, bits);
+    for (k = 0; k < LN_COUNT; k++)
+        n += get_bit(bits, k);
+    return n;
 }
 
 int looper_visible_count(const track_lp_t *t)

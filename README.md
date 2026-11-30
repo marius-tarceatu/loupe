@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 (the looper core), 2 (drums), 3 (the VA synth) and 4 (the DX7 keys) run in the browser emulator. Nothing here is ready to
+**Status: early development.** Steps 1 to 5 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording) run in the browser emulator. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -20,6 +20,18 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
 - sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
+
+## Quantize and knob recording (step 5)
+
+- the loop page (SEQ): quantize on / off, grid, strength, overdub or replace, swing (any track), loop length
+  (turn right: double, left: halve; undoable) and knob moves (turn left: clear them, keeping the notes; undoable)
+- knob moves, pitch bend, mod wheel and pressure are recorded like automation: in an overdub a new move replaces the
+  old ones for the stretch it covers; dense streams (a bend wheel) are thinned to one move every ~12 ms
+- the loop plays them back the same every cycle: each cycle starts from the first recorded value, and play, unmute,
+  undo and redo put every knob where the loop has it at that moment
+- undoing (or clearing) the last knob moves puts the knob back where it was before them; stopping puts a loop's
+  bend, mod and pressure back at rest
+- small marks under a track's lane on the main view show where its knob moves are
 
 ## Drums (step 2)
 
