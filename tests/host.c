@@ -20,6 +20,43 @@ static int fails;
 
 #define CHECK(c, msg) do { if (!(c)) { printf("FAIL: %s (line %d)\n", msg, __LINE__); fails++; } else printf("ok: %s\n", msg); } while (0)
 
+/* MIDI out, as the platform takes it after each audio buffer: the bytes and the frame each came out at */
+#define MO_LOG 200000
+static uint8_t mo_log[MO_LOG];
+static long mo_at[MO_LOG];
+static int mo_n;
+
+static void drain_midi(void)
+{
+    uint8_t b[256];
+    int n, k;
+    while ((n = loupe_midi_out(b, (int)sizeof b)) > 0)
+        for (k = 0; k < n; k++)
+            if (mo_n < MO_LOG) {
+                mo_log[mo_n] = b[k];
+                mo_at[mo_n++] = frame_pos;
+            }
+}
+
+/* bytes equal to `byte` in the log from index `from` */
+static int mo_count(int from, int byte)
+{
+    int k, c = 0;
+    for (k = from; k < mo_n; k++)
+        c += mo_log[k] == byte;
+    return c;
+}
+
+/* the first index from `from` of a message starting with status st (and d1 when d1 >= 0), -1 none */
+static int mo_find(int from, int st, int d1)
+{
+    int k;
+    for (k = from; k < mo_n; k++)
+        if (mo_log[k] == st && (d1 < 0 || (k + 1 < mo_n && mo_log[k + 1] == d1)))
+            return k;
+    return -1;
+}
+
 static void run_frames(long n)
 {
     while (n > 0) {
@@ -30,6 +67,7 @@ static void run_frames(long n)
             wav = realloc(wav, (size_t)wav_cap * 2 * sizeof(int16_t));
         }
         loupe_audio(buf, f);
+        drain_midi();
         memcpy(wav + wav_frames * 2, buf, sizeof buf);
         wav_frames += f;
         frame_pos += f;
@@ -114,6 +152,42 @@ static void tap_key(int idx, int vel, int hold_ms)
     loupe_key(idx, vel, 0);
 }
 
+/* the platform's storage, in memory: 8 slots */
+static uint8_t store_data[LP_SLOTS][LP_NTRK * 6000 + 4096];
+static int store_len[LP_SLOTS], store_slot = -1, store_write, store_pos, store_fail;
+int loupe_store_open(int slot, int write)
+{
+    if (slot < 0 || slot >= LP_SLOTS)
+        return 0;
+    store_slot = slot;
+    store_write = write;
+    store_pos = 0;
+    return write ? 1 : store_len[slot] > 0;
+}
+int loupe_store_io(uint8_t *buf, int n)
+{
+    if (store_slot < 0)
+        return 0;
+    if (store_write) {
+        if (store_fail || store_pos + n > (int)sizeof store_data[0])
+            return 0;
+        memcpy(store_data[store_slot] + store_pos, buf, (size_t)n);
+        store_pos += n;
+        return n;
+    }
+    if (n > store_len[store_slot] - store_pos)
+        n = store_len[store_slot] - store_pos;
+    memcpy(buf, store_data[store_slot] + store_pos, (size_t)n);
+    store_pos += n;
+    return n;
+}
+void loupe_store_close(int commit)
+{
+    if (store_slot >= 0 && store_write && commit)
+        store_len[store_slot] = store_pos;
+    store_slot = -1;
+}
+
 static int vis_ev(const track_lp_t *t, const lev_t *e)
 {
     return e->born <= t->cur_pass && (!e->dead || e->dead > t->cur_pass);
@@ -155,6 +229,52 @@ static void run_to_pos(const track_lp_t *t, int pos)
             return;
         last = t->pos;
     }
+}
+
+/* MIDI clocks from outside: n clocks at a tempo on a port, each passed as it would arrive (within an audio buffer) */
+static double clk_t;
+static void send_clocks(int port, int bpm10, int n)
+{
+    double iv = 60.0 * LP_SR * 10.0 / (bpm10 * 24.0);
+    int k;
+    if (clk_t < frame_pos)
+        clk_t = frame_pos;
+    for (k = 0; k < n; k++) {
+        while (frame_pos < (long)clk_t)
+            run_frames(128);
+        loupe_midi_rt(port, 0xF8);
+        clk_t += iv;
+    }
+}
+
+/* a track's visible events, sorted, as one comparable list */
+typedef struct { int tick, kind, d1, d2; } snap_ev;
+static int snap_cmp(const void *a, const void *b)
+{
+    const snap_ev *x = a, *y = b;
+    if (x->tick != y->tick)
+        return x->tick - y->tick;
+    if (x->kind != y->kind)
+        return x->kind - y->kind;
+    if (x->d1 != y->d1)
+        return x->d1 - y->d1;
+    return x->d2 - y->d2;
+}
+static int snapshot(const track_lp_t *t, snap_ev *out)
+{
+    int k, n = 0;
+    for (k = 0; k < t->nev; k++) {
+        const lev_t *e = &t->ev[k];
+        if (e->born <= t->cur_pass && (!e->dead || e->dead > t->cur_pass)) {
+            out[n].tick = e->tick;
+            out[n].kind = e->kind;
+            out[n].d1 = e->d1;
+            out[n].d2 = e->d2;
+            n++;
+        }
+    }
+    qsort(out, (size_t)n, sizeof *out, snap_cmp);
+    return n;
 }
 
 int main(void)
@@ -1290,6 +1410,266 @@ int main(void)
         CHECK(steps == LP_UNDO_STEPS, "the history keeps the last 32 steps");
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(100);
+    }
+
+    /* 11. MIDI clock (sent as master, followed from USB), External tracks (MIDI out), sessions (save, load, delete) */
+    if (LP.xport != XP_STOPPED) {
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    }
+    run_ms(100);
+    {
+        int m0, n, k, i;
+        long t0;
+        /* master: clocks also while stopped; Start then a clock at tick 0; Stop */
+        m0 = mo_n;
+        run_ms(1000);
+        n = mo_count(m0, 0xF8);
+        printf("   stopped, 1 s at %d BPM: %d clocks\n", LP.bpm10 / 10, n);
+        CHECK(n >= 46 && n <= 50 && mo_count(m0, 0xFA) == 0, "master: MIDI clock goes out while stopped (24 a beat)");
+        m0 = mo_n;
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(1000);
+        k = mo_find(m0, 0xFA, -1);
+        CHECK(k >= 0 && k + 1 < mo_n && mo_log[k + 1] == 0xF8 && mo_count(m0, 0xF8) >= 46, "PLAY sends Start, then the clock");
+        m0 = mo_n;
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(20);
+        CHECK(mo_find(m0, 0xFC, -1) >= 0, "stop sends Stop");
+        /* with the count-in, Start goes out at the downbeat after it */
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);   /* track 5 */
+        if (looper_has_loop(&LP.t[4])) {
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+        }
+        m0 = mo_n;
+        t0 = frame_pos;
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* count-in */
+        run_ms(2200);
+        k = mo_find(m0, 0xFA, -1);
+        printf("   count-in: Start after %.2f s\n", k >= 0 ? (mo_at[k] - t0) / (double)LP_SR : -1.0);
+        CHECK(k >= 0 && mo_at[k] - t0 > LP_SR * 19 / 10 && mo_at[k] - t0 < LP_SR * 21 / 10, "after a count-in, Start goes out at tick 0");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);   /* stop: the empty take goes */
+        run_ms(50);
+
+        /* following USB: the tempo from the clocks, Start / Stop from outside, the position locked to the clocks */
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        loupe_encoder(5, 1);
+        run_ms(20);
+        shot("29_global_clock");
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        CHECK(LP.clock_src == CLK_USB, "CLOCK: USB from the global page");
+        m0 = mo_n;
+        send_clocks(LP_PORT_USB, 1000, 48);
+        printf("   clocks at 100 BPM: tempo %d.%d\n", LP.bpm10 / 10, LP.bpm10 % 10);
+        CHECK(LP.bpm10 >= 985 && LP.bpm10 <= 1015 && LP.xport == XP_STOPPED, "following: the tempo from the clock, still stopped");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(10);
+        CHECK(LP.xport == XP_STOPPED && !strncmp(APP.toast, "FOLLOWING USB", 13), "PLAY waits for the outside");
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* arm: it waits for Start too */
+        run_ms(30);
+        CHECK(LP.t[4].state == TS_ARMED && LP.xport == XP_STOPPED, "REC from stop arms and waits");
+        loupe_midi_rt(LP_PORT_USB, 0xFA);
+        send_clocks(LP_PORT_USB, 1000, 1);
+        run_ms(5);
+        CHECK(LP.xport == XP_PLAYING && LP.t[4].state == TS_REC, "Start and the next clock: playing from tick 0, recording");
+        send_clocks(LP_PORT_USB, 1000, 96);       /* 4 beats more */
+        printf("   after 96 clocks: tick %d (the clocks say %d)\n", LP.gtick, 96 * 20);
+        CHECK(LP.gtick >= 96 * 20 - 5 && LP.gtick <= 96 * 20 + 20, "the play position follows the clocks");
+        send_clocks(LP_PORT_USB, 1300, 72);
+        printf("   then 130 BPM: tempo %d.%d, tick %d (clocks %d)\n", LP.bpm10 / 10, LP.bpm10 % 10, LP.gtick, 168 * 20);
+        CHECK(LP.bpm10 >= 1280 && LP.bpm10 <= 1320 && LP.gtick >= 168 * 20 - 5 && LP.gtick <= 168 * 20 + 20,
+              "a new tempo outside: followed, still in step");
+        CHECK(mo_count(m0, 0xF8) == 0, "following: no clock of its own goes out");
+        n = LP.gtick;
+        for (i = 0; i < 24; i++)
+            loupe_midi_rt(LP_PORT_TRS, 0xF8);    /* another port: not the source */
+        run_ms(5);
+        CHECK(LP.gtick - n < 30, "clocks on another port are ignored");
+        loupe_midi_rt(LP_PORT_USB, 0xFC);
+        run_ms(10);
+        CHECK(LP.xport == XP_STOPPED, "Stop from outside stops");
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        loupe_encoder(5, -1);
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        run_ms(20);
+        CHECK(LP.clock_src == CLK_INT, "CLOCK back to INT");
+
+        /* an External track: MIDI out on its channel, no sound */
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);   /* track 8 */
+        if (looper_has_loop(&LP.t[7])) {
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+        }
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        while (synth_engine(7) != ENG_EXT) {     /* engine: one step a turn, VA -> DRUMS -> KEYS -> EXT */
+            loupe_encoder(1, 1);
+            run_ms(5);
+        }
+        for (i = 0; i < 4; i++) {                /* channel 5 */
+            loupe_encoder(0, 1);
+            run_ms(5);
+        }
+        shot("30_ext_patch");
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        CHECK(synth_engine(7) == ENG_EXT && synth_preset(7) == 4, "track 8 External on channel 5");
+        m0 = mo_n;
+        loupe_key(12, 99, 1);
+        run_ms(100);
+        CHECK(synth_peak(7) == 0, "an External track makes no sound here");
+        loupe_key(12, 99, 0);
+        run_ms(10);
+        k = mo_find(m0, 0x94, LP_KEY_LOW + APP.oct * 12 + 12);
+        CHECK(k >= 0 && mo_log[k + 2] == 99 && mo_find(m0, 0x84, LP_KEY_LOW + APP.oct * 12 + 12) > k,
+              "its notes go out on channel 5, with their velocity");
+        m0 = mo_n;
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_encoder(0, -10);
+        run_ms(10);
+        shot("31_ext_cc");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        k = mo_find(m0, 0xB4, 74);
+        CHECK(k >= 0 && mo_log[k + 2] == synth_param(7, 0), "knob 1 sends CC 74");
+        loupe_fader(3, 0);                       /* the faders: tracks 5-8 */
+        loupe_button(BTN_FADERBANK, 1); loupe_button(BTN_FADERBANK, 0);
+        loupe_fader(3, 100);
+        loupe_fader(3, 60);
+        run_ms(10);
+        CHECK(mo_find(m0, 0xB4, 7) >= 0, "its fader sends CC 7");
+        loupe_button(BTN_FADERBANK, 1); loupe_button(BTN_FADERBANK, 0);
+        /* a loop on it plays its notes out each cycle */
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(200);
+        tap_key(14, 90, 100);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP_BAR + 50);
+        m0 = mo_n;
+        run_to_tick(3 * LP_BAR + 50);
+        n = 0;
+        for (k = m0; k < mo_n; k++)
+            n += mo_log[k] == 0x94;
+        printf("   two cycles of the External loop: %d note-ons out\n", n);
+        CHECK(n == 2, "an External loop sends its notes every cycle");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(50);
+    }
+    {   /* sessions: save, change everything, load it back; a damaged slot is refused; delete */
+        static snap_ev before[LP_NTRK][LP_MAXEV], after[LP_MAXEV];
+        int nb[LP_NTRK], i, k, same, prm[LP_NTRK][SP_COUNT], eng[LP_NTRK], pre[LP_NTRK], lvl[LP_NTRK], drum_tune;
+        int mut[LP_NTRK], sw[LP_NTRK], len[LP_NTRK], bpm;
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        loupe_encoder(0, -23);                   /* a tempo of its own: 97 */
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        run_ms(10);
+        synth_set_param(0, SP_SLOT0 + 3 * 8 + 0, 90);   /* a drum sound's tune */
+        loupe_pad(10, 100, 1); loupe_pad(10, 100, 0);    /* mute track 3 */
+        run_ms(20);
+        bpm = LP.bpm10;
+        drum_tune = synth_param(0, SP_SLOT0 + 3 * 8 + 0);
+        for (i = 0; i < LP_NTRK; i++) {
+            nb[i] = snapshot(&LP.t[i], before[i]);
+            for (k = 0; k < SP_COUNT; k++)
+                prm[i][k] = synth_param(i, k);
+            eng[i] = synth_engine(i);
+            pre[i] = synth_preset(i);
+            lvl[i] = synth_level(i);
+            mut[i] = LP.t[i].muted;
+            sw[i] = LP.t[i].swing;
+            len[i] = looper_has_loop(&LP.t[i]) ? LP.t[i].len : 0;
+        }
+        printf("   the session: %d BPM, loops on", bpm / 10);
+        for (i = 0; i < LP_NTRK; i++)
+            if (len[i])
+                printf(" %d", i + 1);
+        printf("\n");
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        run_ms(10);
+        CHECK(APP.page == PG_SESSION && APP.sess_mode == SM_SAVE && !APP.slots[2].used, "SHIFT + GLOBE: the sessions page");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(10);
+        printf("   saved: %d bytes, toast %s\n", store_len[2], APP.toast);
+        CHECK(APP.slots[2].used && APP.slots[2].bpm10 == bpm && !strcmp(APP.toast, "SAVED TO SLOT 3"), "pad 3 saves to slot 3");
+        shot("32_sessions_saved");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(APP.sess_pending == 2, "a full slot wants a second press to overwrite");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(APP.sess_pending < 0 && !strcmp(APP.toast, "SAVED TO SLOT 3"), "the second press overwrites");
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        /* change everything */
+        for (i = 0; i < LP_NTRK; i++) {
+            loupe_pad(i, 100, 1); loupe_pad(i, 100, 0);
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+            run_ms(5);
+        }
+        synth_set_engine(7, ENG_VA);
+        synth_set_param(2, VA_CUT, 3);
+        synth_set_param(0, SP_SLOT0 + 3 * 8 + 0, 10);
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        loupe_encoder(0, 10);
+        loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
+        run_ms(20);
+        CHECK(LP.bpm10 != bpm && !looper_has_loop(&LP.t[0]), "everything changed");
+        /* load it back */
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_encoder(0, 1);                     /* LOAD */
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(30);
+        printf("   load: %s\n", APP.toast);
+        CHECK(APP.page == PG_MAIN && !strcmp(APP.toast, "LOADED SLOT 3"), "LOAD, pad 3: loaded");
+        same = LP.bpm10 == bpm && synth_param(0, SP_SLOT0 + 3 * 8 + 0) == drum_tune;
+        for (i = 0; i < LP_NTRK; i++) {
+            int na = snapshot(&LP.t[i], after);
+            if (na != nb[i] || memcmp(after, before[i], sizeof(snap_ev) * (size_t)na))
+                same = 0, printf("   track %d: %d events, %d before\n", i + 1, na, nb[i]);
+            if (synth_engine(i) != eng[i] || synth_preset(i) != pre[i] || synth_level(i) != lvl[i] || LP.t[i].muted != mut[i]
+                || LP.t[i].swing != sw[i] || (looper_has_loop(&LP.t[i]) ? LP.t[i].len : 0) != len[i])
+                same = 0, printf("   track %d: settings differ\n", i + 1);
+            for (k = 0; k < SP_COUNT; k++)
+                if (synth_param(i, k) != prm[i][k])
+                    same = 0, printf("   track %d: parameter %d is %d, was %d\n", i + 1, k, synth_param(i, k), prm[i][k]);
+        }
+        CHECK(same, "the session comes back whole: loops, sounds, levels, mutes, swing, tempo");
+        CHECK(looper_undo_peek() < 0, "a loaded session starts without undo history");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(500);
+        CHECK(LP.xport == XP_PLAYING, "and it plays");
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(20);
+        /* loading over loops wants a second press; a damaged slot is refused and nothing changes */
+        store_data[2][store_len[2] / 2] ^= 0x5A;
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(APP.sess_pending == 2 && APP.load_slot < 0, "loading over loops wants a second press");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(30);
+        printf("   damaged slot: %s\n", APP.toast);
+        CHECK(!strcmp(APP.toast, "SLOT 3 CAN'T BE READ") && LP.bpm10 == bpm && looper_has_loop(&LP.t[0]),
+              "a damaged slot is refused, the session stays");
+        store_data[2][store_len[2] / 2] ^= 0x5A;
+        /* saving while recording is refused */
+        loupe_encoder(0, -1);                    /* SAVE */
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        if (looper_has_loop(&LP.t[6])) {
+            loupe_button(BTN_BT, 1); loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0); loupe_button(BTN_BT, 0);
+        }
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_ms(20);
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);
+        CHECK(!strcmp(APP.toast, "STOP RECORDING FIRST") && !APP.slots[5].used, "saving while recording is refused");
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(20);
+        /* delete */
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        loupe_encoder(0, 1);                     /* LOAD, then DELETE: a step a turn */
+        loupe_encoder(0, 1);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(10);
+        shot("33_sessions_delete");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(!APP.slots[2].used && store_len[2] == 0, "DELETE, pad 3 twice: the slot is empty");
+        loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
+        CHECK(APP.page == PG_MAIN, "SHIFT + GLOBE again closes it");
     }
 
     write_wav("build/session.wav");

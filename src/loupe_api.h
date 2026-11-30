@@ -18,6 +18,8 @@ void loupe_encoder(int index, int delta);             /* knob 0..7: detents sinc
 void loupe_fader(int index, int value);               /* fader 0..3: 0..127 */
 void loupe_wheel(int which, int value);               /* 0: pitch bend 0..16383 (8192 centre), 1: modulation 0..127 */
 void loupe_midi_in(const uint8_t *msg, int len);      /* a complete short MIDI message from outside */
+void loupe_midi_rt(int port, int byte);               /* a MIDI real-time byte (clock F8, start FA, continue FB,
+                                                       * stop FC) as it arrives; port LP_PORT_* (loupe.h) */
 
 void loupe_control(uint32_t now_ms);                  /* call every few milliseconds */
 
@@ -29,5 +31,24 @@ int loupe_led(int button);                            /* 0 / 1 */
 
 /* audio context: interleaved stereo int16, frames a multiple of 32 */
 void loupe_audio(int16_t *lr, int frames);
+
+/* MIDI out (any context, as often as the platform likes): the bytes waiting, whole messages only, up to max.
+ * Clock (as master) and the External tracks' notes, CCs, bend and pressure; the platform sends them on every MIDI
+ * port it has (USB, TRS, Bluetooth) */
+int loupe_midi_out(uint8_t *buf, int max);
+
+/* what the platform provides: storage for 8 session slots (flash on the keyboard, the browser's storage in the
+ * emulator). A slot is read or written from its start, in pieces, between open and close; control context */
+#ifdef __wasm__
+#define LOUPE_IMPORT(name) __attribute__((import_module("env"), import_name(#name)))
+#else
+#define LOUPE_IMPORT(name)
+#endif
+LOUPE_IMPORT(loupe_store_open) int loupe_store_open(int slot, int write);   /* read: 1 if the slot holds anything;
+                                                                             * write: 1 ok */
+LOUPE_IMPORT(loupe_store_io) int loupe_store_io(uint8_t *buf, int n);       /* the next n bytes: written, or read
+                                                                             * (returns how many) */
+LOUPE_IMPORT(loupe_store_close) void loupe_store_close(int commit);         /* writing: 1 keeps the bytes as the
+                                                                             * slot (none: the slot is empty) */
 
 #endif

@@ -84,7 +84,13 @@ typedef struct {
     uint8_t met_on;              /* metronome clicks */
     int32_t stop_at;             /* stop at this global tick (end of bar), INT32_MIN = none */
     int32_t last_beat;           /* the last beat the metronome clicked */
+    uint8_t clock_src;           /* CLK_INT: Loupe's own tempo, sent as MIDI clock; CLK_USB / CLK_TRS: followed */
+    uint8_t ext_run;             /* following: 0 stopped, 1 started (the next clock is tick 0), 2 running */
+    uint32_t blocks;             /* blocks played: the audio clock */
+    uint32_t clk_at;             /* following: the block the last clock came in (0 none yet) */
 } looper_t;
+
+enum { CLK_INT, CLK_USB, CLK_TRS };
 
 extern looper_t LP;
 
@@ -99,6 +105,14 @@ void out_click(int accent);
 
 void looper_init(void);
 void looper_block(void);                         /* advance one block (LP_BLOCK samples) and play what is due */
+
+/* MIDI clock. As master (CLK_INT) the looper sends a clock every 20 ticks (24 a beat, also while stopped), Start at
+ * tick 0 (after the count-in) and Stop. Following (CLK_USB / CLK_TRS), the tempo comes from the clocks' spacing,
+ * Start (or Continue) starts the loops at the next clock with no count-in, Stop stops them, and the play position
+ * stays locked to the clocks; PLAY and the tempo controls wait for the outside. */
+void looper_set_clock(int src);                  /* stops the transport when it changes */
+void looper_clock_in(int port, int byte);        /* a real-time byte (audio context) */
+static inline int looper_following(void) { return LP.clock_src != CLK_INT; }
 
 /* commands: audio context (app.c applies them from its queue) */
 void looper_play(void);
@@ -129,6 +143,11 @@ int looper_bar_beat(int *bar, int *beat);        /* 1-based; returns 0 while sto
 int looper_track_bars(const track_lp_t *t);      /* length in bars, rounded up */
 int looper_visible_count(const track_lp_t *t);
 int looper_auto_lanes(const track_lp_t *t);      /* automation lanes with visible moves */
+
+/* loading a session (the audio held): a track's loop from scratch, its events one by one (pass 1, no history) */
+void looper_load_begin(int trk, int len);       /* len 0: an empty track */
+void looper_load_event(int trk, int tick, int kind, int d1, int d2);
+void looper_load_end(int trk);                  /* after its quantize settings are set */
 static inline int looper_is_auto(const lev_t *e) { return e->kind >= EV_PARAM; }
 static inline int looper_has_loop(const track_lp_t *t) { return t->len && t->cur_pass; }
 static inline int looper_recording(const track_lp_t *t) { return t->state == TS_REC || (t->state == TS_PLAY && t->od); }

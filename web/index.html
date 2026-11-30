@@ -23,6 +23,10 @@
     <button id="copy-log-btn" class="chip" type="button">Copy messages</button>
     <span id="learn-status" class="muted">Learn: click a control here, then move or press the same control on your keyboard.</span>
   </div>
+  <div class="midi-row">
+    <label class="chip check">MIDI out <select id="midi-out"><option value="">(none)</option></select></label>
+    <span class="muted small">Loupe's clock (as master) and its External tracks go to this output. Clock coming in from any input is "USB" (Global, CLOCK).</span>
+  </div>
   <div class="midi-log-wrap"><div class="muted small">Messages from your keyboard (newest first):</div><div id="midi-log" class="midi-log"></div></div>
 </section>
 
@@ -58,7 +62,8 @@
   <div><b>Computer keys:</b> <kbd>A</kbd>&ndash;<kbd>'</kbd> play notes (W E T Y U O P are the black keys) &middot; <kbd>Z</kbd>/<kbd>X</kbd> octave &middot;
   <kbd>1</kbd>&ndash;<kbd>8</kbd> top pads &middot; <kbd>Space</kbd> play/stop &middot; <kbd>R</kbd> record &middot; <kbd>M</kbd> metronome &middot; hold <kbd>Shift</kbd> for BT (shift)</div>
   <div><b>Quick start:</b> press the top-left pad (DRUMS) twice to arm it, play on the keys after the count-in, press <b>SEQ REC</b> to close the loop on the next bar.
-  Knobs: drag up/down or scroll. The small grey text under each button is what it does in Loupe.</div>
+  Knobs: drag up/down or scroll. The small grey text under each button is what it does in Loupe.
+  <b>Sessions:</b> hold <kbd>Shift</kbd> and click GLOBE; they are kept in this browser.</div>
   <div class="muted">Version __VERSION__ &middot; GPL-3.0 &middot; sound engines from Felucca (H&uuml;gelton Instruments), SMK-37 work by genkigenki and Skiff &middot; font: Barlow Condensed (OFL)</div>
 </section>
 

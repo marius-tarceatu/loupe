@@ -348,15 +348,42 @@ function describe(st, d1, d2) {
   }
 }
 
+// MIDI out: Loupe's clock and External tracks, to the output picked in the panel (remembered)
+let midiOut = null, midiAccess = null;
+function pickOutput() {
+  const id = $('midi-out').value;
+  midiOut = id && midiAccess ? midiAccess.outputs.get(id) || null : null;
+  try { localStorage.setItem('loupe-midi-out', id); } catch (e) { /* private mode */ }
+}
+function listOutputs() {
+  const sel = $('midi-out'), keep = sel.value || localStorage.getItem('loupe-midi-out') || '';
+  sel.innerHTML = '<option value="">(none)</option>';
+  midiAccess.outputs.forEach((o) => {
+    const opt = document.createElement('option');
+    opt.value = o.id;
+    opt.textContent = o.name;
+    sel.appendChild(opt);
+  });
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : '';
+  pickOutput();
+}
+$('midi-out').addEventListener('change', pickOutput);
+function sendOut(bytes) {
+  if (!midiOut) return;
+  try { midiOut.send(bytes); } catch (e) { /* the device went away */ }
+}
+
 $('midi-btn').addEventListener('click', async () => {
   const status = $('midi-status');
   if (!navigator.requestMIDIAccess) { status.textContent = 'This browser has no Web MIDI (use Chrome or Edge).'; return; }
   try {
     const access = await navigator.requestMIDIAccess({ sysex: false });
+    midiAccess = access;
     const hook = () => {
       const names = [];
       access.inputs.forEach((input) => { input.onmidimessage = onMidi; names.push(input.name); });
       status.textContent = names.length ? 'Listening to: ' + names.join(', ') : 'No MIDI inputs found.';
+      listOutputs();
     };
     access.onstatechange = hook;
     hook();
@@ -370,7 +397,11 @@ $('midi-btn').addEventListener('click', async () => {
 
 function onMidi(e) {
   const [st, d1 = 0, d2 = 0] = e.data;
-  if (st >= 0xf0) return;                      // clock, active sensing, SysEx
+  if (st === 0xf8 || st === 0xfa || st === 0xfb || st === 0xfc) {   // clock, start, continue, stop: as USB
+    send({ t: 'rt', port: 0, b: st });
+    return;
+  }
+  if (st >= 0xf0) return;                      // active sensing, SysEx
   const type = st & 0xf0, ch = st & 0x0f;
   const key = keyOf(type, ch, d1);
   const isRelease = type === 0x80 || (type === 0x90 && d2 === 0);
@@ -411,6 +442,28 @@ function onMidi(e) {
   if (type >= 0x80 && type <= 0xe0) send({ t: 'midi', st, d1, d2 });
 }
 
+// --------------------------------------------------------------- sessions
+// the 8 save slots live in this browser's storage (base64), one key each
+function loadSlot(i) {
+  try {
+    const b64 = localStorage.getItem(`loupe-slot-${i}`);
+    if (!b64) return null;
+    const bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k);
+    return u.buffer;
+  } catch (e) { return null; }
+}
+function saveSlot(i, bytes) {
+  try {
+    if (!bytes || !bytes.length) { localStorage.removeItem(`loupe-slot-${i}`); return; }
+    let bin = '';
+    for (let k = 0; k < bytes.length; k += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+    localStorage.setItem(`loupe-slot-${i}`, btoa(bin));
+  } catch (e) {
+    $('midi-status').textContent = 'This browser would not keep the session (storage full or private mode).';
+  }
+}
+
 // ------------------------------------------------------------- start, scale
 function fit() {
   const dev = $('device'), stage = $('stage');
@@ -430,10 +483,14 @@ $('start-btn').addEventListener('click', async () => {
     const v = encodeURIComponent(window.LOUPE_VERSION || 'dev');   // a new version never comes from the cache
     await ctx.audioWorklet.addModule(`worklet.js?v=${v}`);
     const wasm = await (await fetch(`loupe.wasm?v=${v}`)).arrayBuffer();
-    node = new AudioWorkletNode(ctx, 'loupe', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm } });
+    const slots = [];
+    for (let i = 0; i < 8; i++) slots.push(loadSlot(i));
+    node = new AudioWorkletNode(ctx, 'loupe', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm, slots } });
     node.port.onmessage = (e) => {
       const m = e.data;
       if (m.t === 'frame') drawFrame(m.px);
+      else if (m.t === 'midiout') sendOut(m.bytes);
+      else if (m.t === 'store') saveSlot(m.slot, m.bytes);
       else if (m.t === 'state') applyState(m.leds, m.pads);
       else if (m.t === 'ready') send({ t: 'redraw' });
       else if (m.t === 'error') err.textContent = m.msg;

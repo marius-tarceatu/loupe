@@ -2,13 +2,14 @@
 /* Loupe: the sound. Eight parts (one per track), each an engine with its voices, a level and a mute.
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
- * electric-piano bank, a filter, tremolo and chorus). Audio context, except the parameter tables. The mix is
- * stereo. */
+ * electric-piano bank, a filter, tremolo and chorus). EXT (External) plays no sound: the track's notes, knobs (as
+ * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Audio context, except the
+ * parameter tables. The mix is stereo. */
 #ifndef LOUPE_SYNTH_H
 #define LOUPE_SYNTH_H
 #include "loupe.h"
 
-enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_COUNT };
+enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT, ENG_COUNT };
 
 /* a part's parameters (what the knobs edit and the looper records as EV_PARAM): ids 0..31 are the part's own,
  * what they mean is the engine's (below); 64.. are a drum sound's */

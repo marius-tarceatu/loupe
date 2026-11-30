@@ -1,0 +1,19 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Loupe: sessions in the platform's save slots (session.c). Control context. */
+#ifndef LOUPE_SESSION_H
+#define LOUPE_SESSION_H
+#include <stdint.h>
+
+typedef struct {
+    uint8_t used;                /* the slot holds a session Loupe can read */
+    uint8_t loops;               /* tracks with a loop */
+    uint16_t bpm10;
+} slot_info_t;
+
+int session_save(int slot);                     /* 1 saved */
+int session_load(int slot);                     /* 1 loaded; 0: unreadable, nothing changed. Only with the audio
+                                                 * held (app.c) */
+void session_info(int slot, slot_info_t *out);  /* reads the slot's header */
+int session_erase(int slot);
+
+#endif

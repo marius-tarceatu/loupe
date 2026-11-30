@@ -16,6 +16,12 @@
 
 #define LP_BPM_MIN 40
 #define LP_BPM_MAX 300
+#define LP_SLOTS 8               /* session save slots */
+
+enum { LP_PORT_USB, LP_PORT_TRS, LP_PORT_BT };   /* MIDI ports */
+
+/* MIDI out (midi.c): queued from the audio context, taken by the platform (loupe_midi_out) */
+void midi_send(int status, int d1, int d2);       /* a short message: 1, 2 or 3 bytes by its status */
 
 /* SMK-37 buttons, in the hardware's order (Skiff hal/smk_input.h, confirmed on a unit). Button 0 is printed
  * KNOB BANK on the Pro; Loupe uses it as PAD BANK. */

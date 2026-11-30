@@ -20,6 +20,10 @@ static uint8_t fresh_until[LP_NTRK];   /* cycle at which fresh_pass stops matter
 static uint8_t cursor_dirty[LP_NTRK];
 static uint16_t ridx[LP_MAXEV];        /* scratch: raw-order index list (rebuild) */
 static uint8_t hpass[LP_NTRK][128];    /* the pass of each held note's note-on (its note-off goes in it) */
+static int32_t clk_est;                /* following: blocks a clock, Q8, smoothed (0: no interval yet) */
+static int32_t clk_n;                  /* following: clocks since the start (the loops are at clk_n x 20 ticks) */
+static uint32_t clk_frac;              /* master, stopped: toward the next clock, ticks Q16 */
+static uint8_t clk_start;              /* master: Start and the clock at tick 0 go out with the next block */
 
 /* the undo history: hist[0 .. hn) can be undone (the newest last), hist[hn .. hn + hr) redone */
 static struct { uint8_t trk, pass; } hist[LP_UNDO_STEPS];
@@ -676,6 +680,7 @@ void looper_init(void)
 static void start_transport(int countin)
 {
     int i;
+    clk_start = !countin && LP.clock_src == CLK_INT;   /* with a count-in, Start goes out as it reaches tick 0 */
     LP.gtick = countin ? -LP_BAR : 0;
     LP.gfrac = 0;
     LP.xport = countin ? XP_COUNTIN : XP_PLAYING;
@@ -697,7 +702,7 @@ static void start_transport(int countin)
 
 void looper_play(void)
 {
-    if (LP.xport == XP_STOPPED)
+    if (LP.xport == XP_STOPPED && !looper_following())
         start_transport(0);
 }
 
@@ -728,9 +733,65 @@ void looper_stop(int at_bar_end)
         }
         out_all_off(i);
     }
+    if (LP.clock_src == CLK_INT)
+        midi_send(0xFC, 0, 0);                       /* master: Stop */
+    clk_frac = 0;
     LP.xport = XP_STOPPED;
     LP.gtick = 0;
     LP.stop_at = (int32_t)0x80000000;
+}
+
+/* ------------------------------------------------------------ MIDI clock --- */
+void looper_set_clock(int src)
+{
+    src = lp_clamp(src, CLK_INT, CLK_TRS);
+    if (src == LP.clock_src)
+        return;
+    looper_stop(0);
+    LP.clock_src = (uint8_t)src;
+    LP.ext_run = 0;
+    LP.clk_at = 0;
+    clk_est = 0;
+    if (src == CLK_INT)
+        looper_set_tempo(LP.bpm10);                  /* back to its own tempo: the last one followed */
+}
+
+void looper_clock_in(int port, int byte)
+{
+    if (LP.clock_src == CLK_INT || port != (LP.clock_src == CLK_USB ? LP_PORT_USB : LP_PORT_TRS))
+        return;
+    switch (byte) {
+    case 0xF8: {
+        uint32_t iv = LP.blocks - LP.clk_at;
+        if (LP.clk_at && iv > 0 && iv < 700) {      /* a running clock (under ~0.5 s apart): its tempo */
+            int32_t q = (int32_t)(iv << 8);
+            clk_est = clk_est ? clk_est + (q - clk_est) / 16 : q;
+            tick_inc = 335544320u / (uint32_t)clk_est;              /* 20 ticks a clock -> ticks a block, Q16 */
+            LP.bpm10 = (uint16_t)lp_clamp(8820000 / clk_est, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
+        }
+        LP.clk_at = LP.blocks ? LP.blocks : 1;
+        if (LP.ext_run == 1) {                       /* the first clock after Start is tick 0 */
+            start_transport(0);
+            clk_n = 0;
+            LP.ext_run = 2;
+        } else if (LP.ext_run == 2) {
+            clk_n++;
+        }
+        break;
+    }
+    case 0xFA:                                       /* Start; Continue starts again too (no song position) */
+    case 0xFB:
+        if (LP.xport != XP_STOPPED)
+            looper_stop(0);
+        LP.ext_run = 1;
+        break;
+    case 0xFC:
+        looper_stop(0);
+        LP.ext_run = 0;
+        break;
+    default:
+        break;
+    }
 }
 
 /* end whatever the track is recording: an armed take is cancelled, a first take closes on the next boundary
@@ -778,7 +839,8 @@ void looper_rec_button(int i)
             start_overdub(i);
         }
         LP.met_on = 1;
-        start_transport(LP.countin);
+        if (!looper_following())                     /* following: the outside's Start starts it, at tick 0 */
+            start_transport(LP.countin);
         return;
     }
     switch (t->state) {
@@ -1118,13 +1180,45 @@ void looper_block(void)
 {
     int32_t g0, g1, b;
     int i;
-    if (LP.xport == XP_STOPPED)
+    LP.blocks++;
+    if (LP.xport == XP_STOPPED) {
+        if (LP.clock_src == CLK_INT) {               /* master, stopped: the clock keeps the tempo going out */
+            clk_frac += tick_inc;
+            while (clk_frac >= 20u << 16) {
+                clk_frac -= 20u << 16;
+                midi_send(0xF8, 0, 0);
+            }
+        }
         return;
+    }
     g0 = LP.gtick;
     LP.gfrac += tick_inc;
     LP.gtick += (int32_t)(LP.gfrac >> 16);
     LP.gfrac &= 0xFFFFu;
+    if (LP.clock_src != CLK_INT && LP.ext_run == 2) {   /* following: between this clock and the next */
+        int32_t lo = clk_n * 20, hi = lo + 19;
+        if (LP.gtick < lo) {
+            LP.gtick = lo;
+            LP.gfrac = 0;
+        } else if (LP.gtick > hi) {
+            LP.gtick = hi;
+            LP.gfrac = 0xFFFFu;
+        }
+    }
     g1 = LP.gtick;
+    if (LP.clock_src == CLK_INT) {                   /* master: a clock every 20 ticks, Start at tick 0 */
+        int32_t c = floordiv(g0, 20) + 1, e = floordiv(g1, 20);
+        if (clk_start) {
+            midi_send(0xFA, 0, 0);
+            midi_send(0xF8, 0, 0);
+            clk_start = 0;
+        }
+        for (; c <= e; c++) {
+            if (c == 0)
+                midi_send(0xFA, 0, 0);
+            midi_send(0xF8, 0, 0);
+        }
+    }
     if (LP.xport == XP_COUNTIN && g1 >= 0)
         LP.xport = XP_PLAYING;
     /* the metronome: every beat crossed (the count-in always) */
@@ -1179,6 +1273,41 @@ int looper_bar_beat(int *bar, int *beat)
 int looper_track_bars(const track_lp_t *t)
 {
     return (t->len + LP_BAR - 1) / LP_BAR;
+}
+
+/* ---------------------------------------------------------------- loading --- */
+void looper_load_begin(int i, int len)
+{
+    track_lp_t *t = &LP.t[i];
+    reset_track(i);
+    if (len >= LP_BEAT / 2 && len <= LP_MAXLEN) {
+        t->len = (uint16_t)len;
+        t->cur_pass = t->max_pass = t->rec_pass = 1;
+        t->state = TS_PLAY;
+    }
+}
+
+void looper_load_event(int i, int tick, int kind, int d1, int d2)
+{
+    track_lp_t *t = &LP.t[i];
+    lev_t *e;
+    if (t->state != TS_PLAY || t->nev >= LP_MAXEV || tick < 0 || tick >= t->len || kind > EV_MOD)
+        return;
+    e = &t->ev[t->nev++];
+    e->tick = e->etick = (uint16_t)tick;
+    e->kind = (uint8_t)kind;
+    e->d1 = (uint8_t)d1;
+    e->d2 = (uint8_t)d2;
+    e->born = 1;
+    e->dead = 0;
+    e->cyc = 0;
+}
+
+void looper_load_end(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    rebuild(t);
+    cursor_dirty[i] = 1;
 }
 
 int looper_auto_lanes(const track_lp_t *t)

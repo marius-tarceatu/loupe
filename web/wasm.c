@@ -22,7 +22,13 @@ EXPORT(w_midi) void w_midi(int st, int d1, int d2)
     uint8_t m[3] = {(uint8_t)st, (uint8_t)d1, (uint8_t)d2};
     loupe_midi_in(m, (st & 0xF0) == 0xC0 || (st & 0xF0) == 0xD0 ? 2 : 3);
 }
+EXPORT(w_rt) void w_rt(int port, int byte) { loupe_midi_rt(port, byte); }
 EXPORT(w_control) void w_control(uint32_t ms) { loupe_control(ms); }
+
+/* MIDI out: the bytes waiting go to midi_buf; returns how many */
+static uint8_t midi_buf[512];
+EXPORT(w_midi_buf) uint8_t *w_midi_buf(void) { return midi_buf; }
+EXPORT(w_midi_out) int w_midi_out(void) { return loupe_midi_out(midi_buf, (int)sizeof midi_buf); }
 EXPORT(w_led) int w_led(int b) { return loupe_led(b); }
 EXPORT(w_pad_rgb) uint32_t w_pad_rgb(int i) { return loupe_pad_rgb(i); }
 

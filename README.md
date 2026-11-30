@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 to 5 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording) run in the browser emulator. Nothing here is ready to
+**Status: early development.** Steps 1 to 6 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving) run in the browser emulator. USB audio waits for the hardware. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -22,6 +22,20 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
 - sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
+
+## Sync, External tracks and sessions (step 6)
+
+- **MIDI clock** (GLOBE, knob 6): INT (Loupe leads: it sends clock, 24 a beat, also while stopped, Start at tick 0
+  after the count-in, Stop) or USB / TRS (Loupe follows: the tempo from the clocks, Start and Stop from outside, the
+  loops locked to the clocks; the header shows USB or TRS, blinking while no clock comes; PLAY and the tempo wait)
+- **External tracks** (PATCH, knob 2: EXT; knob 1 picks the MIDI channel): no sound here; the track's notes, its 8
+  knobs (CC 74, 71, 73, 75, 72, 91, 93, 10), bend, pressure, mod and fader (CC 7) go out as MIDI, live and from the
+  loop
+- **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE; overwriting, loading over
+  loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
+  tempo and global settings (not the undo history, not the clock source). In the emulator they are kept in the
+  browser; on the keyboard they go to flash
+- **USB audio** comes with the hardware stage
 
 ## Quantize and knob recording (step 5)
 

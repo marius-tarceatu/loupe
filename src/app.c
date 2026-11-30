@@ -103,7 +103,7 @@ static void cat(char *d, const char *s, int max)
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_MASTER, OP_CLICK,
-    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING
+    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -174,6 +174,8 @@ static void run(const cmd_t *c)
     case OP_ENDREC: looper_end_recording(t); break;
     case OP_LENGTH: looper_set_length(t, c->b ? 1 : -1); break;
     case OP_CLEARAUTO: looper_clear_auto(t); break;
+    case OP_RT: looper_clock_in(c->a, c->b); break;     /* a: the port, b: the real-time byte */
+    case OP_CLKSRC: looper_set_clock(c->a); break;
     case OP_SWING:                           /* the loop page's swing; a drum track's KIT page shows it too */
         looper_set_swing(t, c->b);
         if (synth_engine(t) == ENG_DRUMS)
@@ -194,7 +196,20 @@ void app_audio_block(void)
     looper_block();
 }
 
-void loupe_audio(int16_t *lr, int frames) { synth_render(lr, frames); }
+/* loading a session holds the audio: the control side asks (susp_req), the audio side answers with silence and
+ * susp_ack; the control side loads, then lets go. Works the same with one thread (the emulator) or two */
+static volatile uint8_t susp_req, susp_ack;
+
+void loupe_audio(int16_t *lr, int frames)
+{
+    if (susp_req) {
+        lp_memset(lr, 0, (uint32_t)frames * 4u);
+        susp_ack = 1;
+        return;
+    }
+    susp_ack = 0;
+    synth_render(lr, frames);
+}
 
 /* --------------------------------------------------------------- the UI --- */
 static void toast(const char *s)
@@ -339,6 +354,8 @@ static void set_quant(int t, int on, int grid, int str)
     push(OP_QUANT, t, (on ? 1 : 0) | grid << 1, str);
 }
 
+static void session_pad(int s);
+
 /* ---------------------------------------------------------------- init --- */
 void loupe_init(void)
 {
@@ -352,6 +369,8 @@ void loupe_init(void)
     synth_set_master(APP.master);
     APP.dirty = 1;
     APP.sel = 0;
+    APP.sess_pending = APP.load_slot = APP.cur_slot = -1;
+    susp_req = susp_ack = 0;
 }
 
 /* -------------------------------------------------------------- inputs --- */
@@ -394,6 +413,11 @@ void loupe_pad(int i, int vel, int down)
 {
     if (i < 0 || i >= LP_NPADS)
         return;
+    if (APP.page == PG_SESSION) {                /* the top pads pick the slot */
+        if (down && i < 8)
+            session_pad(i);
+        return;
+    }
     if (APP.padmode) {                           /* play mode: the pads play the selected track; as on drum pads,
                                                   * the bottom row first (sound 1, the kick, bottom left) */
         int n = i < 8 ? i + 8 : i - 8;
@@ -432,6 +456,10 @@ void loupe_pad_pressure(int i, int v)
 static void tap_tempo(void)
 {
     uint32_t now = APP.now;
+    if (looper_following()) {
+        toast("THE TEMPO FOLLOWS THE CLOCK");
+        return;
+    }
     if (APP.ntaps && now - APP.taps[APP.ntaps - 1] > 2000u)
         APP.ntaps = 0;
     if (APP.ntaps == 4) {
@@ -454,6 +482,93 @@ static void tap_tempo(void)
     }
 }
 
+/* ------------------------------------------------------------- sessions --- */
+static int recording(void)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        if (LP.t[i].state == TS_ARMED || LP.t[i].state == TS_REC || LP.t[i].od)
+            return 1;
+    return 0;
+}
+
+static int any_loop(void)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        if (looper_has_loop(&LP.t[i]))
+            return 1;
+    return 0;
+}
+
+static void sessions_refresh(void)
+{
+    int s;
+    for (s = 0; s < LP_SLOTS; s++)
+        session_info(s, &APP.slots[s]);
+}
+
+static void slot_toast(const char *a, int s, const char *b)
+{
+    char t[40], n[4];
+    scopy(t, a, sizeof t);
+    fmt_int(n, s + 1);
+    cat(t, n, sizeof t);
+    cat(t, b, sizeof t);
+    toast(t);
+}
+
+/* a top pad on the sessions page: save to, load or delete its slot; overwriting, loading over loops and deleting
+ * want a second press within 3 s */
+static void session_pad(int s)
+{
+    slot_info_t *si = &APP.slots[s];
+    int again = APP.sess_pending == s && (int32_t)(APP.now - APP.sess_until) < 0;
+    APP.sess_pending = -1;
+    switch (APP.sess_mode) {
+    case SM_SAVE:
+        if (recording()) {
+            toast("STOP RECORDING FIRST");
+        } else if (si->used && !again) {
+            APP.sess_pending = (int8_t)s;
+            slot_toast("PRESS AGAIN: OVERWRITE ", s, "");
+        } else if (session_save(s)) {
+            APP.cur_slot = (int8_t)s;
+            slot_toast("SAVED TO SLOT ", s, "");
+        } else {
+            toast("COULD NOT SAVE");
+        }
+        break;
+    case SM_LOAD:
+        if (!si->used) {
+            slot_toast("SLOT ", s, " IS EMPTY");
+        } else if (any_loop() && !again) {
+            APP.sess_pending = (int8_t)s;
+            slot_toast("PRESS AGAIN: LOAD ", s, "");
+        } else {
+            APP.load_slot = (int8_t)s;           /* loupe_control loads it once the audio is held */
+            susp_req = 1;
+            toast("LOADING...");
+        }
+        break;
+    default:
+        if (!si->used) {
+            slot_toast("SLOT ", s, " IS EMPTY");
+        } else if (!again) {
+            APP.sess_pending = (int8_t)s;
+            slot_toast("PRESS AGAIN: DELETE ", s, "");
+        } else {
+            session_erase(s);
+            slot_toast("SLOT ", s, " DELETED");
+        }
+        break;
+    }
+    if (APP.sess_pending >= 0)
+        APP.sess_until = APP.now + 3000u;
+    session_info(s, si);
+    APP.dirty = 1;
+}
+
 static void toggle_page(int pg)
 {
     APP.page = (uint8_t)(APP.page == pg ? PG_MAIN : pg);
@@ -472,7 +587,9 @@ void loupe_button(int id, int down)
         return;
     switch (id) {
     case BTN_PLAY:
-        if (LP.xport == XP_STOPPED)
+        if (LP.xport == XP_STOPPED && looper_following())
+            toast(LP.clock_src == CLK_USB ? "FOLLOWING USB: START IT THERE" : "FOLLOWING TRS: START IT THERE");
+        else if (LP.xport == XP_STOPPED)
             push(OP_PLAY, 0, 0, 0);
         else
             push(OP_STOP, s ? 1 : 0, 0, 0);
@@ -541,10 +658,14 @@ void loupe_button(int id, int down)
         break;
     case BTN_FX: toggle_page(PG_FX); break;
     case BTN_GLOBE:
-        if (s)
-            toast("SAVE / LOAD: COMING SOON");
-        else
+        if (s) {
+            toggle_page(PG_SESSION);
+            APP.sess_pending = -1;
+            if (APP.page == PG_SESSION)
+                sessions_refresh();
+        } else {
             toggle_page(PG_GLOBAL);
+        }
         break;
     case BTN_ARP: toast("ARP: COMING SOON"); break;
     case BTN_REPEAT: toast("NOTE REPEAT: COMING SOON"); break;
@@ -652,8 +773,16 @@ void loupe_encoder(int k, int delta)
             }
         }
         break;
-    case PG_GLOBAL:
+    case PG_SESSION:
         if (k == 0) {
+            APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (delta > 0 ? 1 : -1), SM_SAVE, SM_DELETE);
+            APP.sess_pending = -1;
+        }
+        break;
+    case PG_GLOBAL:
+        if (k == 0 && looper_following()) {
+            toast("THE TEMPO FOLLOWS THE CLOCK");
+        } else if (k == 0) {
             int bpm10 = lp_clamp(LP.bpm10 + delta * (APP.shift ? 1 : 10), LP_BPM_MIN * 10, LP_BPM_MAX * 10);
             push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
         } else if (k == 1) {
@@ -667,7 +796,11 @@ void loupe_encoder(int k, int delta)
             APP.master = (uint8_t)lp_clamp(APP.master + delta * 4, 0, 127);
             push(OP_MASTER, APP.master, 0, 0);
         } else if (k == 5) {
-            toast("MIDI CLOCK: COMING SOON");
+            int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, CLK_TRS);
+            if (src != LP.clock_src) {
+                push(OP_CLKSRC, src, 0, 0);
+                toast(src == CLK_INT ? "CLOCK: LOUPE LEADS" : src == CLK_USB ? "CLOCK: FOLLOWS USB" : "CLOCK: FOLLOWS TRS");
+            }
         }
         break;
     case PG_PATCH:
@@ -733,6 +866,12 @@ static int ext_note(int note)
     return note;
 }
 
+void loupe_midi_rt(int port, int byte)
+{
+    if (byte == 0xF8 || byte == 0xFA || byte == 0xFB || byte == 0xFC)
+        push(OP_RT, port, byte, 0);
+}
+
 void loupe_midi_in(const uint8_t *m, int len)
 {
     int st, ch;
@@ -782,6 +921,25 @@ void loupe_control(uint32_t now)
 {
     int i;
     APP.now = now;
+    if (APP.load_slot >= 0 && susp_ack) {        /* the audio is held: load */
+        int s = APP.load_slot, ok;
+        q_tail = q_head;                         /* what was queued was for the old session */
+        ok = session_load(s);
+        lp_memset(APP.fader_pick, 0, sizeof APP.fader_pick);   /* the faders take over at the loaded levels */
+        APP.load_slot = -1;
+        susp_req = 0;
+        if (ok) {
+            APP.cur_slot = (int8_t)s;
+            APP.page = PG_MAIN;
+            slot_toast("LOADED SLOT ", s, "");
+        } else {
+            slot_toast("SLOT ", s, " CAN'T BE READ");
+        }
+    }
+    if (APP.sess_pending >= 0 && (int32_t)(now - APP.sess_until) >= 0) {
+        APP.sess_pending = -1;
+        APP.dirty = 1;
+    }
     for (i = 8; i < 16; i++) {                   /* bottom pads held: clear */
         if (APP.pad_down[i] && !APP.pad_long[i] && now - APP.pad_down[i] > 700u) {
             APP.pad_long[i] = 1;
@@ -832,6 +990,16 @@ uint32_t loupe_pad_rgb(int i)
     const track_lp_t *t;
     if (i < 0 || i >= LP_NPADS)
         return 0;
+    if (APP.page == PG_SESSION) {                /* the slots: full ones lit, the one waiting for its press white */
+        if (i >= 8)
+            return 0;
+        if (APP.sess_pending == i)
+            return blink(150) ? 0xFFFFFF : 0x404040;
+        if (!APP.slots[i].used)
+            return 0x101010;
+        return scale_rgb(APP.sess_mode == SM_DELETE ? 0xFF3030 : APP.sess_mode == SM_LOAD ? 0x40C0FF : 0xFFC820,
+                         i == APP.cur_slot ? 255 : 120);
+    }
     if (APP.padmode) {                           /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];
         int n = i < 8 ? i + 8 : i - 8;
@@ -873,7 +1041,7 @@ int loupe_led(int b)
     case BTN_BT: return APP.shift;
     case BTN_PARA: return APP.page == PG_SOUND;
     case BTN_SEQ: return APP.page == PG_LOOP;
-    case BTN_GLOBE: return APP.page == PG_GLOBAL;
+    case BTN_GLOBE: return APP.page == PG_GLOBAL || APP.page == PG_SESSION;
     case BTN_PATCH: return APP.page == PG_PATCH;
     case BTN_FX: return APP.page == PG_FX;
     case BTN_PADBANK: return APP.padmode;

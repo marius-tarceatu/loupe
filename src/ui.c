@@ -63,7 +63,14 @@ static void main_header(void)
         char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
         scat(b, d);
     }
-    scat(b, " BPM");
+    if (looper_following()) {                     /* the tempo comes from a clock: which, and whether it ticks */
+        int ticking = LP.clk_at && LP.blocks - LP.clk_at < 700u;
+        scat(b, LP.clock_src == CLK_USB ? " USB" : " TRS");
+        if (!ticking && blink(500))
+            b[0] = 0;
+    } else {
+        scat(b, " BPM");
+    }
     gfx_text(23, 0, &FONT_M, b, C_ACC_INK);
     for (i = 0; i < 4; i++) {                     /* the beat dots */
         int cx = 101 + i * 12;
@@ -554,7 +561,7 @@ static void global_page(void)
     fmt_int(c[4].value, APP.master * 100 / 127);
     c[4].frac = APP.master * 2;
     c[5].label = "CLK";
-    scat(c[5].value, "INT");
+    scat(c[5].value, LP.clock_src == CLK_USB ? "USB" : LP.clock_src == CLK_TRS ? "TRS" : "INT");
     k = APP.last_knob < 6 ? APP.last_knob : 0;
     big[0] = 0;
     if (k == 0) {
@@ -566,7 +573,7 @@ static void global_page(void)
     } else if (k == 1) {
         scat(big, cq[LP.close_q]);
     } else if (k == 5) {
-        scat(big, "INTERNAL");
+        scat(big, LP.clock_src == CLK_USB ? "FOLLOW USB" : LP.clock_src == CLK_TRS ? "FOLLOW TRS" : "LOUPE LEADS");
     } else {
         scat(big, c[k].value);
         if (k >= 3)
@@ -585,7 +592,7 @@ static void patch_page(void)
         c[i].value[0] = 0;
         c[i].frac = -1;
     }
-    c[0].label = "PRST";
+    c[0].label = e == ENG_EXT ? "CH" : "PRST";
     fmt_int(c[0].value, synth_preset(t) + 1);
     c[0].frac = synth_npresets(e) > 1 ? synth_preset(t) * 256 / (synth_npresets(e) - 1) : 0;
     c[1].label = "ENG";
@@ -596,8 +603,14 @@ static void patch_page(void)
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - PATCH");
-    knob_page(title, synth_engine_name(e), c, "PRESET", synth_preset_name(e, synth_preset(t)), c[0].frac, "< PREV",
-              "NEXT >", 0, 0);
+    if (APP.last_knob == 1) {                    /* the engine, by its full name */
+        static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL"};
+        knob_page(title, synth_engine_name(e), c, e == ENG_EXT ? "ENGINE: MIDI OUT ONLY" : "ENGINE", full[e], -1,
+                  0, 0, 0, 0);
+    } else {
+        knob_page(title, synth_engine_name(e), c, e == ENG_EXT ? "MIDI CHANNEL" : "PRESET",
+                  synth_preset_name(e, synth_preset(t)), c[0].frac, "< PREV", "NEXT >", 0, 0);
+    }
 }
 
 static void fx_page(void)
@@ -609,6 +622,43 @@ static void fx_page(void)
 }
 
 /* ----------------------------------------------------------------- draw --- */
+/* -------------------------------------------------------------- sessions --- */
+static void session_page(void)
+{
+    static const char *const mode[3] = {"SAVE", "LOAD", "DELETE"};
+    static const char *const hint[3] = {"PAD 1-8 SAVES THERE", "PAD 1-8 LOADS IT", "PAD 1-8 DELETES IT"};
+    char b[32], n[8];
+    int s;
+    header_bar("SESSIONS", mode[APP.sess_mode]);
+    for (s = 0; s < LP_SLOTS; s++) {
+        const slot_info_t *si = &APP.slots[s];
+        int y = ROW_Y0 + s * ROW_H, pend = APP.sess_pending == s, x;
+        if (pend)
+            gfx_round(2, y, SCR_W - 4, ROW_H - 2, 4, C_SEL);
+        fmt_int(n, s + 1);
+        gfx_text(10, y + 3, &FONT_M, n, si->used ? C_ACC : C_DIM);
+        if (si->used) {
+            fmt_int(b, si->bpm10 / 10);
+            scat(b, " BPM   ");
+            fmt_int(n, si->loops);
+            scat(b, n);
+            scat(b, si->loops == 1 ? " LOOP" : " LOOPS");
+            x = gfx_text(32, y + 3, &FONT_M, b, C_INK);
+        } else {
+            x = gfx_text(32, y + 3, &FONT_M, "EMPTY", C_DIM);
+        }
+        (void)x;
+        if (pend)
+            gfx_text_r(232, y + 5, &FONT_S, APP.sess_mode == SM_SAVE ? "OVERWRITE?" : APP.sess_mode == SM_LOAD ? "LOAD?" : "DELETE?", C_ACC);
+        else if (s == APP.cur_slot)
+            gfx_text_r(232, y + 5, &FONT_S, "THIS ONE", C_SOFT);
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    gfx_text(8, FOOT_Y + 2, &FONT_S, hint[APP.sess_mode], C_SOFT);
+    gfx_text_r(232, FOOT_Y + 2, &FONT_S, "KNOB 1: ACTION", C_SOFT);
+}
+
 void ui_draw(void)
 {
     int i;
@@ -619,6 +669,7 @@ void ui_draw(void)
     case PG_GLOBAL: global_page(); break;
     case PG_PATCH: patch_page(); break;
     case PG_FX: fx_page(); break;
+    case PG_SESSION: session_page(); break;
     default:
         main_header();
         for (i = 0; i < LP_NTRK; i++)

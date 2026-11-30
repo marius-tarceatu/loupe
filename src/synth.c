@@ -84,14 +84,50 @@ static void eng_reset(int p)
 }
 
 /* --------------------------------------------------------------- setup --- */
-int synth_npresets(int eng) { return eng == ENG_VA ? VA_NPRESET : eng == ENG_KEYS ? KEYS_NPRESET : KIT_COUNT; }
-const char *synth_engine_name(int eng) { return eng == ENG_VA ? "VA" : eng == ENG_KEYS ? "KEYS" : "DRUMS"; }
+/* ---------------------------------------------------------------- External --- */
+/* a track that plays another instrument: MIDI out on its channel. Its eight knobs send these CCs */
+static const uint8_t EXT_CC[8] = {74, 71, 73, 75, 72, 91, 93, 10};
+static const char *const N_EXT_CH[16] = {"CH 1", "CH 2", "CH 3", "CH 4", "CH 5", "CH 6", "CH 7", "CH 8",
+                                         "CH 9", "CH 10", "CH 11", "CH 12", "CH 13", "CH 14", "CH 15", "CH 16"};
+static const ppage_t PAGE_EXT = {"CC", {
+    {"74", "CC 74 CUTOFF", 0, 0, 127, PF_INT, 0},
+    {"71", "CC 71 RESONANCE", 1, 0, 127, PF_INT, 0},
+    {"73", "CC 73 ATTACK", 2, 0, 127, PF_INT, 0},
+    {"75", "CC 75 DECAY", 3, 0, 127, PF_INT, 0},
+    {"72", "CC 72 RELEASE", 4, 0, 127, PF_INT, 0},
+    {"91", "CC 91 REVERB", 5, 0, 127, PF_INT, 0},
+    {"93", "CC 93 CHORUS", 6, 0, 127, PF_INT, 0},
+    {"10", "CC 10 PAN", 7, 0, 127, PF_INT, 0},
+}};
+static uint8_t ext_held[NPART][16];    /* the notes it has sent a note-on for, a bit each */
+
+static int ext_ch(int p) { return part[p].preset & 15; }
+
+static void ext_off(int p)
+{
+    int n;
+    for (n = 0; n < 128; n++)
+        if (ext_held[p][n >> 3] & (1u << (n & 7)))
+            midi_send(0x80 | ext_ch(p), n, 0);
+    lp_memset(ext_held[p], 0, sizeof ext_held[p]);
+}
+
+int synth_npresets(int eng)
+{
+    return eng == ENG_VA ? VA_NPRESET : eng == ENG_KEYS ? KEYS_NPRESET : eng == ENG_EXT ? 16 : KIT_COUNT;
+}
+const char *synth_engine_name(int eng)
+{
+    return eng == ENG_VA ? "VA" : eng == ENG_KEYS ? "KEYS" : eng == ENG_EXT ? "EXT" : "DRUMS";
+}
 const char *synth_preset_name(int eng, int pr)
 {
     if (eng == ENG_VA)
         return VA_PRESETS[lp_clamp(pr, 0, VA_NPRESET - 1)].name;
     if (eng == ENG_KEYS)
         return KEYS_PRESETS[lp_clamp(pr, 0, KEYS_NPRESET - 1)].name;
+    if (eng == ENG_EXT)
+        return N_EXT_CH[pr & 15];
     return N_DRUMKIT[lp_clamp(pr, 0, KIT_COUNT - 1)];
 }
 int synth_engine(int p) { return part[p].eng; }
@@ -105,7 +141,7 @@ int synth_param(int p, int id)
 int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
-int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : 2; }
+int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : part[p].eng == ENG_EXT ? 1 : 2; }
 int synth_voices(int p) { return part[p].eng == ENG_VA ? va_voices(p) : part[p].eng == ENG_KEYS ? keys_voices(p) : 0; }
 int synth_voice_state(int p, int k, int *note, int *gate, int *stage, int *pitch16)
 {
@@ -145,6 +181,8 @@ const ppage_t *synth_page(int p, int n)
         return &PAGES_VA[lp_clamp(n, 0, 3)];
     if (part[p].eng == ENG_KEYS)
         return &PAGES_KEYS[lp_clamp(n, 0, 1)];
+    if (part[p].eng == ENG_EXT)
+        return &PAGE_EXT;
     return n ? &PAGE_KIT : drum_sound_page(p);
 }
 
@@ -158,10 +196,14 @@ void synth_all_off(int p)
         va_all_off(p);
     else if (part[p].eng == ENG_KEYS)
         keys_all_off(p);
+    else if (part[p].eng == ENG_EXT)
+        ext_off(p);
 }
 
 void synth_set_engine(int p, int eng)
 {
+    if (part[p].eng == ENG_EXT)
+        ext_off(p);                                  /* nothing left sounding outside */
     part[p].eng = (uint8_t)lp_clamp(eng, 0, ENG_COUNT - 1);
     eng_reset(p);
     synth_load_preset(p, 0);
@@ -172,12 +214,19 @@ void synth_load_preset(int p, int pr)
     track_t *t = &trk[p];
     part_t *pt = &part[p];
     pr = lp_clamp(pr, 0, synth_npresets(pt->eng) - 1);
+    if (pt->eng == ENG_EXT)
+        ext_off(p);
     pt->preset = (uint8_t)pr;
     lp_memset(t->p, 0, sizeof t->p);
     if (pt->eng == ENG_VA) {
         va_load_preset(p, pr);
     } else if (pt->eng == ENG_KEYS) {
         keys_load_preset(p, pr);
+    } else if (pt->eng == ENG_EXT) {                 /* another channel: what sounds on the old one stops */
+        static const uint8_t def[8] = {64, 64, 64, 64, 64, 0, 0, 64};
+        int k;
+        for (k = 0; k < 8; k++)
+            t->p[k] = def[k];
     } else {
         t->p[SP_E0] = (int16_t)pr;                   /* the kit */
         t->p[SP_E1] = t->p[SP_E2] = 64;
@@ -195,6 +244,15 @@ void synth_set_param(int p, int id, int v)
     }
     if (id < 0 || id >= SP_COUNT)
         return;
+    if (part[p].eng == ENG_EXT) {                    /* a knob: its CC, when it changes */
+        if (id < 8) {
+            v = lp_clamp(v, 0, 127);
+            if (v != trk[p].p[id])
+                midi_send(0xB0 | ext_ch(p), EXT_CC[id], v);
+            trk[p].p[id] = (int16_t)v;
+        }
+        return;
+    }
     if (part[p].eng == ENG_VA || part[p].eng == ENG_KEYS) {   /* their ids are their pages' order */
         const pdesc_t *d;
         if (part[p].eng == ENG_KEYS && id >= KY_COUNT)
@@ -215,12 +273,29 @@ void synth_set_param(int p, int id, int v)
     trk[p].p[id] = (int16_t)lp_clamp(v, 0, 127);
 }
 
-void synth_set_level(int p, int v) { part[p].level = (uint8_t)lp_clamp(v, 0, 127); }
+void synth_set_level(int p, int v)
+{
+    v = lp_clamp(v, 0, 127);
+    if (part[p].eng == ENG_EXT && v != part[p].level)
+        midi_send(0xB0 | ext_ch(p), 7, v);          /* the fader: CC 7 volume */
+    part[p].level = (uint8_t)v;
+}
 void synth_set_mute_live(int p, int on) { part[p].mute_live = (uint8_t)(on != 0); }
 void synth_set_master(int v) { master_q12 = 400 + lp_clamp(v, 0, 127) * 24; }
 void synth_set_click_level(int v) { click_level = lp_clamp(v, 0, 127); }
-void synth_bend(int p, int v14) { part[p].bend16 = ((v14 - 8192) * 32) / 8192; }   /* +-2 semitones */
-void synth_press(int p, int v) { part[p].press = lp_clamp(v, 0, 127); }
+void synth_bend(int p, int v14)
+{
+    v14 = lp_clamp(v14, 0, 16383);
+    part[p].bend16 = ((v14 - 8192) * 32) / 8192;     /* +-2 semitones */
+    if (part[p].eng == ENG_EXT)
+        midi_send(0xE0 | ext_ch(p), v14 & 127, v14 >> 7);
+}
+void synth_press(int p, int v)
+{
+    part[p].press = lp_clamp(v, 0, 127);
+    if (part[p].eng == ENG_EXT)
+        midi_send(0xD0 | ext_ch(p), part[p].press, 0);
+}
 
 void synth_init(void)
 {
@@ -242,6 +317,17 @@ void synth_init(void)
 /* -------------------------------------------------------------- the API --- */
 void synth_note(int p, int note, int vel, int on)
 {
+    if (part[p].eng == ENG_EXT) {
+        note &= 127;
+        if (on) {
+            midi_send(0x90 | ext_ch(p), note, lp_clamp(vel, 1, 127));
+            ext_held[p][note >> 3] |= (uint8_t)(1u << (note & 7));
+        } else if (ext_held[p][note >> 3] & (1u << (note & 7))) {
+            midi_send(0x80 | ext_ch(p), note, 0);
+            ext_held[p][note >> 3] &= (uint8_t)~(1u << (note & 7));
+        }
+        return;
+    }
     if (part[p].eng == ENG_DRUMS) {
         if (on)
             drum_hit(p, ((note - 36) % NSLOT + NSLOT) % NSLOT, vel);
@@ -253,7 +339,12 @@ void synth_note(int p, int note, int vel, int on)
         va_note(p, note, vel, on);
 }
 
-void synth_mod(int p, int v) { part[p].mod = lp_clamp(v, 0, 127); }
+void synth_mod(int p, int v)
+{
+    part[p].mod = lp_clamp(v, 0, 127);
+    if (part[p].eng == ENG_EXT)
+        midi_send(0xB0 | ext_ch(p), 1, part[p].mod);
+}
 void out_mod(int trk_i, int value) { synth_mod(trk_i, value); }
 
 /* the looper's outputs */
@@ -291,6 +382,10 @@ void synth_render(int16_t *lr, int frames)
         for (p = 0; p < NPART; p++) {
             part_t *pt = &part[p];
             int32_t g, pk = 0;
+            if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
+                pt->peak = 0;
+                continue;
+            }
             lp_memset(bl, 0, sizeof bl);
             lp_memset(br, 0, sizeof br);
             if (pt->eng == ENG_VA)

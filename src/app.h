@@ -3,8 +3,10 @@
 #ifndef LOUPE_APP_H
 #define LOUPE_APP_H
 #include "loupe.h"
+#include "session.h"
 
-enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX };
+enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION };
+enum { SM_SAVE, SM_LOAD, SM_DELETE };           /* the sessions page's action */
 
 typedef struct {
     uint8_t sel;                 /* selected track */
@@ -27,6 +29,12 @@ typedef struct {
     uint32_t taps[4];
     uint8_t ntaps;
     uint8_t dirty;
+    uint8_t sess_mode;           /* SM_*: what a top pad does on the sessions page */
+    int8_t sess_pending;         /* the slot waiting for its second press (-1 none), until sess_until */
+    uint32_t sess_until;
+    int8_t load_slot;            /* the slot to load once the audio is held (-1 none) */
+    int8_t cur_slot;             /* the slot last saved or loaded (-1 none) */
+    slot_info_t slots[LP_SLOTS];
 } app_t;
 
 extern app_t APP;

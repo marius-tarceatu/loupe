@@ -10,7 +10,42 @@ class LoupeProcessor extends AudioWorkletProcessor {
     this.lastFrame = 0;
     this.lastState = 0;
     this.port.onmessage = (e) => (this.ex ? this.handle(e.data) : this.pending.push(e.data));
-    WebAssembly.instantiate(options.processorOptions.wasm, {}).then(({ instance }) => {
+    // the 8 session slots: the page keeps them in the browser's storage and hands them over; the core reads and
+    // writes them here (loupe_store_*), and each saved slot goes back to the page to keep
+    this.slots = (options.processorOptions.slots || []).map((b) => (b ? new Uint8Array(b) : null));
+    this.io = null;                                   // { slot, write, pos, chunks }
+    const mem = () => new Uint8Array(this.ex.memory.buffer);
+    const env = {
+      loupe_store_open: (slot, write) => {
+        if (slot < 0 || slot > 7) return 0;
+        this.io = { slot, write, pos: 0, chunks: [] };
+        return write ? 1 : (this.slots[slot] && this.slots[slot].length ? 1 : 0);
+      },
+      loupe_store_io: (ptr, n) => {
+        const io = this.io;
+        if (!io) return 0;
+        if (io.write) { io.chunks.push(mem().slice(ptr, ptr + n)); return n; }
+        const src = this.slots[io.slot];
+        if (!src) return 0;
+        const k = Math.max(0, Math.min(n, src.length - io.pos));
+        mem().set(src.subarray(io.pos, io.pos + k), ptr);
+        io.pos += k;
+        return k;
+      },
+      loupe_store_close: (commit) => {
+        const io = this.io;
+        this.io = null;
+        if (!io || !io.write || !commit) return;
+        const len = io.chunks.reduce((a, c) => a + c.length, 0);
+        const all = new Uint8Array(len);
+        let at = 0;
+        for (const c of io.chunks) { all.set(c, at); at += c.length; }
+        this.slots[io.slot] = len ? all : null;
+        const copy = all.slice();
+        this.port.postMessage({ t: 'store', slot: io.slot, bytes: copy }, [copy.buffer]);
+      },
+    };
+    WebAssembly.instantiate(options.processorOptions.wasm, { env }).then(({ instance }) => {
       this.ex = instance.exports;
       this.ex.w_init();
       for (const m of this.pending) this.handle(m);
@@ -30,6 +65,7 @@ class LoupeProcessor extends AudioWorkletProcessor {
       case 'fader': x.w_fader(m.i, m.v); break;
       case 'wheel': x.w_wheel(m.w, m.v); break;
       case 'midi': x.w_midi(m.st, m.d1, m.d2); break;
+      case 'rt': x.w_rt(m.port || 0, m.b); break;
       case 'redraw': this.lastFrame = -1e9; break;
     }
   }
@@ -49,6 +85,11 @@ class LoupeProcessor extends AudioWorkletProcessor {
     this.frames += n;
     const ms = (this.frames * 1000 / sampleRate) | 0;
     x.w_control(ms);
+    const mn = x.w_midi_out();                     // MIDI out (clock, External tracks) to the page
+    if (mn > 0) {
+      const bytes = new Uint8Array(x.memory.buffer, x.w_midi_buf(), mn).slice();
+      this.port.postMessage({ t: 'midiout', bytes }, [bytes.buffer]);
+    }
     if (ms - this.lastFrame >= 33) {               // the screen, at most ~30 times a second
       const s = x.w_screen(this.lastFrame < 0 ? 1 : 0);
       this.lastFrame = ms;

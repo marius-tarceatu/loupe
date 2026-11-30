@@ -1,0 +1,284 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Loupe: sessions. Everything a jam is: the 8 tracks (their loops as they sound now, quantize, swing, overdub or
+ * replace, mute, engine, preset, every parameter, level), the tempo and the global settings (loop closing,
+ * count-in, metronome, levels). The undo history is not kept: a loaded session starts without one. The clock
+ * source is the setup's, not the session's: it is written down but not loaded.
+ *
+ * Format (little-endian), version 1:
+ *   header (16): "LOUP", version, tracks (8), loops (tracks with a loop), bpm10 (2), close_q, countin, met_on,
+ *                met_level, master, clock_src, 0
+ *   a track (12 + 32 + 129 + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing, replace,
+ *                len (2), 0; its 32 parameters; the drum sound edited and the 16 x 8 drum sound parameters; the
+ *                events, each tick (2), kind, d1, d2
+ *   the FNV-1a hash of everything before it (4)
+ * A slot that doesn't match (magic, version, sizes, hash) is not loaded, and nothing changes.
+ *
+ * Control context. Saving reads the looper and the sound while they play (app.c refuses it while anything
+ * records); loading runs while app.c holds the audio. */
+#include "loupe_api.h"
+#include "loupe.h"
+#include "looper.h"
+#include "synth.h"
+#include "app.h"
+#include "session.h"
+
+#define S_VERSION 1
+
+/* the stream: 256 bytes at a time through the platform's storage, hashed as it goes */
+static uint8_t sb[256];
+static int sn, sfill, s_ok;
+static uint32_t shash;
+
+static void s_begin(void)
+{
+    sn = sfill = 0;
+    s_ok = 1;
+    shash = 2166136261u;
+}
+
+static void hash_bytes(const uint8_t *p, int n)
+{
+    while (n-- > 0) {
+        shash ^= *p++;
+        shash *= 16777619u;
+    }
+}
+
+static void w_flush(void)
+{
+    if (sn && s_ok)
+        s_ok = loupe_store_io(sb, sn) == sn;
+    sn = 0;
+}
+
+static void w_raw(const uint8_t *b, int n)
+{
+    while (n-- > 0) {
+        sb[sn++] = *b++;
+        if (sn == (int)sizeof sb)
+            w_flush();
+    }
+}
+
+static void w_put(const uint8_t *b, int n)
+{
+    hash_bytes(b, n);
+    w_raw(b, n);
+}
+
+static void w_u8(int v)
+{
+    uint8_t b = (uint8_t)v;
+    w_put(&b, 1);
+}
+
+static void w_u16(int v)
+{
+    uint8_t b[2] = {(uint8_t)(v & 255), (uint8_t)((v >> 8) & 255)};
+    w_put(b, 2);
+}
+
+static int r_raw(uint8_t *b, int n)              /* 1 when all n came */
+{
+    while (n-- > 0) {
+        if (sn == sfill) {
+            sfill = loupe_store_io(sb, (int)sizeof sb);
+            sn = 0;
+            if (sfill <= 0) {
+                sfill = 0;
+                return 0;
+            }
+        }
+        *b++ = sb[sn++];
+    }
+    return 1;
+}
+
+static int r_get(uint8_t *b, int n)
+{
+    if (!r_raw(b, n))
+        return 0;
+    hash_bytes(b, n);
+    return 1;
+}
+
+static int visible(const track_lp_t *t, const lev_t *e)
+{
+    return e->born <= t->cur_pass && (!e->dead || e->dead > t->cur_pass);
+}
+
+static int has_loop(const track_lp_t *t) { return t->state == TS_PLAY && looper_has_loop(t); }
+
+/* ----------------------------------------------------------------- saving --- */
+int session_save(int slot)
+{
+    int i, k, loops = 0;
+    uint8_t h[4];
+    if (!loupe_store_open(slot, 1))
+        return 0;
+    s_begin();
+    for (i = 0; i < LP_NTRK; i++)
+        loops += has_loop(&LP.t[i]);
+    w_put((const uint8_t *)"LOUP", 4);
+    w_u8(S_VERSION);
+    w_u8(LP_NTRK);
+    w_u8(loops);
+    w_u16(LP.bpm10);
+    w_u8(LP.close_q);
+    w_u8(LP.countin);
+    w_u8(LP.met_on);
+    w_u8(APP.met_level);
+    w_u8(APP.master);
+    w_u8(LP.clock_src);
+    w_u8(0);
+    for (i = 0; i < LP_NTRK; i++) {
+        const track_lp_t *t = &LP.t[i];
+        int loop = has_loop(t), n = 0;
+        w_u8(synth_engine(i));
+        w_u8(synth_preset(i));
+        w_u8(synth_level(i));
+        w_u8(t->muted);
+        w_u8(t->q_on);
+        w_u8(t->q_grid);
+        w_u8(t->q_str);
+        w_u8(t->swing);
+        w_u8(t->replace);
+        w_u16(loop ? t->len : 0);
+        w_u8(0);
+        for (k = 0; k < SP_COUNT; k++)
+            w_u8(synth_param(i, k));
+        w_u8(synth_edit_slot(i));
+        for (k = 0; k < 16 * 8; k++)
+            w_u8(synth_param(i, SP_SLOT0 + k));
+        if (loop)
+            for (k = 0; k < t->nev; k++)
+                n += visible(t, &t->ev[k]);
+        w_u16(n);
+        if (loop)
+            for (k = 0; k < t->nev; k++) {
+                const lev_t *e = &t->ev[k];
+                if (!visible(t, e))
+                    continue;
+                w_u16(e->tick);
+                w_u8(e->kind);
+                w_u8(e->d1);
+                w_u8(e->d2);
+            }
+    }
+    h[0] = (uint8_t)shash;
+    h[1] = (uint8_t)(shash >> 8);
+    h[2] = (uint8_t)(shash >> 16);
+    h[3] = (uint8_t)(shash >> 24);
+    w_raw(h, 4);
+    w_flush();
+    loupe_store_close(s_ok);
+    return s_ok;
+}
+
+int session_erase(int slot)
+{
+    if (!loupe_store_open(slot, 1))
+        return 0;
+    loupe_store_close(1);                        /* nothing written: the slot is empty */
+    return 1;
+}
+
+/* ---------------------------------------------------------------- loading --- */
+/* read the slot through; with apply, make it the session as it goes (after a first pass found it whole) */
+static int parse(int slot, int apply)
+{
+    uint8_t h[16];
+    int i, k, ok;
+    if (!loupe_store_open(slot, 0))
+        return 0;
+    s_begin();
+    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] == S_VERSION
+         && h[5] == LP_NTRK;
+    if (ok && apply) {
+        int bpm10 = h[7] | h[8] << 8;
+        if (looper_following())
+            LP.bpm10 = (uint16_t)lp_clamp(bpm10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);   /* for when it leads again */
+        else
+            looper_set_tempo(bpm10);
+        LP.close_q = (uint8_t)lp_clamp(h[9], CQ_BEAT, CQ_BAR);
+        LP.countin = (uint8_t)(h[10] != 0);
+        LP.met_on = (uint8_t)(h[11] != 0);
+        APP.met_level = (uint8_t)(h[12] & 127);
+        APP.master = (uint8_t)(h[13] & 127);
+        synth_set_click_level(APP.met_level);
+        synth_set_master(APP.master);
+    }
+    for (i = 0; ok && i < LP_NTRK; i++) {
+        uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], nb[2];
+        int len, n;
+        ok = r_get(th, 12) && r_get(prm, SP_COUNT) && r_get(dr, (int)sizeof dr) && r_get(nb, 2);
+        len = th[9] | th[10] << 8;
+        n = nb[0] | nb[1] << 8;
+        if (!ok || th[0] >= ENG_COUNT || len > LP_MAXLEN || n > LP_MAXEV)
+            ok = 0;
+        if (ok && apply) {
+            synth_set_engine(i, th[0]);
+            synth_load_preset(i, th[1]);
+            for (k = 0; k < SP_COUNT; k++)
+                synth_set_param(i, k, prm[k]);
+            if (th[0] == ENG_DRUMS) {
+                for (k = 0; k < 16 * 8; k++)
+                    synth_set_param(i, SP_SLOT0 + k, dr[1 + k]);
+                synth_set_edit_slot(i, dr[0]);
+            }
+            synth_set_level(i, th[2]);
+            looper_load_begin(i, len);
+        }
+        for (k = 0; ok && k < n; k++) {
+            uint8_t e[5];
+            ok = r_get(e, 5);
+            if (ok && apply)
+                looper_load_event(i, e[0] | e[1] << 8, e[2], e[3], e[4]);
+        }
+        if (ok && apply) {
+            track_lp_t *t = &LP.t[i];
+            t->q_on = (uint8_t)(th[4] != 0);
+            t->q_grid = (uint8_t)(th[5] < QG_COUNT ? th[5] : QG_16);
+            t->q_str = (uint8_t)lp_clamp(th[6], 0, 100);
+            t->swing = (uint8_t)(th[7] & 127);
+            t->replace = (uint8_t)(th[8] != 0);
+            t->muted = (uint8_t)(th[3] != 0);
+            looper_load_end(i);
+        }
+    }
+    if (ok) {                                    /* the hash of everything read */
+        uint32_t want = shash;
+        uint8_t hb[4];
+        ok = r_raw(hb, 4) && (hb[0] | hb[1] << 8 | (uint32_t)hb[2] << 16 | (uint32_t)hb[3] << 24) == want;
+    }
+    loupe_store_close(0);
+    return ok;
+}
+
+int session_load(int slot)
+{
+    int i;
+    if (!parse(slot, 0))                         /* whole and readable before anything changes */
+        return 0;
+    looper_stop(0);
+    for (i = 0; i < LP_NTRK; i++)
+        synth_all_off(i);
+    return parse(slot, 1);
+}
+
+void session_info(int slot, slot_info_t *out)
+{
+    uint8_t h[16];
+    out->used = 0;
+    out->loops = 0;
+    out->bpm10 = 0;
+    if (!loupe_store_open(slot, 0))
+        return;
+    s_begin();
+    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] == S_VERSION) {
+        out->used = 1;
+        out->loops = h[6];
+        out->bpm10 = (uint16_t)(h[7] | h[8] << 8);
+    }
+    loupe_store_close(0);
+}
