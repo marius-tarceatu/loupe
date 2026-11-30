@@ -72,7 +72,7 @@ static uint32_t hz_inc(int32_t hz) { return (uint32_t)hz * 97391u; }   /* 2^32 /
 static union {
     va_part_t va;
     keys_part_t keys;
-} eng_mem[NPART];
+} eng_mem[NPART] LP_BIG;
 static va_part_t *va_of(int p) { return &eng_mem[p].va; }
 static keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
 

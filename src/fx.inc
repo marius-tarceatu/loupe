@@ -24,7 +24,7 @@ const char *const FX_TIME_NAME[FX_NTIMES] = {"1/32", "1/16T", "1/16", "1/8T", "1
 #define DLY_LEN 65536u           /* 1.49 s: a time too long at a slow tempo halves until it fits (on the beat still) */
 #define DLY_XF 1024              /* a new time fades in over this many samples (23 ms): no click, no pitch sweep */
 #define DLY_COL 15000            /* the feedback's low-pass (Q15): each repeat a little darker, ~3.4 kHz */
-static int16_t dly_buf[DLY_LEN];
+static int16_t dly_buf[DLY_LEN] LP_BIG;
 static struct {
     uint32_t w;
     int32_t dl, dl_new, xf;      /* the time (samples); the one it fades to while xf runs 1 .. DLY_XF */
@@ -34,7 +34,7 @@ static struct {
 static int32_t delay_samples(void)
 {
     int32_t t = DTIME_TICKS[fxg[FXG_TIME] % FX_NTIMES], bpm10 = LP.bpm10 >= 100 ? LP.bpm10 : 1200, s;
-    s = (int32_t)(((int64_t)t * 55125) / bpm10);  /* a tick: 44100 x 60 / (480 x BPM) samples */
+    s = t * 55125 / bpm10;                        /* a tick: 44100 x 60 / (480 x BPM) samples (fits 32 bits) */
     while (s >= (int32_t)DLY_LEN && t > 60) {
         t >>= 1;
         s >>= 1;
@@ -101,8 +101,8 @@ static void fx_delay(const int32_t *in, int32_t *wet)
 static const uint16_t HL_LEN[HL_NL] = {467, 509, 547, 593, 631, 673, 709, 743};   /* (+1 each: the mirror) */
 static const uint16_t HL_AP[HL_NAP] = {131, 307};
 static const int16_t HL_APG[HL_NAP] = {11469, 10240};               /* Q14: 0.7, 0.625 */
-static int16_t hl_line[467 + 509 + 547 + 593 + 631 + 673 + 709 + 743 + HL_NL];
-static int16_t hl_apb[131 + 307];
+static int16_t hl_line[467 + 509 + 547 + 593 + 631 + 673 + 709 + 743 + HL_NL] LP_BIG;
+static int16_t hl_apb[131 + 307] LP_BIG;
 _Static_assert(CTL % 2u == 0u && HL_NC + 2u * HL_MOD + 2u < 467u && HL_NC <= 131u, "HALL: one wrap a block at most");
 static struct {
     uint16_t i[HL_NL], d[HL_NAP];        /* the lines' write indices, the diffusers' */
@@ -114,7 +114,7 @@ static struct {
     int32_t sd[CTL];                     /* the block's left minus right */
     int32_t bx[HL_NC], l[HL_NC], r[HL_NC];   /* the block at half the rate: the diffused send, left, right */
     int16_t y[HL_NL][HL_NC];             /* the lines' ends, then what goes back into them */
-} hl;
+} hl LP_BIG;
 
 /* m / 2^sh rounded towards zero (a product that feeds back must not floor: a loop of floors holds an offset and a
  * little noise for ever) */
@@ -292,10 +292,11 @@ static int32_t fx_wet_g;         /* the bypass's fade: 0 (bypassed) .. 32768, a 
 
 static int32_t soft(int32_t x)
 {
-    int32_t ax = x < 0 ? -x : x, y;
+    int32_t ax = x < 0 ? -x : x, y, d;
     if (ax <= 24000)
         return x;
-    y = 24000 + (int32_t)(((int64_t)(ax - 24000) * 8767) / (ax - 24000 + 8767));
+    d = ax - 24000 < 200000 ? ax - 24000 : 200000;   /* (32-bit math: the curve is flat out there) */
+    y = 24000 + d * 8767 / (d + 8767);
     return x < 0 ? -y : y;
 }
 
@@ -314,11 +315,13 @@ static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out
             if (ar > pk) pk = ar;
         }
         pk = a ? (int32_t)(((int64_t)pk * pre) >> 14) : 0;
+        if (pk > 1000000)
+            pk = 1000000;
         comp_env += pk > comp_env ? (pk - comp_env) >> 2 : -(((comp_env - pk) >> 7) + 1);
         if (comp_env < 0)
             comp_env = 0;
-        if (comp_env > COMP_THR && a)
-            g1 = (int32_t)(((int64_t)(COMP_THR + (comp_env - COMP_THR) * 16 / rq) << 14) / comp_env);
+        if (comp_env > COMP_THR && a)            /* (32-bit math: the level Q10 over the follower / 16) */
+            g1 = (int32_t)(((uint32_t)(COMP_THR + (comp_env - COMP_THR) * 16 / rq) << 10) / ((uint32_t)comp_env >> 4));
         comp_red = 16384 - g1;
         g1 = (int32_t)(((int64_t)g1 * pre) >> 14);   /* the drive */
     }
@@ -338,7 +341,7 @@ static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out
         else if (lim_env > LIM_T)
             lim_env -= ((lim_env - LIM_T) >> 12) + 1;
         if (lim_env > LIM_T) {
-            int32_t lg = (int32_t)(((int64_t)LIM_T << 15) / lim_env);
+            int32_t lg = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)lim_env);   /* (fits 32 bits) */
             x = (int32_t)(((int64_t)x * lg) >> 15);
             y = (int32_t)(((int64_t)y * lg) >> 15);
         }

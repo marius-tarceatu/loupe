@@ -128,7 +128,7 @@ typedef struct {
     uint8_t hold_n;
 } dpart_t;
 
-static dpart_t dpart[NPART];
+static dpart_t dpart[NPART] LP_BIG;
 
 static void drum_reset_sounds(int p)
 {
@@ -260,7 +260,9 @@ static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
             if (a > pk) pk = a;
             if (b > pk) pk = b;
         }
-        target = pk > thr ? (int32_t)(((int64_t)(thr + (pk - thr) / 4) << 15) / pk) : 32768;
+        if (pk > 400000)
+            pk = 400000;                         /* (32-bit math below) */
+        target = pk > thr ? (int32_t)(((uint32_t)(thr + (pk - thr) / 4) << 15) / (uint32_t)pk) : 32768;
         g1 = target < g0 ? target : g0 + ((32768 - g0) >> 7) + 1;   /* instant attack, ~100 ms release */
         if (g1 > 32768)
             g1 = 32768;

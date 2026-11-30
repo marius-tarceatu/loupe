@@ -784,6 +784,23 @@ static void session_page(void)
     gfx_text_r(232, FOOT_Y + 2, &FONT_S, "KNOB 1: ACTION", C_SOFT);
 }
 
+/* the platform's full-screen message (loupe_api.h): drawn instead of everything while set */
+static char msg_title[24], msg_line[40];
+
+void loupe_screen_message(const char *title, const char *line)
+{
+    int i;
+    msg_title[0] = msg_line[0] = 0;
+    if (!title)
+        return;
+    for (i = 0; i < (int)sizeof msg_title - 1 && title[i]; i++)
+        msg_title[i] = title[i];
+    msg_title[i] = 0;
+    for (i = 0; line && i < (int)sizeof msg_line - 1 && line[i]; i++)
+        msg_line[i] = line[i];
+    msg_line[i] = 0;
+}
+
 void ui_draw(void)
 {
     int i;
@@ -792,6 +809,13 @@ void ui_draw(void)
     ui_acc_ink = RGB(((a >> 16) & 255) * 70 / 256, ((a >> 8) & 255) * 70 / 256, (a & 255) * 70 / 256);
     ui_acc_dim = RGB(((a >> 16) & 255) * 105 / 256, ((a >> 8) & 255) * 105 / 256, (a & 255) * 105 / 256);
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
+    if (msg_title[0]) {                          /* (reads nothing else: safe before loupe_init, in a fault) */
+        gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
+        gfx_text(8, 0, &FONT_M, "LOUPE", C_ACC_INK);
+        gfx_text_c(SCR_W / 2, 92, &FONT_L, msg_title, C_ACC);
+        gfx_text_c(SCR_W / 2, 140, &FONT_M, msg_line, C_INK);
+        return;
+    }
     switch (APP.page) {
     case PG_SOUND: sound_page(); break;
     case PG_LOOP: loop_page(); break;

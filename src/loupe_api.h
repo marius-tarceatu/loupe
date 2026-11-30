@@ -8,6 +8,9 @@
 #include <stdint.h>
 
 void loupe_init(void);
+/* what the platform lacks (LP_CAP_*: before or after loupe_init) */
+enum { LP_CAP_NO_TRS_IN = 1 };                        /* no TRS MIDI IN (the SMK-37: its jack is MIDI OUT) */
+void loupe_set_caps(int caps);
 
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */
@@ -31,6 +34,12 @@ int loupe_led(int button);                            /* 0 / 1 */
 
 /* audio context: interleaved stereo int16, frames a multiple of 32 */
 void loupe_audio(int16_t *lr, int frames);
+void loupe_audio_rt(int port, int byte);              /* a real-time byte (as loupe_midi_rt) that came in before the
+                                                       * next loupe_audio: the clock followed to the block */
+
+/* a full-screen message drawn instead of everything (update progress, a crash, safe mode); title 0 ends it. Safe
+ * before loupe_init and from a fault handler: it reads nothing else */
+void loupe_screen_message(const char *title, const char *line);
 
 /* MIDI out (any context, as often as the platform likes): the bytes waiting, whole messages only, up to max.
  * Clock (as master) and the External tracks' notes, CCs, bend and pressure; the platform sends them on every MIDI

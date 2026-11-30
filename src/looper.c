@@ -2,7 +2,7 @@
 /* Loupe: the looper engine (see looper.h for the model). Audio context only, except the queries. */
 #include "looper.h"
 
-looper_t LP;
+looper_t LP LP_BIG;
 
 const uint16_t QG_TICKS[QG_COUNT] = {240, 120, 60, 160, 80};
 const char *const QG_NAME[QG_COUNT] = {"1/8", "1/16", "1/32", "1/8T", "1/16T"};
@@ -679,7 +679,9 @@ void looper_set_tempo(int bpm10)
 {
     bpm10 = lp_clamp(bpm10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
     LP.bpm10 = (uint16_t)bpm10;
-    tick_inc = (uint32_t)(((uint64_t)bpm10 * LP_PPQN * LP_BLOCK * 65536u) / (600u * (uint64_t)LP_SR));
+    /* bpm10 x LP_PPQN x LP_BLOCK x 65536 / (600 x LP_SR), in 32 bits: 1006632960 = 38 x 26460000 + 1152960 */
+    _Static_assert(LP_PPQN * LP_BLOCK == 15360 && LP_SR == 44100, "tick_inc's constants");
+    tick_inc = (uint32_t)bpm10 * 38u + (uint32_t)bpm10 * 1152960u / 26460000u;
 }
 
 uint32_t looper_tick_inc(void) { return tick_inc; }

@@ -1,31 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Loupe build script.
+# Loupe's firmware build: one package for each SMK-37 model (tools/build_fw.py), in build/:
+#   loupe-smk37-elite.fwsc   SMK-37 Elite
+#   loupe-smk37-pro.fwsc     SMK-37 Pro (and the Starrykey 37 Play)
+#   loupe-smk37-mke.fwsc     MKE-P37
 #
-# Stage 0 (now): pipeline test. Fetches the SMK-37 base at a pinned commit and builds it for the
-# chosen model, to prove the toolchain and packaging work. The result is NOT Loupe and is not
-# meant to be installed.
+#   ./build.sh [--release X.Y]
 #
-#   MODEL=elite ./build.sh      (default elite; also pro, mke)
-#
-# Needs (provided by the fm1-build workflow): JIELI_TOOLCHAIN, AC79_SDK, Python 3 with Pillow.
+# Needs (provided by the fm1-build workflow): JIELI_TOOLCHAIN, AC79_SDK, Python 3. The browser emulator has its own
+# build (tools/build_web.sh) and the host tests theirs (tools/test.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
-
-BASE_REPO="https://github.com/illuminus5/skiff"
-BASE_COMMIT="392c1dfab4d8d2700e0d24f1ef61cc071d2529ab"   # Skiff 2.7.2 (SMK-37 layer by genkigenki, on Felucca)
-MODEL="${MODEL:-elite}"
-
-python3 -m pip install --quiet fonttools >/dev/null 2>&1 || true
-
-rm -rf base
-git init -q base
-git -C base fetch --quiet --depth 1 "$BASE_REPO" "$BASE_COMMIT"
-git -C base checkout --quiet FETCH_HEAD
-
-(cd base && BOARD=smk37 MODEL="$MODEL" ./build.sh)
-
-if [ "$MODEL" = pro ]; then src="base/build/skiff-smk37.fwsc"; else src="base/build/skiff-smk37-$MODEL.fwsc"; fi
 mkdir -p build
-cp "$src" "build/loupe-pipeline-test-smk37-$MODEL.fwsc"
-ls -l build/
+rm -f build/*.fwsc
+for model in elite pro mke; do
+    python3 tools/build_fw.py --model "$model" "$@"
+done
+ls -l build/*.fwsc

@@ -230,6 +230,20 @@ void arp_out(int trk, int note, int vel, int on)
 /* loading a session holds the audio: the control side asks (susp_req), the audio side answers with silence and
  * susp_ack; the control side loads, then lets go. Works the same with one thread (the emulator) or two */
 static volatile uint8_t susp_req, susp_ack;
+static uint8_t caps;                             /* LP_CAP_* */
+
+void loupe_set_caps(int c)
+{
+    caps = (uint8_t)c;
+    if ((caps & LP_CAP_NO_TRS_IN) && LP.clock_src == CLK_TRS)
+        looper_set_clock(CLK_INT);
+}
+
+void loupe_audio_rt(int port, int byte)
+{
+    if (!susp_req && (byte == 0xF8 || byte == 0xFA || byte == 0xFB || byte == 0xFC))
+        looper_clock_in(port, byte);             /* (the audio context: the looper's own) */
+}
 
 void loupe_audio(int16_t *lr, int frames)
 {
@@ -424,7 +438,7 @@ void loupe_init(void)
         if (settings_load(&st)) {
             APP.theme = (uint8_t)(st.theme % LP_NTHEMES);
             LP.met_auto = st.met_auto;
-            looper_set_clock(st.clock_src);
+            looper_set_clock(st.clock_src == CLK_TRS && (caps & LP_CAP_NO_TRS_IN) ? CLK_INT : st.clock_src);
         }
     }
     APP.dirty = 1;
@@ -1022,7 +1036,7 @@ void loupe_encoder(int k, int delta)
             push(OP_METAUTO, delta > 0, 0, 0);
             settings_changed();
         } else if (k == 5) {
-            int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, CLK_TRS);
+            int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, caps & LP_CAP_NO_TRS_IN ? CLK_USB : CLK_TRS);
             if (src != LP.clock_src) {
                 push(OP_CLKSRC, src, 0, 0);
                 toast(src == CLK_INT ? "CLOCK: LOUPE LEADS" : src == CLK_USB ? "CLOCK: FOLLOWS USB" : "CLOCK: FOLLOWS TRS");

@@ -1,0 +1,28 @@
+# Skiff's board layer, as Loupe uses it
+
+From [Skiff](https://github.com/illuminus5/skiff) 2.7.2, commit `392c1dfab4d8d2700e0d24f1ef61cc071d2529ab`.
+GPL-3.0-only, like Loupe. Copyright Leo Kuroshita (@kurogedelic) / Hügelton Instruments (Felucca), M. Geisler
+(genkigenki: the SMK-37 port) and Skiff's contributors; each file keeps its own header.
+
+What is here and why:
+
+| Path | What Loupe takes it for |
+| --- | --- |
+| `crt0.S`, `app.ld` | the app's entry and memory map (the build sets the SMK-37's app slot) |
+| `hal/` | every register access: time, IRQs, guards, the SMK-37's input scan, the screen's SPI, the pads' LEDs, the audio codec, USB, the flash driver and its map of what may be written |
+| `src/libc.c` | memset, memcpy, memcmp |
+| `src/lcd.c` | the screen and the pads' LEDs |
+| `src/usb.c`, `src/uac_fir.h` | USB: MIDI in and out, the timed MIDI OUT ring (and the TRS jack's), USB audio, the update protocol's SysEx, the UBOOT soft key |
+| `src/ota.c`, `src/ota_hw.c` | the update entry: the installers can put a new firmware (or M-VAVE's) on a keyboard running Loupe |
+| `src/storage_hw.c` | flash reads, erases and writes, only inside the storage areas |
+| `loader/` | the update loader the package carries (it writes the app area; never the calibration) |
+| `tools/fm1pkg_make.py`, `tools/lz4blk.py` | the `.fwsc` package |
+| `tools/fm1_install.py` | the command-line installer (also the flash backup's first step) |
+
+Local changes (marked "Loupe, local change" in the files):
+
+- `src/usb.c`: the app's USB names, "Loupe" and "Loupe SMK-37" (the update loader keeps "Felucca Update").
+- `hal/fm1_lcd_hw.h`: `fm1_lcd_done()`, so the main loop can poll the screen's transfer instead of waiting.
+
+Everything else is byte for byte Skiff's. To take a newer Skiff: copy the same files from its tree, apply the two
+changes again, run `tools/check_fw.sh`, build, and test on a keyboard.

@@ -14,6 +14,14 @@
 #define LP_NTRK 8
 #define LP_MAXEV 1024            /* events a track */
 
+/* the firmware (firmware/) puts the big zero-initialised buffers in the chip's large RAM region (app.ld's POOL: the
+ * looper's tracks, the delay line, the engines' state); elsewhere nothing */
+#ifdef LOUPE_FIRMWARE
+#define LP_BIG __attribute__((section(".pool")))
+#else
+#define LP_BIG
+#endif
+
 #define LP_BPM_MIN 40
 #define LP_BPM_MAX 300
 #define LP_SLOTS 8               /* session save slots */
