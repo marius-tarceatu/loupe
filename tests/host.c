@@ -744,6 +744,238 @@ int main(void)
         run_ms(300);
     }
 
+    /* 8. the DX7 keys: every preset sounds under full scale; pitch; velocity (louder and brighter); stealing and
+     * the end of the voices; brightness and the filter; tremolo and chorus in stereo; the pages; a knob recorded */
+    if (LP.xport != XP_STOPPED) {
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+    }
+    run_ms(300);
+    CHECK(synth_engine(3) == ENG_KEYS, "track 4 starts on the DX7 keys");
+    {
+        int pr, silent = 0, hot = 0, worst = 0;
+        for (pr = 0; pr < synth_npresets(ENG_KEYS); pr++) {
+            long t1 = frame_pos;
+            int pk;
+            synth_load_preset(3, pr);
+            synth_note(3, 48, 110, 1); synth_note(3, 52, 110, 1); synth_note(3, 55, 110, 1);
+            run_ms(700);
+            synth_note(3, 48, 0, 0); synth_note(3, 52, 0, 0); synth_note(3, 55, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            printf("   %-10s peak %5d\n", synth_preset_name(ENG_KEYS, pr), pk);
+            if (pk < 2000)
+                silent++;
+            if (pk > 30000)
+                hot++;
+            if (pk > worst)
+                worst = pk;
+            run_ms(600);
+            synth_all_off(3);
+        }
+        CHECK(!silent, "every keys preset sounds");
+        CHECK(!hot, "no keys chord near full scale");
+    }
+    {
+        /* a dry sound to measure: SOFT EP without chorus, tremolo or detune */
+        long t1, i, cross = 0;
+        synth_load_preset(3, 3);
+        synth_set_param(3, KY_CHORUS, 0);
+        synth_set_param(3, KY_TDEPTH, 0);
+        synth_set_param(3, KY_DETUNE, 0);
+        synth_note(3, 69, 100, 1);
+        run_ms(500);
+        t1 = frame_pos;
+        run_ms(1000);
+        for (i = t1 + 1; i < frame_pos; i++)
+            cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
+        synth_note(3, 69, 0, 0);
+        printf("   keys A4: %ld Hz\n", cross);
+        CHECK(cross >= 438 && cross <= 442, "keys: note 69 plays 440 Hz");
+        run_ms(1500);
+        CHECK(synth_voices(3) == 0, "keys: a released note ends");
+    }
+    {   /* velocity: soft is quieter and darker than hard */
+        double e[2], hf[2];
+        int v;
+        synth_load_preset(3, 0);
+        synth_set_param(3, KY_CHORUS, 0);
+        for (v = 0; v < 2; v++) {
+            long t1, i;
+            double y = 0, d = 0;
+            synth_note(3, 60, v ? 120 : 40, 1);
+            t1 = frame_pos;
+            run_ms(150);
+            for (i = t1 + 1; i < frame_pos; i++) {
+                double a = wav[i * 2], b = a - wav[(i - 1) * 2];
+                y += a * a;
+                d += b * b;                      /* the slope's energy: the high end */
+            }
+            e[v] = y;
+            hf[v] = d / (y + 1);
+            synth_note(3, 60, 0, 0);
+            run_ms(1500);
+        }
+        printf("   velocity 40 vs 120: %.1f dB, brightness x%.1f\n", 10 * log10(e[1] / e[0]), hf[1] / hf[0]);
+        CHECK(e[1] > e[0] * 4 && hf[1] > hf[0] * 1.5, "keys: a harder note is louder and brighter");
+    }
+    {   /* BRIGHTNESS and CUTOFF move the high end */
+        double hf[3];
+        static const int set[3][2] = {{64, 127}, {127, 127}, {64, 50}};
+        int c;
+        for (c = 0; c < 3; c++) {
+            long t1, i;
+            double y = 0, d = 0;
+            synth_set_param(3, KY_BRIGHT, set[c][0]);
+            synth_set_param(3, KY_CUT, set[c][1]);
+            synth_note(3, 60, 100, 1);
+            t1 = frame_pos;
+            run_ms(150);
+            for (i = t1 + 1; i < frame_pos; i++) {
+                double a = wav[i * 2], b = a - wav[(i - 1) * 2];
+                y += a * a;
+                d += b * b;
+            }
+            hf[c] = d / (y + 1);
+            synth_note(3, 60, 0, 0);
+            run_ms(1500);
+        }
+        printf("   brightness: as is %.3f, BRT max %.3f, CUT 50 %.3f\n", hf[0], hf[1], hf[2]);
+        CHECK(hf[1] > hf[0] * 1.5, "keys: BRIGHTNESS brightens");
+        CHECK(hf[2] < hf[0] * 0.5, "keys: the low-pass darkens");
+        synth_set_param(3, KY_BRIGHT, 64);
+        synth_set_param(3, KY_CUT, 127);
+    }
+    {   /* stealing: eight voices, a ninth note takes one */
+        int nt, got;
+        for (nt = 0; nt < 9; nt++)
+            synth_note(3, 48 + nt * 2, 100, 1);
+        run_ms(50);
+        got = synth_voices(3);
+        for (nt = 0; nt < 9; nt++)
+            synth_note(3, 48 + nt * 2, 0, 0);
+        CHECK(got == 8, "keys: 8 voices, the 9th note steals");
+        run_ms(2000);
+    }
+    {   /* stereo: no chorus or tremolo is mono; chorus widens; the tremolo moves between the sides */
+        long t1, i;
+        double d = 0, e = 0, lr = 0, ll = 0, rr = 0;
+        int b;
+        synth_set_param(3, KY_CHORUS, 0);
+        synth_set_param(3, KY_TDEPTH, 0);
+        synth_note(3, 60, 100, 1);
+        run_ms(100);
+        t1 = frame_pos;
+        run_ms(200);
+        for (i = t1; i < frame_pos; i++)
+            d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+        CHECK(d == 0, "keys: without chorus or tremolo the two sides are the same");
+        synth_set_param(3, KY_CHORUS, 127);
+        run_ms(100);
+        t1 = frame_pos;
+        run_ms(300);
+        for (d = 0, i = t1; i < frame_pos; i++) {
+            double l = wav[i * 2], r = wav[i * 2 + 1];
+            d += (l - r) * (l - r);
+            e += l * l + r * r;
+        }
+        printf("   chorus: side / total %.2f\n", d / (e + 1));
+        CHECK(d / (e + 1) > 0.05, "keys: the chorus widens");
+        synth_note(3, 60, 0, 0);
+        run_ms(1500);
+        synth_set_param(3, KY_CHORUS, 0);
+        synth_set_param(3, KY_TDEPTH, 127);
+        synth_set_param(3, KY_TRATE, 85);        /* ~3.6 Hz */
+        synth_set_param(3, KY_DEC, 127);
+        synth_note(3, 60, 100, 1);
+        run_ms(50);
+        t1 = frame_pos;
+        run_ms(1000);
+        for (b = 0; b < 40; b++) {               /* 25 ms pieces: the level of each side */
+            double l = 0, r = 0, ml, mr;
+            for (i = t1 + b * 1102; i < t1 + b * 1102 + 1102; i++) {
+                l += fabs((double)wav[i * 2]);
+                r += fabs((double)wav[i * 2 + 1]);
+            }
+            ml = l / 1102;
+            mr = r / 1102;
+            lr += ml * mr;
+            ll += ml * ml;
+            rr += mr * mr;
+        }
+        {   /* the sides' levels: their correlation once their means are out is what moves */
+            double lm = 0, rm = 0, cov = 0, vl = 0, vr = 0, al[40], ar[40];
+            for (b = 0; b < 40; b++) {
+                double l = 0, r = 0;
+                for (i = t1 + b * 1102; i < t1 + b * 1102 + 1102; i++) {
+                    l += fabs((double)wav[i * 2]);
+                    r += fabs((double)wav[i * 2 + 1]);
+                }
+                al[b] = l;
+                ar[b] = r;
+                lm += l / 40;
+                rm += r / 40;
+            }
+            for (b = 0; b < 40; b++) {
+                cov += (al[b] - lm) * (ar[b] - rm);
+                vl += (al[b] - lm) * (al[b] - lm);
+                vr += (ar[b] - rm) * (ar[b] - rm);
+            }
+            printf("   tremolo: the sides' levels correlate %.2f\n", cov / sqrt(vl * vr + 1));
+            CHECK(cov / sqrt(vl * vr + 1) < -0.5, "keys: the tremolo moves between the two sides");
+        }
+        (void)lr; (void)ll; (void)rr;
+        synth_note(3, 60, 0, 0);
+        run_ms(1500);
+    }
+    {   /* the pages, the engine knob, and a keys knob recorded */
+        int k, found = 0;
+        track_lp_t *t = &LP.t[3];
+        char b[16];
+        synth_load_preset(3, 0);
+        loupe_pad(3, 100, 1); loupe_pad(3, 100, 0);   /* track 4 */
+        CHECK(APP.sel == 3, "track 4 selected");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_encoder(0, 6);
+        run_ms(20);
+        shot("22_keys_main");
+        param_text(3, KY_BRIGHT, synth_param(3, KY_BRIGHT), b);
+        CHECK(!strcmp(b, "12"), "BRIGHTNESS +12 shows 12");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        loupe_encoder(6, 4);
+        run_ms(20);
+        shot("23_keys_mod");
+        loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+        CHECK(APP.page == PG_MAIN, "the keys have two pages");
+        /* record: a 1-bar take with a knob move in it */
+        loupe_pad(3, 100, 1); loupe_pad(3, 100, 0);   /* arm */
+        run_to_tick(LP.gtick + LP_BAR + LP_BEAT);     /* the count-in, into the take */
+        loupe_key(12, 100, 1);
+        run_ms(100);
+        loupe_encoder(0, -4);                    /* BRIGHTNESS on the main view */
+        run_ms(200);
+        loupe_key(12, 100, 0);
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP.gtick + 2 * LP_BAR);
+        for (k = 0; k < t->nev; k++)
+            if (t->ev[k].kind == EV_PARAM && t->ev[k].d1 == KY_BRIGHT)
+                found = 1;
+        printf("   keys take: state %d, %d events\n", t->state, t->nev);
+        CHECK(t->state == TS_PLAY && found, "a keys take plays back with its knob move");
+        shot("24_keys_take");
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_encoder(0, 1);
+        run_ms(20);
+        shot("25_keys_patch");
+        loupe_encoder(1, -1);                    /* engine: KEYS -> DRUMS */
+        run_ms(20);
+        CHECK(synth_engine(3) == ENG_DRUMS, "the engine knob steps KEYS -> DRUMS");
+        loupe_encoder(1, 1);
+        run_ms(20);
+        CHECK(synth_engine(3) == ENG_KEYS && synth_preset(3) == 0, "and back to the keys, their first preset");
+        loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
+        loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
+        run_ms(300);
+    }
+
     write_wav("build/session.wav");
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;

@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 (the looper core), 2 (drums) and 3 (the VA synth) run in the browser emulator. Nothing here is ready to
+**Status: early development.** Steps 1 (the looper core), 2 (drums), 3 (the VA synth) and 4 (the DX7 keys) run in the browser emulator. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -18,7 +18,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - overdub or replace, undo and redo per track, mute, clear
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: drums (step 2) and the VA synth (step 3)
+- sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
 
 ## Drums (step 2)
@@ -50,14 +50,31 @@ Loupe's own two-oscillator synth, built on Felucca-Engines' oscillators and filt
 - 16 presets: FAT BASS, SUB BASS, ACID, PLUCK BASS, WOBBLE, SAW LEAD, SYNC LEAD, HYPER LEAD, SOFT PAD, WARM PAD,
   STRINGS, SOFT KEYS, PLUCK, GLASS, BRASS, CHORD STAB (PATCH, then knob 1 or the arrows)
 
+## DX7 keys (step 4)
+
+Six-operator FM: msfa, the core of Dexed, as Felucca ported it to integer C, with Loupe's own bank of 12 presets:
+TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES, MARIMBA, BELLS, DRAWBARS
+(written as readable operator settings in `tools/gen_keys_patches.py`; no factory ROM data).
+
+| Page | Knobs |
+| --- | --- |
+| MAIN | brightness, hardness, cutoff, resonance, attack, decay, release, detune |
+| MOD | tremolo rate, tremolo depth, filter envelope, velocity > filter, key tracking, drive, chorus, volume |
+
+- brightness and hardness are macros over the patch (the modulators' level; their velocity response and how fast
+  their bite dies); attack, decay and release scale the operator envelopes; detune spreads the carriers
+- the tremolo moves between the two sides, as a suitcase piano's; the chorus is stereo
+- the mod wheel brings in more tremolo, pressure adds brightness; 8 voices a track
+- track 4 (KEYS) starts on TINE EP; PATCH, then knob 2 picks the engine for any track
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `keys.inc` the DX7 keys), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
-| `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), Barlow Condensed (OFL) |
+| `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
 | `build.sh` | the firmware build (stage 0: a pipeline test of the SMK-37 base) |
 
 ## Building
@@ -70,7 +87,8 @@ Loupe's own two-oscillator synth, built on Felucca-Engines' oscillators and filt
 ## Credits
 
 Loupe stands on open-source work: [Felucca](https://github.com/hugelton/Felucca) and Felucca-Engines by Leo Kuroshita
-(Hügelton Instruments), genkigenki's SMK-37 port, and [Skiff](https://github.com/illuminus5/skiff), whose SMK-37 hardware
+(Hügelton Instruments), msfa from [Dexed](https://github.com/asb2m10/dexed) by Google Inc. and Pascal Gauthier (the
+keys' FM, in Felucca's integer port), genkigenki's SMK-37 port, and [Skiff](https://github.com/illuminus5/skiff), whose SMK-37 hardware
 layer and update loader the firmware will build on. Font: Barlow Condensed (SIL Open Font License).
 
 ## License

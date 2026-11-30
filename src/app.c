@@ -512,9 +512,11 @@ void loupe_button(int id, int down)
         break;
     case BTN_PATCH:
         if (s) {
-            int e = synth_engine(t) == ENG_VA ? ENG_DRUMS : ENG_VA;
+            int e = (synth_engine(t) + 1) % ENG_COUNT;
+            char b[20] = "ENGINE: ";
             push(OP_ENGINE, t, e, 0);
-            toast(e == ENG_VA ? "ENGINE: VA" : "ENGINE: DRUMS");
+            cat(b, synth_engine_name(e), sizeof b);
+            toast(b);
         } else {
             toggle_page(PG_PATCH);
         }
@@ -629,7 +631,7 @@ void loupe_encoder(int k, int delta)
             int n = synth_npresets(synth_engine(t));
             push(OP_PRESET, t, lp_clamp(synth_preset(t) + delta, 0, n - 1), 0);
         } else if (k == 1) {
-            push(OP_ENGINE, t, delta > 0 ? ENG_DRUMS : ENG_VA, 0);
+            push(OP_ENGINE, t, lp_clamp(synth_engine(t) + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1), 0);
         }
         break;
     default:

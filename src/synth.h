@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Loupe: the sound. Eight parts (one per track), each an engine with its voices, a level and a mute.
- * Engines now: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP) and DRUMS (drums.inc: Felucca's
- * drum voices in Loupe's 16-sound kits). Audio context, except the parameter tables. The mix is stereo. */
+ * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
+ * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
+ * electric-piano bank, a filter, tremolo and chorus). Audio context, except the parameter tables. The mix is
+ * stereo. */
 #ifndef LOUPE_SYNTH_H
 #define LOUPE_SYNTH_H
 #include "loupe.h"
 
-enum { ENG_VA, ENG_DRUMS, ENG_COUNT };
+enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_COUNT };
 
 /* a part's parameters (what the knobs edit and the looper records as EV_PARAM): ids 0..31 are the part's own,
  * what they mean is the engine's (below); 64.. are a drum sound's */
@@ -32,6 +34,21 @@ enum { VL_SIN, VL_TRI, VL_SAW, VL_SQR, VL_SH, VL_COUNT };         /* VA_LSHAPE *
 enum { VD_PITCH, VD_OSC2, VD_FILTER, VD_PW, VD_AMP, VD_COUNT };    /* VA_LDEST */
 enum { VM_POLY, VM_MONO, VM_LEGATO, VM_COUNT };                    /* VA_MODE */
 #define VA_TUNE0 24              /* VA_TUNE: 0..48, OSC 2 from -24 to +24 semitones */
+
+/* the keys' parameters: macros over the preset's FM patch, a filter, tremolo and chorus (MAIN, MOD). The ones
+ * marked +- are 64 for the patch as it is */
+enum {
+    KY_BRIGHT,                   /* +- the modulators' level: the FM index */
+    KY_HARD,                     /* +- the modulators' velocity response and how fast their bite dies */
+    KY_CUT, KY_RES,              /* the low-pass (127: open) */
+    KY_ATK, KY_DEC, KY_REL,      /* +- the operators' envelope rates */
+    KY_DETUNE,                   /* the carriers spread apart in pitch */
+    KY_TRATE, KY_TDEPTH,         /* stereo tremolo (the two sides in turn) */
+    KY_FENV,                     /* +- a decaying filter envelope */
+    KY_VELF, KY_KTRK,            /* velocity and the key to the cutoff */
+    KY_DRIVE, KY_CHORUS, KY_VOL,
+    KY_COUNT
+};
 
 typedef struct {
     const char *label;           /* on the knob column (4 letters) */

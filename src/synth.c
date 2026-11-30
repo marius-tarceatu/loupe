@@ -64,14 +64,34 @@ static int32_t time_ms(int32_t x)            /* 0..127 -> 1 ms .. ~4 s */
 static uint32_t hz_inc(int32_t hz) { return (uint32_t)hz * 97391u; }   /* 2^32 / 44100 */
 
 #include "va.inc"
+#include "keys.inc"
+
+/* a part plays one engine at a time: the VA's and the keys' state share its memory */
+static union {
+    va_part_t va;
+    keys_part_t keys;
+} eng_mem[NPART];
+static va_part_t *va_of(int p) { return &eng_mem[p].va; }
+static keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
+
+static void eng_reset(int p)
+{
+    lp_memset(&eng_mem[p], 0, sizeof eng_mem[p]);
+    if (part[p].eng == ENG_KEYS)
+        keys_reset(p);
+    else
+        va_reset(p);
+}
 
 /* --------------------------------------------------------------- setup --- */
-int synth_npresets(int eng) { return eng == ENG_VA ? VA_NPRESET : KIT_COUNT; }
-const char *synth_engine_name(int eng) { return eng == ENG_VA ? "VA" : "DRUMS"; }
+int synth_npresets(int eng) { return eng == ENG_VA ? VA_NPRESET : eng == ENG_KEYS ? KEYS_NPRESET : KIT_COUNT; }
+const char *synth_engine_name(int eng) { return eng == ENG_VA ? "VA" : eng == ENG_KEYS ? "KEYS" : "DRUMS"; }
 const char *synth_preset_name(int eng, int pr)
 {
     if (eng == ENG_VA)
         return VA_PRESETS[lp_clamp(pr, 0, VA_NPRESET - 1)].name;
+    if (eng == ENG_KEYS)
+        return KEYS_PRESETS[lp_clamp(pr, 0, KEYS_NPRESET - 1)].name;
     return N_DRUMKIT[lp_clamp(pr, 0, KIT_COUNT - 1)];
 }
 int synth_engine(int p) { return part[p].eng; }
@@ -86,10 +106,10 @@ int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
 int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : 2; }
-int synth_voices(int p) { return part[p].eng == ENG_VA ? va_voices(p) : 0; }
+int synth_voices(int p) { return part[p].eng == ENG_VA ? va_voices(p) : part[p].eng == ENG_KEYS ? keys_voices(p) : 0; }
 int synth_voice_state(int p, int k, int *note, int *gate, int *stage, int *pitch16)
 {
-    const va_voice_t *v = &vpart[p].v[k % NVOICE];
+    const va_voice_t *v = &va_of(p)->v[k % NVOICE];
     *note = v->note;
     *gate = v->gate;
     *stage = v->stage;
@@ -123,6 +143,8 @@ const ppage_t *synth_page(int p, int n)
 {
     if (part[p].eng == ENG_VA)
         return &PAGES_VA[lp_clamp(n, 0, 3)];
+    if (part[p].eng == ENG_KEYS)
+        return &PAGES_KEYS[lp_clamp(n, 0, 1)];
     return n ? &PAGE_KIT : drum_sound_page(p);
 }
 
@@ -134,12 +156,14 @@ void synth_all_off(int p)
 {
     if (part[p].eng == ENG_VA)
         va_all_off(p);
+    else if (part[p].eng == ENG_KEYS)
+        keys_all_off(p);
 }
 
 void synth_set_engine(int p, int eng)
 {
-    va_reset(p);
-    part[p].eng = (uint8_t)eng;
+    part[p].eng = (uint8_t)lp_clamp(eng, 0, ENG_COUNT - 1);
+    eng_reset(p);
     synth_load_preset(p, 0);
 }
 
@@ -152,6 +176,8 @@ void synth_load_preset(int p, int pr)
     lp_memset(t->p, 0, sizeof t->p);
     if (pt->eng == ENG_VA) {
         va_load_preset(p, pr);
+    } else if (pt->eng == ENG_KEYS) {
+        keys_load_preset(p, pr);
     } else {
         t->p[SP_E0] = (int16_t)pr;                   /* the kit */
         t->p[SP_E1] = t->p[SP_E2] = 64;
@@ -169,8 +195,11 @@ void synth_set_param(int p, int id, int v)
     }
     if (id < 0 || id >= SP_COUNT)
         return;
-    if (part[p].eng == ENG_VA) {
-        const pdesc_t *d = &PAGES_VA[id >> 3].p[id & 7];   /* the VA's ids are its pages' order */
+    if (part[p].eng == ENG_VA || part[p].eng == ENG_KEYS) {   /* their ids are their pages' order */
+        const pdesc_t *d;
+        if (part[p].eng == ENG_KEYS && id >= KY_COUNT)
+            return;
+        d = part[p].eng == ENG_VA ? &PAGES_VA[id >> 3].p[id & 7] : &PAGES_KEYS[id >> 3].p[id & 7];
         trk[p].p[id] = (int16_t)lp_clamp(v, d->min, d->max);
         return;
     }
@@ -195,16 +224,16 @@ void synth_press(int p, int v) { part[p].press = lp_clamp(v, 0, 127); }
 
 void synth_init(void)
 {
-    static const uint8_t def_eng[NPART] = {ENG_DRUMS, ENG_DRUMS, ENG_VA, ENG_VA, ENG_VA, ENG_VA, ENG_VA, ENG_VA};
-    static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, VP_SOFT_KEYS, VP_SOFT_PAD, VP_SAW_LEAD,
+    static const uint8_t def_eng[NPART] = {ENG_DRUMS, ENG_DRUMS, ENG_VA, ENG_KEYS, ENG_VA, ENG_VA, ENG_VA, ENG_VA};
+    static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, VP_SOFT_PAD, VP_SAW_LEAD,
                                            VP_PLUCK, VP_STRINGS};
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);
     for (p = 0; p < NPART; p++) {
         drum_init_part(p);
-        va_reset(p);
         part[p].eng = def_eng[p];
+        eng_reset(p);
         synth_load_preset(p, def_pre[p]);
         part[p].level = 100;
     }
@@ -218,7 +247,10 @@ void synth_note(int p, int note, int vel, int on)
             drum_hit(p, ((note - 36) % NSLOT + NSLOT) % NSLOT, vel);
         return;
     }
-    va_note(p, note, vel, on);
+    if (part[p].eng == ENG_KEYS)
+        keys_note(p, note, vel, on);
+    else
+        va_note(p, note, vel, on);
 }
 
 void synth_mod(int p, int v) { part[p].mod = lp_clamp(v, 0, 127); }
@@ -263,9 +295,11 @@ void synth_render(int16_t *lr, int frames)
             lp_memset(br, 0, sizeof br);
             if (pt->eng == ENG_VA)
                 va_render(p, bl, br);
+            else if (pt->eng == ENG_KEYS)
+                keys_render(p, bl, br);
             else
                 drum_render(p, bl, br);
-            g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : SP_VOL] / 127;   /* fader squared x volume */
+            g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
             if (pt->mute_live)
                 g = 0;
             for (i = 0; i < LP_BLOCK; i++) {

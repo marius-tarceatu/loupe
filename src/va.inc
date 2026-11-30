@@ -137,7 +137,7 @@ typedef struct {
     uint8_t held[12], nheld;     /* mono: the keys held, the latest last */
 } va_part_t;
 
-static va_part_t vpart[NPART];
+static va_part_t *va_of(int p);    /* synth.c: the part's engine memory */
 static uint32_t va_age;
 
 /* unison: where each voice of a group sits (Q12, -1 .. 1: detune and pan), and the group's gain (1 / sqrt n) */
@@ -146,9 +146,9 @@ static const int16_t UGAIN[4] = {32767, 23170, 18919, 16384};
 
 static void va_reset(int p)
 {
-    lp_memset(&vpart[p], 0, sizeof vpart[p]);
-    vpart[p].last = -1;
-    vpart[p].seed = (int32_t)(0x2545F491u + (uint32_t)p * 0x9E3779B9u);
+    lp_memset(&(*va_of(p)), 0, sizeof (*va_of(p)));
+    (*va_of(p)).last = -1;
+    (*va_of(p)).seed = (int32_t)(0x2545F491u + (uint32_t)p * 0x9E3779B9u);
 }
 
 static int va_unison(int p) { return 1 + lp_clamp(trk[p].p[VA_UNISON], 0, 3); }
@@ -173,7 +173,7 @@ static void va_voice_on(int p, va_voice_t *v, int note, int vel, int32_t from, i
         v->ic1 = v->ic2 = v->ic3 = v->ic4 = 0;
         v->pend = 0;
         v->skip = 0;
-        v->ph1 = nuni > 1 ? noise32(&vpart[p].seed) : 0;     /* unison voices start apart, a single one in phase */
+        v->ph1 = nuni > 1 ? noise32(&(*va_of(p)).seed) : 0;     /* unison voices start apart, a single one in phase */
         v->ph2 = v->ph1 + 0x40000000u;
         if (!v->nst)
             v->nst = (int32_t)(0x1234567u + v->age * 2654435761u);
@@ -204,7 +204,7 @@ static void held_push(va_part_t *vp, int note)
  * group released longest ago, then the oldest */
 static void va_poly_on(int p, int note, int vel)
 {
-    va_part_t *vp = &vpart[p];
+    va_part_t *vp = &(*va_of(p));
     int u = va_unison(p), ng = NVOICE / u, g, k, best = -1;
     for (g = 0; g < ng && best < 0; g++)
         if (vp->v[g * u].active && vp->v[g * u].note == note && vp->v[g * u].nuni == u)
@@ -247,7 +247,7 @@ static void va_poly_on(int p, int note, int vel)
  * only when no other key is held */
 static void va_mono_on(int p, int note, int vel)
 {
-    va_part_t *vp = &vpart[p];
+    va_part_t *vp = &(*va_of(p));
     int u = va_unison(p), k;
     int legato = trk[p].p[VA_MODE] == VM_LEGATO && vp->nheld > 0 && vp->v[0].active && vp->v[0].gate;
     held_push(vp, note);
@@ -267,7 +267,7 @@ static void va_mono_on(int p, int note, int vel)
 
 static void va_note_off(int p, int note)
 {
-    va_part_t *vp = &vpart[p];
+    va_part_t *vp = &(*va_of(p));
     int k;
     if (trk[p].p[VA_MODE] != VM_POLY) {
         int top = vp->nheld && vp->held[vp->nheld - 1] == note;
@@ -312,21 +312,21 @@ static void va_all_off(int p)
 {
     int k;
     for (k = 0; k < NVOICE; k++) {
-        va_voice_t *v = &vpart[p].v[k];
+        va_voice_t *v = &(*va_of(p)).v[k];
         if (v->active) {
             v->gate = 0;
             v->stage = 3;
             v->fstage = 3;
         }
     }
-    vpart[p].nheld = 0;
+    (*va_of(p)).nheld = 0;
 }
 
 static int va_voices(int p)
 {
     int k, n = 0;
     for (k = 0; k < NVOICE; k++)
-        n += vpart[p].v[k].active;
+        n += (*va_of(p)).v[k].active;
     return n;
 }
 
@@ -456,7 +456,7 @@ static void va_voice_run(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *
 /* the part's LFO, once a block: 0..127 -> 0.05 .. 30 Hz (the pitch table, 2^-8 of MIDI notes 7.8 .. 118.5) */
 static void va_lfo(int p)
 {
-    va_part_t *vp = &vpart[p];
+    va_part_t *vp = &(*va_of(p));
     const int16_t *pp = trk[p].p;
     uint32_t old = vp->lph;
     vp->lph += pitch_inc((uint32_t)(124 + pp[VA_LRATE] * 1772 / 127)) >> 3;   /* /256 a sample, x32 a block */
@@ -475,7 +475,7 @@ static void va_render(int p, int32_t *L, int32_t *R)
 {
     const int16_t *pp = trk[p].p;
     const part_t *pt = &part[p];
-    va_part_t *vp = &vpart[p];
+    va_part_t *vp = &(*va_of(p));
     va_blk_t b;
     int32_t depth, dest, lpitch = 0, lcut = 0, lamp = 32767, pw16, dct, maxct, gk, cut0, k;
     va_lfo(p);
