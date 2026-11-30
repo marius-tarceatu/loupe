@@ -79,6 +79,7 @@ def tc(tool, *args):
     r = subprocess.run(cmd, cwd=SRC, capture_output=True, text=True)
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
+        sys.stderr.write(f"\n(exit {r.returncode}: {' '.join(cmd)[:600]})\n")
         raise SystemExit(f"build_fw: {tool} failed")
     if r.stderr.strip():
         sys.stderr.write(r.stderr)
