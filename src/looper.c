@@ -20,6 +20,8 @@ static uint8_t fresh_until[LP_NTRK];   /* cycle at which fresh_pass stops matter
 static uint8_t cursor_dirty[LP_NTRK];
 static uint16_t ridx[LP_MAXEV];        /* scratch: raw-order index list (rebuild) */
 static uint8_t hpass[LP_NTRK][128];    /* the pass of each held note's note-on (its note-off goes in it) */
+static uint8_t pmap[LP_NTRK][128];     /* transposed playback: a stored note's note sounding + 1 (its note-off goes there) */
+static uint8_t lmap[LP_NTRK][128];     /* transposed recording: a played note's stored note + 1 */
 static int32_t clk_est;                /* following: blocks a clock, Q8, smoothed (0: no interval yet) */
 static int32_t clk_n;                  /* following: clocks since the start (the loops are at clk_n x 20 ticks) */
 static uint32_t clk_frac;              /* master, stopped: toward the next clock, ticks Q16 */
@@ -382,6 +384,8 @@ static void finalize(int i)
     t->od = 0;
     t->close_at = OPEN;
     t->wraps = 1;
+    if (LP.met_auto)
+        LP.met_on = 0;                               /* the option: the loop keeps the time now */
     fresh_until[i] = 3;
     t->cursor = 0;
     cursor_dirty[i] = 1;
@@ -457,6 +461,15 @@ void looper_live(int i, int kind, int d1, int d2)
 {
     track_lp_t *t = &LP.t[i];
     int32_t p = rec_pos(i);
+    if (kind == EV_NOTEON) {                         /* stored at the pitch that plays back as it was heard */
+        int n = lp_clamp(d1 - t->transpose, 0, 127);
+        lmap[i][d1 & 127] = (uint8_t)(n + 1);
+        d1 = n;
+    } else if (kind == EV_NOTEOFF) {
+        int n = lmap[i][d1 & 127] ? lmap[i][d1 & 127] - 1 : lp_clamp(d1 - t->transpose, 0, 127);
+        lmap[i][d1 & 127] = 0;
+        d1 = n;
+    }
     if (kind == EV_NOTEOFF) {
         int held = get_bit(t->held, d1 & 127);
         if (!held)
@@ -556,9 +569,18 @@ static void close_held(int i)
 /* ------------------------------------------------------------- playback --- */
 static void fire(int i, const lev_t *e)
 {
+    int n = lp_clamp(e->d1 + LP.t[i].transpose, 0, 127);
     switch (e->kind) {
-    case EV_NOTEON: out_note(i, e->d1, e->d2, 1); break;
-    case EV_NOTEOFF: out_note(i, e->d1, 0, 0); break;
+    case EV_NOTEON:
+        pmap[i][e->d1 & 127] = (uint8_t)(n + 1);
+        out_note(i, n, e->d2, 1);
+        break;
+    case EV_NOTEOFF:
+        if (pmap[i][e->d1 & 127])
+            n = pmap[i][e->d1 & 127] - 1;
+        pmap[i][e->d1 & 127] = 0;
+        out_note(i, n, 0, 0);
+        break;
     case EV_PARAM: out_param(i, e->d1, e->d2); break;
     case EV_BEND: out_bend(i, e->d1 | e->d2 << 7); break;
     case EV_PRESS: out_press(i, e->d1); break;
@@ -658,6 +680,53 @@ void looper_set_tempo(int bpm10)
     bpm10 = lp_clamp(bpm10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
     LP.bpm10 = (uint16_t)bpm10;
     tick_inc = (uint32_t)(((uint64_t)bpm10 * LP_PPQN * LP_BLOCK * 65536u) / (600u * (uint64_t)LP_SR));
+}
+
+uint32_t looper_tick_inc(void) { return tick_inc; }
+
+void looper_set_transpose(int i, int semis)
+{
+    LP.t[i].transpose = (int8_t)lp_clamp(semis, -24, 24);
+}
+
+void looper_copy(int s, int d)
+{
+    track_lp_t *a = &LP.t[s], *b = &LP.t[d];
+    uint16_t k;
+    if (s == d)
+        return;
+    out_all_off(d);
+    reset_track(d);
+    b->q_on = a->q_on;
+    b->q_grid = a->q_grid;
+    b->q_str = a->q_str;
+    b->swing = a->swing;
+    b->replace = a->replace;
+    b->muted = 0;
+    if (!looper_has_loop(a) || a->state != TS_PLAY)
+        return;
+    b->transpose = a->transpose;
+    b->len = a->len;
+    b->anchor = a->anchor;                           /* in phase with the original */
+    b->wraps = a->wraps;
+    b->cur_pass = b->max_pass = b->rec_pass = 1;
+    b->state = TS_PLAY;
+    lp_memcpy(b->base, a->base, sizeof b->base);
+    lp_memcpy(b->has_base, a->has_base, sizeof b->has_base);
+    for (k = 0; k < a->nev; k++) {
+        const lev_t *e = &a->ev[k];
+        lev_t *c;
+        if (!vis(a, e))
+            continue;
+        c = &b->ev[b->nev++];
+        *c = *e;
+        c->born = 1;
+        c->dead = 0;
+        c->cyc = 0;
+    }
+    rebuild(b);
+    cursor_dirty[d] = 1;
+    chase(d, play_pos(b));
 }
 
 void looper_init(void)

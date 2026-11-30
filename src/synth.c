@@ -2,6 +2,7 @@
 /* Loupe: the sound host. Felucca-Engines' DSP (MIT) is compiled into this file as its README describes: the host's
  * definitions, the tables, the engine header, dsp.c; then Loupe's engines on it (va.inc, drums.inc). */
 #include "synth.h"
+#include "looper.h"              /* the tempo (the delay's time) */
 
 #define NVOICE 8                 /* VA voices a part (unison takes 2..4 a note); tuned on the hardware later */
 #define NPART LP_NTRK
@@ -20,11 +21,12 @@ typedef struct {
     int32_t press;               /* channel pressure 0..127: opens the VA's filter */
     int32_t mod;                 /* mod wheel 0..127: more of the VA's LFO */
     int32_t peak;
+    uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
 } part_t;
 
 static part_t part[NPART];
 #include "drums.inc"
-static int32_t master_q12 = 1900;
+#include "fx.inc"
 static int32_t click_amp, click_k, click_level = 90;
 static uint32_t click_ph, click_inc;
 
@@ -132,8 +134,14 @@ const char *synth_preset_name(int eng, int pr)
 }
 int synth_engine(int p) { return part[p].eng; }
 int synth_preset(int p) { return part[p].preset; }
+int synth_send(int p, int which)
+{
+    return which && part[p].eng == ENG_DRUMS ? trk[p].p[SP_E6] : part[p].send[which & 1];
+}
 int synth_param(int p, int id)
 {
+    if (id == FX_REV || id == FX_DLY)
+        return synth_send(p, id - FX_REV);
     if (id >= SP_SLOT0)
         return dpart[p].sp[((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1)][(id - SP_SLOT0) % DS_COUNT];
     return id >= 0 && id < SP_COUNT ? trk[p].p[id] : 0;
@@ -235,8 +243,33 @@ void synth_load_preset(int p, int pr)
     }
 }
 
+void synth_copy(int s, int d)
+{
+    int k;
+    if (s == d)
+        return;
+    synth_all_off(d);
+    part[d].eng = part[s].eng;
+    eng_reset(d);
+    synth_load_preset(d, part[s].preset);
+    lp_memcpy(trk[d].p, trk[s].p, sizeof trk[d].p);
+    lp_memcpy(dpart[d].sp, dpart[s].sp, sizeof dpart[d].sp);
+    dpart[d].edit = dpart[s].edit;
+    for (k = 0; k < NSLOT; k++)
+        dpart[d].L[k].key.type = 0xFF;               /* the drum voices set up again from the copied values */
+    part[d].send[0] = part[s].send[0];
+    part[d].send[1] = part[s].send[1];
+    part[d].level = part[s].level;
+}
+
 void synth_set_param(int p, int id, int v)
 {
+    if (id == FX_REV || (id == FX_DLY && part[p].eng != ENG_DRUMS)) {
+        part[p].send[id - FX_REV] = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id == FX_DLY)
+        id = SP_E6;                                  /* a kit's delay send is its DLY knob */
     if (id >= SP_SLOT0) {                            /* a drum sound's parameter */
         int s = ((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1), k = (id - SP_SLOT0) % DS_COUNT;
         dpart[p].sp[s][k] = (uint8_t)lp_clamp(v, 0, 127);
@@ -281,7 +314,6 @@ void synth_set_level(int p, int v)
     part[p].level = (uint8_t)v;
 }
 void synth_set_mute_live(int p, int on) { part[p].mute_live = (uint8_t)(on != 0); }
-void synth_set_master(int v) { master_q12 = 400 + lp_clamp(v, 0, 127) * 24; }
 void synth_set_click_level(int v) { click_level = lp_clamp(v, 0, 127); }
 void synth_bend(int p, int v14)
 {
@@ -302,6 +334,8 @@ void synth_init(void)
     static const uint8_t def_eng[NPART] = {ENG_DRUMS, ENG_DRUMS, ENG_VA, ENG_KEYS, ENG_VA, ENG_VA, ENG_VA, ENG_VA};
     static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, VP_SOFT_PAD, VP_SAW_LEAD,
                                            VP_PLUCK, VP_STRINGS};
+    static const uint8_t def_send[NPART][2] = {{0, 0}, {12, 0}, {0, 0}, {28, 0}, {40, 0}, {24, 30}, {20, 36}, {36, 0}};
+    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 90, 0};   /* 2.2 s, a little dark, 1/8D, 35 % */
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);
@@ -311,7 +345,11 @@ void synth_init(void)
         eng_reset(p);
         synth_load_preset(p, def_pre[p]);
         part[p].level = 100;
+        part[p].send[0] = def_send[p][0];
+        part[p].send[1] = def_send[p][1];
     }
+    lp_memcpy(fxg, def_fx, sizeof fxg);
+    fx_reset();
 }
 
 /* -------------------------------------------------------------- the API --- */
@@ -361,27 +399,22 @@ void out_click(int accent)
     click_ph = 0;
 }
 
-static int32_t soft(int32_t x)
-{
-    int32_t ax = x < 0 ? -x : x, y;
-    if (ax <= 24000)
-        return x;
-    y = 24000 + (int32_t)(((int64_t)(ax - 24000) * 8767) / (ax - 24000 + 8767));
-    return x < 0 ? -y : y;
-}
 
 void synth_render(int16_t *lr, int frames)
 {
-    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK];
+    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
+    int32_t rev_in[LP_BLOCK], dly_in[LP_BLOCK], clk[LP_BLOCK];
     int f, p, i;
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
         app_audio_block();                           /* the looper and the queued commands, once a block */
         lp_memset(mixl, 0, sizeof mixl);
         lp_memset(mixr, 0, sizeof mixr);
+        lp_memset(rev_in, 0, sizeof rev_in);
+        lp_memset(dly_in, 0, sizeof dly_in);
         for (p = 0; p < NPART; p++) {
             part_t *pt = &part[p];
-            int32_t g, pk = 0;
+            int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0;
             if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
                 pt->peak = 0;
                 continue;
@@ -392,20 +425,28 @@ void synth_render(int16_t *lr, int frames)
                 va_render(p, bl, br);
             else if (pt->eng == ENG_KEYS)
                 keys_render(p, bl, br);
-            else
-                drum_render(p, bl, br);
+            else {
+                lp_memset(rv, 0, sizeof rv);
+                dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
+            }
             g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
             if (pt->mute_live)
                 g = 0;
             for (i = 0; i < LP_BLOCK; i++) {
                 int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
-                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r, m = (l >> 1) + (r >> 1);
                 if (al > pk)
                     pk = al;
                 if (ar > pk)
                     pk = ar;
                 mixl[i] += l;
                 mixr[i] += r;
+                if (rs)                              /* the sends: after the fader, mono */
+                    rev_in[i] += ((m >> 1) * rs) >> 6;
+                if (ds)
+                    dly_in[i] += ((m >> 1) * ds) >> 6;
+                if (dr)
+                    rev_in[i] += (int32_t)(((int64_t)rv[i] * g) >> 14);
             }
             pk >>= 6;
             if (pk > 255)
@@ -414,23 +455,18 @@ void synth_render(int16_t *lr, int frames)
             if (pt->peak < 0)
                 pt->peak = 0;
         }
-        if (click_amp > 64) {
+        fx_buses(rev_in, dly_in, mixl, mixr);
+        lp_memset(clk, 0, sizeof clk);
+        if (click_amp > 64) {                        /* the click: after the effects and the compressor */
             int32_t a0 = click_amp, a1;
             click_amp = (int32_t)(((int64_t)click_amp * click_k) >> 16);
             a1 = click_amp;
             for (i = 0; i < LP_BLOCK; i++) {
-                int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK, c;
+                int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK;
                 click_ph += click_inc;
-                c = ((osc_sine(click_ph) * a) >> 17) * click_level / 127;
-                mixl[i] += c;
-                mixr[i] += c;
+                clk[i] = (((osc_sine(click_ph) * a) >> 17) * click_level / 127) * (400 + fxg[FXG_MASTER] * 24) >> 12;
             }
         }
-        for (i = 0; i < LP_BLOCK; i++) {
-            int32_t l = soft((int32_t)(((int64_t)mixl[i] * master_q12) >> 12));
-            int32_t r = soft((int32_t)(((int64_t)mixr[i] * master_q12) >> 12));
-            lr[(f + i) * 2] = (int16_t)lp_clamp(l, -32768, 32767);
-            lr[(f + i) * 2 + 1] = (int16_t)lp_clamp(r, -32768, 32767);
-        }
+        fx_master(mixl, mixr, clk, lr + f * 2);
     }
 }

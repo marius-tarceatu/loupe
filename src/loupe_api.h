@@ -37,8 +37,9 @@ void loupe_audio(int16_t *lr, int frames);
  * port it has (USB, TRS, Bluetooth) */
 int loupe_midi_out(uint8_t *buf, int max);
 
-/* what the platform provides: storage for 8 session slots (flash on the keyboard, the browser's storage in the
- * emulator). A slot is read or written from its start, in pieces, between open and close; control context */
+/* what the platform provides: storage for 9 slots (flash on the keyboard, the browser's storage in the emulator):
+ * 0..7 the sessions, 8 the device's settings (a few bytes). A slot is read or written from its start, in pieces,
+ * between open and close; control context */
 #ifdef __wasm__
 #define LOUPE_IMPORT(name) __attribute__((import_module("env"), import_name(#name)))
 #else

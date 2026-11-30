@@ -5,7 +5,7 @@
 #include "loupe.h"
 #include "session.h"
 
-enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION };
+enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP };
 enum { SM_SAVE, SM_LOAD, SM_DELETE };           /* the sessions page's action */
 
 typedef struct {
@@ -15,7 +15,7 @@ typedef struct {
     uint8_t padmode;             /* 0 loop, 1 drum */
     uint8_t fbank;               /* faders: 0 tracks 1-4, 1 tracks 5-8 */
     int8_t oct;
-    uint8_t met_level, master;
+    uint8_t met_level;
     uint8_t last_knob;           /* the knob last turned (the large readout) */
     uint32_t now;
     uint32_t pop_until;          /* the knob pop-up on the main view */
@@ -35,7 +35,16 @@ typedef struct {
     int8_t load_slot;            /* the slot to load once the audio is held (-1 none) */
     int8_t cur_slot;             /* the slot last saved or loaded (-1 none) */
     slot_info_t slots[LP_SLOTS];
+    uint8_t theme;               /* the accent colour (THEME_*), a device setting */
+    uint8_t copy_on;             /* copy track: waiting for the destination's pad (until copy_until) */
+    int8_t copy_pending;         /* the destination waiting for its second press (it has a loop), -1 none */
+    uint32_t copy_until;
+    uint32_t settings_at;        /* the device settings changed: saved once they rest (0 none) */
 } app_t;
+
+#define LP_NTHEMES 8
+extern const char *const THEME_NAME[LP_NTHEMES];
+extern const uint32_t THEME_RGB[LP_NTHEMES];
 
 extern app_t APP;
 
@@ -45,6 +54,7 @@ extern const uint32_t TRACK_RGB[LP_NTRK];
 void app_audio_block(void);      /* audio context, once a block, before the synth renders it */
 void ui_draw(void);              /* the whole scene, clipped to the current band */
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
+void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */
 void fmt_int(char *out, int v);
 
 #endif

@@ -3,7 +3,7 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 to 6 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving) run in the browser emulator. USB audio waits for the hardware. Nothing here is ready to
+**Status: early development.** Steps 1 to 7 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving, effects and the theme menu) run in the browser emulator. USB audio waits for the hardware. Nothing here is ready to
 install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
 
 ## Try it in the browser
@@ -23,6 +23,27 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
 
+## Effects, arpeggiator and more (step 7)
+
+- **FX page** (FX): the selected track's reverb and delay sends (recorded like its knobs; a drum kit's delay send is
+  its KIT page's DLY, and each drum sound has its own REV on its SOUND page), reverb size (0.5 to 9 s) and tone,
+  delay time in note values (1/32 to 1/2, dotted and triplet; it follows the tempo, led or followed) and feedback,
+  master comp and master level. **SHIFT + FX** bypasses the effects (the header shows FX in red, the LED blinks)
+- the reverb is Felucca's HALL (an 8-line feedback delay network, stereo); the delay is Felucca's, with a crossfade
+  when its time changes; then the master: comp (one knob: more drive into it, denser and louder), the metronome's
+  click, a peak limiter and the soft clip. Tails end in exact silence
+- **ARP** turns the arpeggiator on for the selected track; **SHIFT + ARP** opens its page: mode (up, down, up and
+  down, as played, random, chord), rate (1/4 to 1/32, triplets), 1 to 4 octaves, gate, latch. Its notes fall on the
+  loops' grid and are recorded as notes
+- **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
+- **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that
+  has a loop wants a second press)
+- **transpose** (SHIFT + OCT, or the loop page's knob 8): the selected loop moves by semitones (up to two octaves
+  either way) without losing anything; what you play into it while transposed lands where it sounds
+- **GLOBE**: the metronome's auto-off (it goes off as a first take closes) and the **theme** (yellow, white, teal,
+  pink, blue, green, red, purple). They and the clock source are kept as the device's settings
+- sessions keep the sends, effects, transpose, arp and note repeat (format 2; step 6's sessions still load)
+
 ## Sync, External tracks and sessions (step 6)
 
 - **MIDI clock** (GLOBE, knob 6): INT (Loupe leads: it sends clock, 24 a beat, also while stopped, Start at tick 0
@@ -33,7 +54,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   loop
 - **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE; overwriting, loading over
   loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
-  tempo and global settings (not the undo history, not the clock source). In the emulator they are kept in the
+  tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the
   browser; on the keyboard they go to flash
 - **USB audio** comes with the hardware stage
 
@@ -99,7 +120,7 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `keys.inc` the DX7 keys), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
@@ -115,7 +136,7 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 ## Credits
 
 Loupe stands on open-source work: [Felucca](https://github.com/hugelton/Felucca) and Felucca-Engines by Leo Kuroshita
-(Hügelton Instruments), msfa from [Dexed](https://github.com/asb2m10/dexed) by Google Inc. and Pascal Gauthier (the
+(Hügelton Instruments; the reverb and delay are Felucca's), msfa from [Dexed](https://github.com/asb2m10/dexed) by Google Inc. and Pascal Gauthier (the
 keys' FM, in Felucca's integer port), genkigenki's SMK-37 port, and [Skiff](https://github.com/illuminus5/skiff), whose SMK-37 hardware
 layer and update loader the firmware will build on. Font: Barlow Condensed (SIL Open Font License).
 

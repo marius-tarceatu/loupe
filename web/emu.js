@@ -6,9 +6,10 @@
 // buttons, in the firmware's order (src/loupe.h BTN_*): printed name, what Loupe does with it
 const BUTTONS = [
   ['PAD BANK', 'pads: loops / play'], ['FADER BANK', 'faders 1-4 / 5-8'], ['◀', 'track / page'], ['▶', 'track / page'],
-  ['OCT −', 'octave'], ['OCT +', 'octave'], ['ARP', 'soon'], ['NOTE REPEAT', 'soon'], ['SCALE', 'undo · ⇧redo'],
+  ['OCT −', 'octave · ⇧transpose'], ['OCT +', 'octave · ⇧transpose'], ['ARP', 'arp · ⇧settings'],
+  ['NOTE REPEAT', 'repeat · ⇧rate'], ['SCALE', 'undo · ⇧redo'],
   ['CHORD', 'metronome · ⇧tap'], ['GLOBE', 'global'], ['BT', 'shift'], ['PATCH', 'presets · ⇧engine'],
-  ['PARA', 'sound pages'], ['FX', 'soon'], ['SEQ', 'loop page · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
+  ['PARA', 'sound pages · ⇧copy'], ['FX', 'effects · ⇧bypass'], ['SEQ', 'loop page · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
   ['SEQ ●', 'record / close · ⇧ovr/rpl'],
 ];
 const LEFT = [0, 1, 2, 3, 4, 5];   // as on the panel: PAD BANK, FADER BANK on top; the arrows; OCT - / + below
@@ -443,7 +444,8 @@ function onMidi(e) {
 }
 
 // --------------------------------------------------------------- sessions
-// the 8 save slots live in this browser's storage (base64), one key each
+// the 8 save slots and the settings (slot 8: theme, metronome option, clock) live in this browser's storage
+// (base64), one key each
 function loadSlot(i) {
   try {
     const b64 = localStorage.getItem(`loupe-slot-${i}`);
@@ -484,7 +486,7 @@ $('start-btn').addEventListener('click', async () => {
     await ctx.audioWorklet.addModule(`worklet.js?v=${v}`);
     const wasm = await (await fetch(`loupe.wasm?v=${v}`)).arrayBuffer();
     const slots = [];
-    for (let i = 0; i < 8; i++) slots.push(loadSlot(i));
+    for (let i = 0; i < 9; i++) slots.push(loadSlot(i));
     node = new AudioWorkletNode(ctx, 'loupe', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm, slots } });
     node.port.onmessage = (e) => {
       const m = e.data;

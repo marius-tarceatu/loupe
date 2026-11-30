@@ -4,6 +4,7 @@
 #include "app.h"
 #include "looper.h"
 #include "synth.h"
+#include "arp.h"
 #include "gfx.h"
 #include "font_data.h"
 
@@ -12,8 +13,10 @@
 #define C_SOFT RGB(170, 170, 170)
 #define C_DIM RGB(85, 85, 85)
 #define C_MUTED RGB(120, 120, 120)
-#define C_ACC RGB(239, 159, 39)
-#define C_ACC_INK RGB(65, 36, 2)
+#define C_ACC ui_acc             /* the theme's accent (Global -> THEME) */
+#define C_ACC_INK ui_acc_ink     /* text on it */
+#define C_ACC_DIM ui_acc_dim     /* the header's unlit beat dots */
+static uint16_t ui_acc, ui_acc_ink, ui_acc_dim;
 #define C_SEL RGB(35, 35, 39)
 #define C_LANE RGB(42, 42, 46)
 #define C_FOOT RGB(27, 27, 30)
@@ -79,7 +82,7 @@ static void main_header(void)
         else if (playing && LP.xport == XP_COUNTIN && beat == i + 1)
             gfx_disc(cx, 10, 4, C_REC);
         else
-            gfx_ring(cx, 10, 4, 1, RGB(99, 56, 6));
+            gfx_ring(cx, 10, 4, 1, C_ACC_DIM);
     }
     x = 236;
     if (playing && LP.xport == XP_PLAYING) {
@@ -97,10 +100,20 @@ static void main_header(void)
         gfx_text_r(x, 0, &FONT_M, "STOP", C_ACC_INK);
         x -= gfx_text_w(&FONT_M, "STOP") + 6;
     }
-    if (LP.met_on) {                              /* the metronome badge */
+    if (LP.met_on) {                              /* the metronome badge (where it fits right of the dots) */
         int w = gfx_text_w(&FONT_S, "MET") + 8;
-        gfx_round(x - w, 3, w, 14, 3, C_ACC_INK);
-        gfx_text(x - w + 4, 2, &FONT_S, "MET", RGB(250, 199, 117));
+        if (x - w >= 144) {
+            gfx_round(x - w, 3, w, 14, 3, C_ACC_INK);
+            gfx_text(x - w + 4, 2, &FONT_S, "MET", C_ACC);
+            x -= w + 3;
+        }
+    }
+    if (synth_fx(FXG_BYPASS)) {                   /* the effects bypassed: FX in red */
+        int w = gfx_text_w(&FONT_S, "FX") + 8;
+        if (x - w >= 144) {
+            gfx_round(x - w, 3, w, 14, 3, C_ACC_INK);
+            gfx_text(x - w + 4, 2, &FONT_S, "FX", C_REC_SOFT);
+        }
     }
 }
 
@@ -112,6 +125,15 @@ static void footer_bar(void)
     const track_lp_t *tr = &LP.t[t];
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    if (APP.copy_on) {                            /* copy track: where to? */
+        b[0] = 0;
+        scat(b, "COPY ");
+        scat(b, TRACK_NAME[t]);
+        scat(b, " TO: PRESS A TRACK PAD");
+        gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_ACC);
+        gfx_text_c(SCR_W / 2, FOOT_Y + 1, &FONT_M, b, C_ACC_INK);
+        return;
+    }
     fmt_int(b, t + 1);
     {
         int x = gfx_text(8, FOOT_Y + 1, &FONT_M, b, rgb565(TRACK_RGB[t]));
@@ -130,6 +152,15 @@ static void footer_bar(void)
         gfx_round(232 - w, FOOT_Y + 3, w, 15, 3, C_ACC);
         gfx_text(232 - w + 5, FOOT_Y + 2, &FONT_S, tr->replace ? "RPL" : "OVR", C_ACC_INK);
         b[0] = 0;
+        if (ARP.s[t].on)
+            scat(b, "ARP ");
+        if (tr->transpose) {
+            if (tr->transpose > 0)
+                scat(b, "+");
+            fmt_int(v, tr->transpose);
+            scat(b, v);
+            scat(b, " ");
+        }
         if (tr->q_on) {
             scat(b, "Q ");
             scat(b, QG_NAME[tr->q_grid]);
@@ -472,8 +503,8 @@ static void loop_page(void)
     const track_lp_t *tr = &LP.t[t];
     cell_t c[8];
     char title[24], num[8], big[16], right[20];
-    static const char *const names[7] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE", "SWING", "LOOP LENGTH",
-                                         "KNOB MOVES"};
+    static const char *const names[8] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE", "SWING", "LOOP LENGTH",
+                                         "KNOB MOVES", "TRANSPOSE"};
     for (i = 0; i < 8; i++) {
         c[i].label = 0;
         c[i].value[0] = 0;
@@ -500,15 +531,23 @@ static void loop_page(void)
         scat(c[5].value, "-");
     c[6].label = "KNOB";
     fmt_int(c[6].value, lanes);
+    c[7].label = "TRNS";
+    if (tr->transpose > 0)
+        scat(c[7].value, "+");
+    fmt_int(c[7].value + (tr->transpose > 0), tr->transpose);
+    c[7].frac = (tr->transpose + 24) * 256 / 48;
     title[0] = 0;
     fmt_int(num, t + 1);
     scat(title, num);
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - LOOP");
-    k = APP.last_knob < 7 ? APP.last_knob : 0;
+    k = APP.last_knob;
     big[0] = 0;
-    if (k == 0)
+    if (k == 7) {
+        scat(big, c[7].value);
+        scat(big, tr->transpose == 1 || tr->transpose == -1 ? " SEMITONE" : " SEMITONES");
+    } else if (k == 0)
         scat(big, tr->q_on ? "ON" : "OFF");
     else if (k == 1)
         scat(big, QG_NAME[tr->q_grid]);
@@ -530,8 +569,9 @@ static void loop_page(void)
         len_text(right, tr->len, 1);
     else
         { right[0] = 0; scat(right, "EMPTY"); }
-    knob_page(title, right, c, names[k], big, k == 2 || k == 4 ? c[k].frac : -1,
-              k == 5 ? "< HALVE" : k == 6 ? "< CLEAR" : 0, k == 5 ? "DOUBLE >" : 0, 0, 0);
+    knob_page(title, right, c, names[k], big, k == 2 || k == 4 || k == 7 ? c[k].frac : -1,
+              k == 5 ? "< HALVE" : k == 6 ? "< CLEAR" : k == 7 ? "< DOWN" : 0, k == 5 ? "DOUBLE >" : k == 7 ? "UP >" : 0,
+              0, 0);
 }
 
 static void global_page(void)
@@ -539,8 +579,8 @@ static void global_page(void)
     cell_t c[8];
     char big[16];
     int i, k;
-    static const char *const names[6] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL", "MASTER LEVEL",
-                                         "CLOCK"};
+    static const char *const names[7] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL",
+                                         "METRONOME AUTO-OFF", "CLOCK", "THEME"};
     static const char *const cq[3] = {"BEAT", "1/2 BAR", "BAR"};
     static const char *const cqs[3] = {"BEAT", "1/2", "BAR"};
     for (i = 0; i < 8; i++) {
@@ -557,12 +597,13 @@ static void global_page(void)
     c[3].label = "CLIK";
     fmt_int(c[3].value, APP.met_level * 100 / 127);
     c[3].frac = APP.met_level * 2;
-    c[4].label = "MSTR";
-    fmt_int(c[4].value, APP.master * 100 / 127);
-    c[4].frac = APP.master * 2;
+    c[4].label = "MOFF";
+    scat(c[4].value, LP.met_auto ? "ON" : "OFF");
     c[5].label = "CLK";
     scat(c[5].value, LP.clock_src == CLK_USB ? "USB" : LP.clock_src == CLK_TRS ? "TRS" : "INT");
-    k = APP.last_knob < 6 ? APP.last_knob : 0;
+    c[6].label = "THME";
+    scat(c[6].value, THEME_NAME[APP.theme]);
+    k = APP.last_knob < 7 ? APP.last_knob : 0;
     big[0] = 0;
     if (k == 0) {
         fmt_int(big, LP.bpm10 / 10);
@@ -572,11 +613,13 @@ static void global_page(void)
         }
     } else if (k == 1) {
         scat(big, cq[LP.close_q]);
+    } else if (k == 4) {
+        scat(big, LP.met_auto ? "AS A LOOP CLOSES" : "OFF");
     } else if (k == 5) {
         scat(big, LP.clock_src == CLK_USB ? "FOLLOW USB" : LP.clock_src == CLK_TRS ? "FOLLOW TRS" : "LOUPE LEADS");
     } else {
         scat(big, c[k].value);
-        if (k >= 3)
+        if (k == 3)
             scat(big, "%");
     }
     knob_page("GLOBAL", "LOUPE", c, names[k], big, c[k].frac, 0, 0, 0, 0);
@@ -615,10 +658,92 @@ static void patch_page(void)
 
 static void fx_page(void)
 {
-    header_bar("FX", "COMING SOON");
-    gfx_text_c(SCR_W / 2, 96, &FONT_M, "REVERB AND DELAY", C_INK);
-    gfx_text_c(SCR_W / 2, 120, &FONT_S, "ARRIVE IN A LATER STEP", C_MUTED);
-    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_BG);
+    static const char *const LBL[8] = {"RVB", "DLY", "SIZE", "TONE", "TIME", "FDBK", "COMP", "MSTR"};
+    static const char *const NAME[8] = {"REVERB SEND", "DELAY SEND", "REVERB SIZE", "REVERB TONE", "DELAY TIME",
+                                        "DELAY FEEDBACK", "MASTER COMP", "MASTER LEVEL"};
+    static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};
+    int t = APP.sel, ext = synth_engine(t) == ENG_EXT, i, k = APP.last_knob & 7;
+    cell_t c[8];
+    char title[24], num[4], big[20], lbl[28];
+    for (i = 0; i < 8; i++) {
+        int v = i < 2 ? synth_send(t, i) : synth_fx(G[i - 2]);
+        c[i].label = LBL[i];
+        c[i].value[0] = 0;
+        if (i < 2 && ext) {
+            scat(c[i].value, "-");
+            c[i].frac = -1;
+            continue;
+        }
+        fx_text(i < 2 ? -1 - i : G[i - 2], v, c[i].value, 0);
+        c[i].frac = i == 4 ? v * 256 / (FX_NTIMES - 1) : v * 2;
+    }
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - FX");
+    lbl[0] = 0;
+    scat(lbl, NAME[k]);
+    if (k < 2) {                                  /* the sends are the track's */
+        scat(lbl, ": ");
+        scat(lbl, TRACK_NAME[t]);
+    }
+    big[0] = 0;
+    if (k < 2 && ext)
+        scat(big, "EXTERNAL");
+    else
+        fx_text(k < 2 ? -1 - k : G[k - 2], k < 2 ? synth_send(t, k) : synth_fx(G[k - 2]), big, 1);
+    knob_page(title, synth_fx(FXG_BYPASS) ? "BYPASSED" : "SENDS + MASTER", c, lbl, big, c[k].frac,
+              k < 2 ? "SHIFT+FX: BYPASS" : 0, 0, 0, 0);
+    if (k == 6 && synth_fx(FXG_COMP)) {           /* its pull now, beside the readout */
+        int r = synth_fx_reduction(), h = 40 * r / 255;
+        gfx_fill(222, 40, 6, 40, C_LANE);
+        gfx_fill(222, 40, 6, h, C_REC_SOFT);
+    }
+}
+
+static void arp_page(void)
+{
+    static const char *const LBL[8] = {"ARP", "MODE", "RATE", "OCT", "GATE", "LTCH", "REPT", "R.RT"};
+    static const char *const NAME[8] = {"ARPEGGIATOR", "ARP MODE", "ARP RATE", "ARP OCTAVES", "ARP GATE",
+                                        "ARP LATCH", "NOTE REPEAT (DRUM TRACKS)", "NOTE REPEAT RATE"};
+    int t = APP.sel, i, k = APP.last_knob & 7;
+    const arp_set_t *as = &ARP.s[t];
+    cell_t c[8];
+    char title[24], num[4], big[20];
+    for (i = 0; i < 8; i++) {
+        c[i].label = LBL[i];
+        c[i].value[0] = 0;
+        c[i].frac = -1;
+    }
+    scat(c[0].value, as->on ? "ON" : "OFF");
+    scat(c[1].value, ARP_MODE_NAME[as->mode]);
+    scat(c[2].value, ARP_RATE_NAME[as->rate]);
+    fmt_int(c[3].value, as->oct);
+    c[3].frac = (as->oct - 1) * 256 / 3;
+    fmt_int(c[4].value, as->gate);
+    scat(c[4].value, "%");
+    c[4].frac = as->gate * 256 / 100;
+    scat(c[5].value, as->latch ? "ON" : "OFF");
+    scat(c[6].value, ARP.rep_on ? "ON" : "OFF");
+    scat(c[7].value, ARP_RATE_NAME[ARP.rep_rate]);
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - ARP");
+    big[0] = 0;
+    if (k == 1)
+        scat(big, as->mode == AM_UPDN ? "UP AND DOWN" : as->mode == AM_PLAYED ? "AS PLAYED" : ARP_MODE_NAME[as->mode]);
+    else if (k == 3) {
+        fmt_int(big, as->oct);
+        scat(big, as->oct > 1 ? " OCTAVES" : " OCTAVE");
+    } else
+        scat(big, c[k].value);
+    knob_page(title, as->on ? "ON" : "OFF", c, NAME[k], big, c[k].frac, k < 6 ? "ARP: ON / OFF" : "NOTE REPEAT",
+              k < 6 ? "SHIFT+ARP: CLOSE" : "SHIFT: RATE", 0, 0);
 }
 
 /* ----------------------------------------------------------------- draw --- */
@@ -662,6 +787,10 @@ static void session_page(void)
 void ui_draw(void)
 {
     int i;
+    uint32_t a = THEME_RGB[APP.theme % LP_NTHEMES];
+    ui_acc = rgb565(a);
+    ui_acc_ink = RGB(((a >> 16) & 255) * 70 / 256, ((a >> 8) & 255) * 70 / 256, (a & 255) * 70 / 256);
+    ui_acc_dim = RGB(((a >> 16) & 255) * 105 / 256, ((a >> 8) & 255) * 105 / 256, (a & 255) * 105 / 256);
     gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
     switch (APP.page) {
     case PG_SOUND: sound_page(); break;
@@ -669,6 +798,7 @@ void ui_draw(void)
     case PG_GLOBAL: global_page(); break;
     case PG_PATCH: patch_page(); break;
     case PG_FX: fx_page(); break;
+    case PG_ARP: arp_page(); break;
     case PG_SESSION: session_page(); break;
     default:
         main_header();

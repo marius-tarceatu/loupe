@@ -10,14 +10,14 @@ class LoupeProcessor extends AudioWorkletProcessor {
     this.lastFrame = 0;
     this.lastState = 0;
     this.port.onmessage = (e) => (this.ex ? this.handle(e.data) : this.pending.push(e.data));
-    // the 8 session slots: the page keeps them in the browser's storage and hands them over; the core reads and
+    // the 8 session slots and the settings slot: the page keeps them in the browser's storage and hands them over; the core reads and
     // writes them here (loupe_store_*), and each saved slot goes back to the page to keep
     this.slots = (options.processorOptions.slots || []).map((b) => (b ? new Uint8Array(b) : null));
     this.io = null;                                   // { slot, write, pos, chunks }
     const mem = () => new Uint8Array(this.ex.memory.buffer);
     const env = {
       loupe_store_open: (slot, write) => {
-        if (slot < 0 || slot > 7) return 0;
+        if (slot < 0 || slot > 8) return 0;   // 0..7 sessions, 8 the device settings
         this.io = { slot, write, pos: 0, chunks: [] };
         return write ? 1 : (this.slots[slot] && this.slots[slot].length ? 1 : 0);
       },

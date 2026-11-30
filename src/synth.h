@@ -3,8 +3,9 @@
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
  * electric-piano bank, a filter, tremolo and chorus). EXT (External) plays no sound: the track's notes, knobs (as
- * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Audio context, except the
- * parameter tables. The mix is stereo. */
+ * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
+ * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
+ * stereo. */
 #ifndef LOUPE_SYNTH_H
 #define LOUPE_SYNTH_H
 #include "loupe.h"
@@ -73,6 +74,7 @@ void synth_init(void);
 void synth_render(int16_t *lr, int frames);           /* interleaved stereo, frames a multiple of LP_BLOCK */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
+void synth_copy(int src, int dst);                     /* dst sounds as src: engine, preset, parameters, sends, level */
 int synth_engine(int part);
 int synth_preset(int part);
 int synth_npresets(int eng);
@@ -88,7 +90,6 @@ void synth_mod(int part, int v);
 void synth_set_level(int part, int v);               /* the fader: 0..127 */
 int synth_level(int part);
 void synth_set_mute_live(int part, int on);
-void synth_set_master(int v);                        /* 0..127 */
 void synth_set_click_level(int v);
 int synth_npages(int part);
 const ppage_t *synth_page(int part, int n);
@@ -96,6 +97,15 @@ int synth_peak(int part);                            /* decaying level meter 0..
 const char *synth_drum_name(int part, int slot);
 void synth_set_edit_slot(int part, int slot);         /* the drum sound the SOUND page shows (UI) */
 int synth_edit_slot(int part);
+/* the effects (fx.inc): a part's two sends are parameters (recorded like its knobs); the rest is global */
+enum { FX_REV = 32, FX_DLY = 33 };                    /* the sends' ids (a drum kit's delay send is its SP_E6) */
+enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS, FXG_COUNT };
+#define FX_NTIMES 11
+extern const char *const FX_TIME_NAME[FX_NTIMES];     /* the delay's TIME values, FXG_TIME */
+void synth_set_fx(int k, int v);                     /* audio context */
+int synth_fx(int k);
+int synth_fx_reduction(void);                        /* the compressor's pull now, 0..255 (UI) */
+int synth_send(int part, int which);                 /* 0 reverb, 1 delay: 0..127 */
 int synth_voices(int part);                          /* voices sounding (tests, UI) */
 /* a VA voice (tests): 1 if it sounds, its note, key held, amp envelope stage, pitch now (1/16 semitone) */
 int synth_voice_state(int part, int k, int *note, int *gate, int *stage, int *pitch16);

@@ -11,6 +11,8 @@
 #include "looper.h"
 #include "synth.h"
 #include "app.h"
+#include "arp.h"
+#include "session.h"
 
 static int16_t *wav;
 static long wav_frames, wav_cap;
@@ -78,6 +80,13 @@ static void run_frames(long n)
 }
 
 static void run_ms(int ms) { run_frames((long)ms * LP_SR / 1000); }
+
+/* the engines measured dry: the effects bypassed (their fade and tails done) */
+static void fx_dry(int on)
+{
+    synth_set_fx(FXG_BYPASS, on);
+    run_ms(60);
+}
 
 /* run until the global tick reaches t */
 static void run_to_tick(int32_t t)
@@ -152,12 +161,94 @@ static void tap_key(int idx, int vel, int hold_ms)
     loupe_key(idx, vel, 0);
 }
 
+
+static void btn(int b) { loupe_button(b, 1); loupe_button(b, 0); }
+static void shift_btn(int b) { loupe_button(BTN_BT, 1); btn(b); loupe_button(BTN_BT, 0); run_ms(3); }
+/* knob turns as a hand makes them: the audio runs between (each turn reads what the last one set) */
+static void turn(int k, int delta, int times)
+{
+    while (times-- > 0) {
+        loupe_encoder(k, delta);
+        run_ms(3);
+    }
+}
+static double rms_in(long from, long to, int ch)
+{
+    double e = 0;
+    long i;
+    for (i = from; i < to; i++)
+        e += (double)wav[i * 2 + ch] * wav[i * 2 + ch];
+    return to > from ? sqrt(e / (double)(to - from)) : 0;
+}
+/* the frame of the loudest sample of channel 0 in [from, to) */
+static long loudest_at(long from, long to)
+{
+    long i, at = from;
+    int pk = -1;
+    for (i = from; i < to; i++)
+        if (abs(wav[i * 2]) > pk) {
+            pk = abs(wav[i * 2]);
+            at = i;
+        }
+    return at;
+}
+/* the lag in [lo, hi) at which [from, from + n) of channel 0 comes back strongest (a cross-correlation) */
+static long echo_lag(long from, long n, long lo, long hi)
+{
+    long lag, i, best = lo;
+    double bv = -1e300;
+    for (lag = lo; lag < hi; lag++) {
+        double c = 0;
+        for (i = 0; i < n; i++)
+            c += (double)wav[(from + i) * 2] * wav[(from + lag + i) * 2];
+        if (c > bv) {
+            bv = c;
+            best = lag;
+        }
+    }
+    return best;
+}
+/* over ms milliseconds, whether any of the part's VA voices is held (a note on, not released) */
+static int gated_within(int part, int ms)
+{
+    int t, k, note, gate, stage, p16, any = 0;
+    for (t = 0; t < ms; t += 5) {
+        run_ms(5);
+        for (k = 0; k < 8; k++)
+            if (synth_voice_state(part, k, &note, &gate, &stage, &p16) && gate)
+                any = 1;
+    }
+    return any;
+}
+/* a track's visible note-ons, in play order: their ticks and notes; the count */
+static int note_ons(int t, int *ticks, int *notes, int max)
+{
+    const track_lp_t *tr = &LP.t[t];
+    int k, n = 0;
+    for (k = 0; k < tr->nev && n < max; k++) {
+        const lev_t *e = &tr->ev[k];
+        if (e->kind != EV_NOTEON || e->born > tr->cur_pass || (e->dead && e->dead <= tr->cur_pass))
+            continue;
+        ticks[n] = e->tick;
+        notes[n++] = e->d1;
+    }
+    return n;
+}
+static uint32_t fnv(const uint8_t *p, int n, uint32_t h)
+{
+    while (n-- > 0) {
+        h ^= *p++;
+        h *= 16777619u;
+    }
+    return h;
+}
+
 /* the platform's storage, in memory: 8 slots */
-static uint8_t store_data[LP_SLOTS][LP_NTRK * 6000 + 4096];
-static int store_len[LP_SLOTS], store_slot = -1, store_write, store_pos, store_fail;
+static uint8_t store_data[LP_SLOTS + 1][LP_NTRK * 6000 + 4096];   /* + the device settings */
+static int store_len[LP_SLOTS + 1], store_slot = -1, store_write, store_pos, store_fail;
 int loupe_store_open(int slot, int write)
 {
-    if (slot < 0 || slot >= LP_SLOTS)
+    if (slot < 0 || slot > LP_SETTINGS_SLOT)
         return 0;
     store_slot = slot;
     store_write = write;
@@ -458,7 +549,8 @@ int main(void)
     shot("14_stopped");
 
     /* 6. drums: every sound of every kit sounds, under full scale; pan; the hats' choke; swing; a kit change;
-     * a sound's parameter recorded as automation; the SOUND and KIT pages */
+     * a sound's parameter recorded as automation; the SOUND and KIT pages (sections 6 to 8: the engines dry) */
+    fx_dry(1);
     {
         int kit, slot, silent = 0, hot = 0, worst = 0;
         char where[64] = "";
@@ -1139,6 +1231,8 @@ int main(void)
         run_ms(300);
     }
 
+    fx_dry(0);
+
     /* 9. knob recording and quantize polish (track 6, LEAD): a take of notes, knob moves overdubbed (thinned, their
      * base kept), the loop chasing them each cycle and at play / unmute, a second overdub replacing the first where
      * it passes, undo and redo with the knob going back, clearing the knob moves, bend thinned, the loop length
@@ -1670,6 +1764,405 @@ int main(void)
         CHECK(!APP.slots[2].used && store_len[2] == 0, "DELETE, pad 3 twice: the slot is empty");
         loupe_button(BTN_BT, 1); loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0); loupe_button(BTN_BT, 0);
         CHECK(APP.page == PG_MAIN, "SHIFT + GLOBE again closes it");
+    }
+
+    /* 12. step 7: the effects (sends, reverb, delay, compressor, bypass, the FX page), the arpeggiator, note repeat,
+     * copy track, transpose, the metronome's auto-off, the theme and the device settings, sessions v2 (and v1) */
+    if (LP.xport != XP_STOPPED)
+        btn(BTN_PLAY);
+    looper_set_tempo(1200);
+    run_ms(200);
+    {
+        int t, k, n, tk[64], nt[64], ok, n6;
+        long t0, t1, at;
+        double wet, dry;
+        for (t = 0; t < LP_NTRK; t++) {          /* a clean slate: no loops, no sends */
+            looper_clear(t);
+            synth_set_param(t, FX_REV, 0);
+            synth_set_param(t, FX_DLY, 0);
+        }
+        for (k = 0; k < 16; k++)
+            synth_set_param(0, SP_SLOT0 + k * 8 + 7, 0);
+        synth_set_fx(FXG_COMP, 0);
+        run_ms(3000);
+        /* the FX page: the selected track's sends, then the global effects */
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);   /* track 5, PAD */
+        btn(BTN_FX);
+        CHECK(APP.page == PG_FX, "FX opens the FX page");
+        turn(0, 2, 15);
+        CHECK(synth_send(4, 0) == 60, "FX knob 1: the track's reverb send");
+        loupe_encoder(4, 1);
+        run_ms(20);
+        CHECK(synth_fx(FXG_TIME) == 8, "FX knob 5: the delay time, a note value a turn (1/8D -> 1/4)");
+        loupe_encoder(4, -1);
+        run_ms(20);
+        shot("40_fx_page");
+        btn(BTN_FX);
+        /* the reverb: a snare's tail, louder with its send; stereo; SIZE makes it longer */
+        synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 0);
+        run_ms(500);
+        t0 = frame_pos;
+        synth_note(0, 37, 120, 1);
+        run_ms(1500);
+        dry = rms_in(t0 + LP_SR / 2, t0 + LP_SR, 0);
+        synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 127);   /* the snare's own reverb send */
+        t0 = frame_pos;
+        synth_note(0, 37, 120, 1);
+        run_ms(1500);
+        wet = rms_in(t0 + LP_SR / 2, t0 + LP_SR, 0);
+        printf("   snare 0.5 .. 1 s after: rms %.0f dry, %.0f with its reverb send\n", dry, wet);
+        CHECK(wet > 100 && wet > dry * 20, "reverb: a drum sound's own send rings on after it");
+        for (k = 0, ok = 0; k < LP_SR / 2; k++)
+            ok += wav[(t0 + LP_SR / 2 + k) * 2] != wav[(t0 + LP_SR / 2 + k) * 2 + 1];
+        CHECK(ok > LP_SR / 4, "reverb: the tail is stereo");
+        synth_set_fx(FXG_SIZE, 100);
+        run_ms(4000);
+        t0 = frame_pos;
+        synth_note(0, 37, 120, 1);
+        run_ms(2500);
+        wet = rms_in(t0 + LP_SR * 3 / 2, t0 + LP_SR * 2, 0);
+        synth_set_fx(FXG_SIZE, 20);
+        run_ms(4000);
+        t0 = frame_pos;
+        synth_note(0, 37, 120, 1);
+        run_ms(2500);
+        dry = rms_in(t0 + LP_SR * 3 / 2, t0 + LP_SR * 2, 0);
+        printf("   1.5 .. 2 s after: rms %.0f at SIZE 100, %.0f at SIZE 20\n", wet, dry);
+        CHECK(wet > dry * 10 + 20, "reverb: SIZE makes the tail longer");
+        synth_set_fx(FXG_SIZE, 64);
+        synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 0);
+        /* the delay: a kick's echo a dotted eighth later, on the tempo; FEEDBACK 0: one echo */
+        loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);
+        btn(BTN_FX);
+        turn(1, 2, 32);
+        btn(BTN_FX);
+        run_ms(20);
+        CHECK(synth_param(0, SP_E6) == 127 && synth_send(0, 1) == 127, "a drum track's delay send is its kit's DLY");
+        synth_set_fx(FXG_FDBK, 0);
+        run_ms(4000);
+        t0 = frame_pos;
+        synth_note(0, 36, 120, 1);
+        run_ms(1200);
+        at = echo_lag(t0, 3000, 16000, 17100);
+        printf("   kick's echo %ld later (1/8D at 120 BPM: 16537), its peak %d of %d\n", at,
+               peak_in(t0 + at, t0 + at + 3000), peak_in(t0, t0 + 3000));
+        CHECK(labs(at - 16537) <= 2, "delay: the echo comes a dotted eighth later");
+        CHECK(peak_in(t0 + 2 * at - 200, t0 + 2 * at + 3000) < peak_in(t0, t0 + 3000) / 20, "delay: no feedback, one echo");
+        looper_set_tempo(900);
+        run_ms(4000);
+        t0 = frame_pos;
+        synth_note(0, 36, 120, 1);
+        run_ms(1200);
+        at = echo_lag(t0, 3000, 21500, 22600);
+        CHECK(labs(at - 22050) <= 2, "delay: its time follows the tempo (90 BPM: 22050 samples)");
+        looper_set_tempo(1200);
+        /* bypass: SHIFT + FX; the tails stop; the header says so; the LED blinks */
+        synth_set_fx(FXG_FDBK, 100);
+        synth_note(0, 36, 120, 1);
+        run_ms(300);
+        shift_btn(BTN_FX);
+        run_ms(200);
+        CHECK(synth_fx(FXG_BYPASS) == 1 && strstr(APP.toast, "BYPASS"), "SHIFT + FX bypasses the effects");
+        btn(BTN_PLAY);
+        run_ms(100);
+        shot("41_fx_bypassed");
+        btn(BTN_PLAY);
+        run_ms(300);
+        t0 = frame_pos;
+        run_ms(300);
+        CHECK(peak_in(t0, frame_pos) == 0, "bypassed: the echoes stop");
+        shift_btn(BTN_FX);
+        run_ms(100);
+        CHECK(synth_fx(FXG_BYPASS) == 0, "SHIFT + FX again: back on");
+        /* the end of everything is exact silence (no limit cycle in the delay or the reverb) */
+        synth_set_param(0, FX_REV, 127);
+        synth_set_fx(FXG_FDBK, 127);
+        synth_note(0, 37, 127, 1);
+        run_ms(100);
+        synth_set_param(0, FX_REV, 0);
+        synth_set_param(0, SP_E6, 0);
+        run_ms(40000);
+        t0 = frame_pos;
+        run_ms(1000);
+        CHECK(peak_in(t0, frame_pos) == 0 && rms_in(t0, frame_pos, 1) == 0, "the tails end in exact silence");
+        synth_set_fx(FXG_FDBK, 45);
+        /* COMP: the same groove louder, under full scale */
+        {
+            double r0 = 0, r1 = 0;
+            int pk1 = 0, c;
+            for (c = 0; c < 2; c++) {
+                synth_set_fx(FXG_COMP, c ? 127 : 0);
+                run_ms(500);
+                t0 = frame_pos;
+                for (k = 0; k < 16; k++) {
+                    synth_note(0, k % 4 == 2 ? 37 : 36, 110, 1);
+                    synth_note(2, 36 + (k % 3) * 7, 100, 1);
+                    run_ms(125);
+                    synth_note(2, 36 + (k % 3) * 7, 0, 0);
+                }
+                if (c) {
+                    r1 = rms_in(t0, frame_pos, 0);
+                    pk1 = peak_in(t0, frame_pos);
+                } else {
+                    r0 = rms_in(t0, frame_pos, 0);
+                }
+            }
+            printf("   groove rms %.0f, with COMP 127 %.0f (peak %d)\n", r0, r1, pk1);
+            CHECK(r1 > r0 * 1.3 && pk1 < 32000, "COMP: denser and louder, under full scale");
+            synth_set_fx(FXG_COMP, 0);
+        }
+        /* a send's moves are recorded like a knob's */
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* track 6, LEAD */
+        btn(BTN_PLAY);
+        run_to_tick(LP_BAR - 300);
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* REC: the take from bar 2 */
+        run_to_tick(LP_BAR + 10);
+        tap_key(12, 100, 200);
+        run_to_tick(2 * LP_BAR - 200);
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* closes at bar 3 */
+        run_to_tick(2 * LP_BAR + 100);
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* overdub */
+        btn(BTN_FX);
+        run_to_tick(2 * LP_BAR + 900);
+        for (k = 0; k < 20; k++) {
+            loupe_encoder(1, 2);
+            run_ms(15);
+        }
+        loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* overdub off */
+        btn(BTN_FX);
+        run_ms(50);
+        n = looper_auto_lanes(&LP.t[5]);
+        CHECK(n == 1, "FX: a send moved in an overdub is recorded (a lane)");
+        run_to_tick(4 * LP_BAR + 300);
+        k = synth_send(5, 1);
+        run_to_tick(4 * LP_BAR + 1700);
+        printf("   delay send played back: %d after the bar's start, %d later\n", k, synth_send(5, 1));
+        CHECK(synth_send(5, 1) > k, "FX: the recorded send plays back");
+        btn(BTN_PLAY);
+        run_ms(100);
+
+        /* the arpeggiator: track 7 (PLUCK), UP 1/16; a chord held through a one-bar take: its steps recorded */
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        btn(BTN_ARP);
+        run_ms(10);
+        CHECK(ARP.s[6].on && loupe_led(BTN_ARP), "ARP: on for the selected track (its LED lit)");
+        btn(BTN_PLAY);
+        run_to_tick(LP_BAR - 300);
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        run_to_tick(LP_BAR);
+        loupe_key(12, 100, 1);                   /* C E G */
+        loupe_key(16, 90, 1);
+        loupe_key(19, 80, 1);
+        run_ms(5);
+        CHECK(synth_voices(6) == 1, "ARP: one note at a time, at once on the step");
+        run_to_tick(2 * LP_BAR - 200);
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        run_to_tick(2 * LP_BAR + 30);
+        loupe_key(12, 0, 0);
+        loupe_key(16, 0, 0);
+        loupe_key(19, 0, 0);
+        run_ms(100);
+        n = note_ons(6, tk, nt, 64);
+        for (k = 0, ok = n == 16; ok && k < n; k++)
+            ok = abs(tk[k] - k * 120) <= 4 && nt[k] == (k % 3 == 0 ? 60 : k % 3 == 1 ? 64 : 67);
+        printf("   arp take: %d notes, first %d@%d %d@%d %d@%d %d@%d\n", n, nt[0], tk[0], nt[1], tk[1], nt[2], tk[2],
+               nt[3], tk[3]);
+        CHECK(ok, "ARP: 16 steps of 1/16 in the bar, C E G up, recorded on the grid");
+        btn(BTN_ARP);
+        run_ms(10);
+        CHECK(!ARP.s[6].on, "ARP again: off");
+        shift_btn(BTN_ARP);
+        CHECK(APP.page == PG_ARP, "SHIFT + ARP: the arp page");
+        turn(1, 1, 1);                           /* DOWN */
+        turn(3, 1, 1);                           /* 2 octaves */
+        turn(5, 1, 1);                           /* LATCH */
+        shot("42_arp_page");
+        CHECK(ARP.s[6].mode == AM_DOWN && ARP.s[6].oct == 2 && ARP.s[6].latch, "the arp page: mode, octaves, latch");
+        btn(BTN_PLAY);                           /* (stopped: only the arp sounds) */
+        run_ms(800);
+        loupe_encoder(0, 1);
+        run_ms(10);
+        {                                        /* latched: it plays on after the keys are let go */
+            loupe_key(12, 100, 1);
+            loupe_key(16, 100, 1);
+            run_ms(50);
+            loupe_key(12, 0, 0);
+            loupe_key(16, 0, 0);
+            run_ms(400);
+            CHECK(gated_within(6, 300), "LATCH: the arp plays on with the keys let go");
+            loupe_encoder(5, -1);
+            run_ms(200);
+            CHECK(!gated_within(6, 500), "LATCH off: it stops");
+        }
+        loupe_encoder(0, -1);
+        shift_btn(BTN_ARP);
+        run_ms(100);
+
+        /* note repeat: track 8 as drums; a kick held for a beat: hit at once, then every 1/16 */
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        for (k = 0; k < 4 && synth_engine(7) != ENG_DRUMS; k++) {
+            shift_btn(BTN_PATCH);
+            run_ms(20);
+        }
+        CHECK(synth_engine(7) == ENG_DRUMS, "track 8 on drums (SHIFT + PATCH)");
+        btn(BTN_REPEAT);
+        run_ms(10);
+        CHECK(ARP.rep_on && ARP.rep_rate == AR_16 && loupe_led(BTN_REPEAT), "NOTE REPEAT on (1/16)");
+        shift_btn(BTN_REPEAT);
+        shift_btn(BTN_REPEAT);
+        CHECK(ARP.rep_rate == AR_32, "SHIFT + NOTE REPEAT: the rate (1/16T, 1/32)");
+        for (k = 0; k < 4; k++)
+            shift_btn(BTN_REPEAT);
+        CHECK(ARP.rep_rate == AR_16, "... round to 1/16 again");
+        btn(BTN_PLAY);
+        run_to_tick(LP_BAR - 300);
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        run_to_tick(LP_BAR + 2);
+        loupe_key(0, 100, 1);                    /* the kick */
+        run_to_tick(LP_BAR + 470);
+        loupe_key(0, 0, 0);
+        run_to_tick(2 * LP_BAR - 200);
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        run_to_tick(2 * LP_BAR + 50);
+        n = note_ons(7, tk, nt, 64);
+        printf("   note repeat take: %d hits at %d %d %d %d\n", n, tk[0], tk[1], tk[2], tk[3]);
+        CHECK(n == 4 && tk[0] <= 4 && abs(tk[1] - 120) <= 3 && abs(tk[2] - 240) <= 3 && abs(tk[3] - 360) <= 3 && nt[0] == 36,
+              "NOTE REPEAT: a held kick plays every 1/16, recorded");
+        btn(BTN_REPEAT);
+        shift_btn(BTN_OCTUP);
+        CHECK(strstr(APP.toast, "DRUM") != 0, "SHIFT + OCT on a drum loop: drums don't transpose");
+
+        /* copy track: SHIFT + PARA, then a track pad; a track with a loop wants a second press */
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        shift_btn(BTN_PARA);
+        CHECK(APP.copy_on, "SHIFT + PARA: copy, waiting for a track pad");
+        run_ms(20);
+        shot("43_copy");
+        CHECK(loupe_pad_rgb(6) == 0xFFFFFF, "copy: the source pad white");
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        CHECK(APP.copy_on && APP.copy_pending == 7 && strstr(APP.toast, "AGAIN"), "copy onto a loop: press again");
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        run_ms(20);
+        CHECK(!APP.copy_on && APP.sel == 7, "copied: the copy selected");
+        CHECK(synth_engine(7) == synth_engine(6) && synth_preset(7) == synth_preset(6) && LP.t[7].len == LP.t[6].len
+              && LP.t[7].anchor == LP.t[6].anchor && looper_visible_count(&LP.t[7]) == looper_visible_count(&LP.t[6]),
+              "copy track: the same sound and loop, in phase");
+        CHECK(LP.t[7].cur_pass == 1 && looper_undo_peek() != 7, "copy track: one pass, no undo step of its own");
+
+        /* transpose: SHIFT + OCT moves the selected loop a semitone; a note played in is stored back by it */
+        shift_btn(BTN_OCTUP);
+        shift_btn(BTN_OCTUP);
+        run_ms(10);
+        CHECK(LP.t[7].transpose == 2, "SHIFT + OCT +: the loop up 2 semitones");
+        run_to_tick(LP_BAR * 3 + 10);
+        {
+            int note, gate, stage, p16, found = 0, vv;
+            for (vv = 0; vv < 8; vv++)
+                if (synth_voice_state(7, vv, &note, &gate, &stage, &p16) && gate)
+                    found = note;
+            CHECK(found == 62, "transposed: the loop's C plays as D");
+        }
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);   /* overdub a note */
+        run_to_tick(LP_BAR * 3 + 600);
+        tap_key(14, 100, 100);                   /* D4 played */
+        loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        run_ms(20);
+        n = note_ons(7, tk, nt, 64);
+        for (k = 0, ok = 0; k < n; k++)
+            ok |= nt[k] == 60 && abs(tk[k] - 600) < 30;
+        CHECK(ok, "transposed +2: a D played in is stored as C (it plays back as D)");
+        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        loupe_encoder(7, -1);
+        run_ms(10);
+        CHECK(LP.t[7].transpose == 1, "the loop page's TRNS knob");
+        shot("44_loop_transpose");
+        btn(BTN_SEQ);
+        btn(BTN_PLAY);
+        run_ms(50);
+
+        /* the metronome's auto-off (Global): it goes off as a first take closes */
+        btn(BTN_GLOBE);
+        loupe_encoder(4, 1);
+        run_ms(10);
+        CHECK(LP.met_auto, "Global knob 5: METRONOME AUTO-OFF on");
+        turn(6, 1, 3);                           /* THEME: PINK */
+        shot("45_global_theme");
+        CHECK(APP.theme == 3, "Global knob 7: the theme");
+        btn(BTN_GLOBE);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3, empty: record from stop */
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(20);
+        CHECK(LP.met_on, "recording: the metronome comes on");
+        run_to_tick(200);
+        tap_key(0, 100, 200);
+        run_to_tick(LP_BAR - 200);
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_to_tick(LP_BAR + 50);
+        CHECK(LP.t[2].state == TS_PLAY && !LP.met_on, "AUTO-OFF: the first take closed, the metronome off");
+        shot("46_main_theme");
+        btn(BTN_PLAY);
+        run_ms(2000);
+        CHECK(store_len[LP_SETTINGS_SLOT] == 16, "the device settings saved once they rest");
+
+        /* sessions v2: the sends, transpose, the arp and the effects come back */
+        synth_set_param(4, FX_REV, 77);
+        synth_set_fx(FXG_SIZE, 99);
+        synth_set_fx(FXG_TIME, 3);
+        arp_set(4, AS_MODE, AM_RANDOM);
+        arp_set(4, AS_ON, 1);
+        arp_repeat(1, AR_8);
+        n6 = looper_visible_count(&LP.t[6]);
+        ok = session_save(5);
+        synth_set_param(4, FX_REV, 0);
+        synth_set_param(7, FX_REV, 0);
+        synth_set_fx(FXG_SIZE, 10);
+        synth_set_fx(FXG_TIME, 0);
+        arp_set(4, AS_ON, 0);
+        arp_set(4, AS_MODE, AM_UP);
+        arp_repeat(0, AR_16);
+        looper_set_transpose(7, 0);
+        ok = ok && session_load(5);
+        CHECK(ok && synth_send(4, 0) == 77 && synth_fx(FXG_SIZE) == 99 && synth_fx(FXG_TIME) == 3 && ARP.s[4].on
+              && ARP.s[4].mode == AM_RANDOM && ARP.rep_on && ARP.rep_rate == AR_8 && LP.t[7].transpose == 1
+              && synth_engine(7) == ENG_VA,
+              "session v2: sends, effects, arp, note repeat, transpose come back");
+        {   /* the same session as version 1 (step 6's format): it loads, dry, untransposed */
+            static uint8_t v1[sizeof store_data[0]];
+            const uint8_t *s2 = store_data[5];
+            int r = 32, w = 16, tr;
+            uint32_t h;
+            memcpy(v1, s2, 16);
+            v1[4] = 1;
+            for (tr = 0; tr < LP_NTRK; tr++) {
+                int ne;
+                memcpy(v1 + w, s2 + r, 12 + 32 + 129);
+                w += 12 + 32 + 129;
+                r += 12 + 32 + 129 + 16;
+                ne = s2[r] | s2[r + 1] << 8;
+                memcpy(v1 + w, s2 + r, 2 + 5 * ne);
+                w += 2 + 5 * ne;
+                r += 2 + 5 * ne;
+            }
+            h = fnv(v1, w, 2166136261u);
+            v1[w++] = (uint8_t)h;
+            v1[w++] = (uint8_t)(h >> 8);
+            v1[w++] = (uint8_t)(h >> 16);
+            v1[w++] = (uint8_t)(h >> 24);
+            CHECK(r + 4 == store_len[5], "(the v2 layout walked to its end)");
+            memcpy(store_data[6], v1, (size_t)w);
+            store_len[6] = w;
+            ok = session_load(6);
+            printf("   v1: loaded %d, send %d, transpose %d, arp %d, track 7 notes %d\n", ok, synth_send(4, 0),
+                   LP.t[7].transpose, ARP.s[4].on, looper_visible_count(&LP.t[6]));
+            CHECK(ok && synth_send(4, 0) == 0 && LP.t[7].transpose == 0 && !ARP.s[4].on
+                  && looper_visible_count(&LP.t[6]) == n6, "a version 1 session still loads (no sends, transpose, arp)");
+        }
+        arp_repeat(0, AR_16);
+        /* the device settings come back at power-up */
+        loupe_init();
+        run_ms(50);
+        CHECK(APP.theme == 3 && LP.met_auto, "power-up: the theme and the metronome option from the settings");
+        shot("47_powerup_theme");
     }
 
     write_wav("build/session.wav");

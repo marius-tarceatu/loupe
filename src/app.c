@@ -5,12 +5,15 @@
 #include "app.h"
 #include "looper.h"
 #include "synth.h"
+#include "arp.h"
 #include "gfx.h"
 
 app_t APP;
 
 const char *const TRACK_NAME[LP_NTRK] = {"DRUMS", "PERC", "BASS", "KEYS", "PAD", "LEAD", "T7", "T8"};
 const uint32_t TRACK_RGB[LP_NTRK] = {0xF0997B, 0xFAC775, 0x5DCAA5, 0xED93B1, 0x85B7EB, 0xAFA9EC, 0x97C459, 0xB4B2A9};
+const char *const THEME_NAME[LP_NTHEMES] = {"YELLOW", "WHITE", "TEAL", "PINK", "BLUE", "GREEN", "RED", "PURPLE"};
+const uint32_t THEME_RGB[LP_NTHEMES] = {0xEF9F27, 0xE6E6E6, 0x28C8B4, 0xF06EAA, 0x5A96FA, 0x82D246, 0xEB5046, 0xA578F5};
 
 /* ------------------------------------------------------------ tiny libc --- */
 void *lp_memset(void *d, int c, uint32_t n)
@@ -102,8 +105,8 @@ static void cat(char *d, const char *s, int max)
 /* ------------------------------------------------------- command queue --- */
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
-    OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_MASTER, OP_CLICK,
-    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC
+    OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
+    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY, OP_METAUTO
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -127,8 +130,10 @@ static void run(const cmd_t *c)
     int t = c->a;
     switch (c->op) {
     case OP_NOTE:
-        synth_note(t, c->b, c->c, c->c != 0);
-        looper_live(t, c->c ? EV_NOTEON : EV_NOTEOFF, c->b, c->c);
+        if (!arp_note(t, c->b, c->c, c->c != 0)) {   /* the arp or note repeat plays it on the grid */
+            synth_note(t, c->b, c->c, c->c != 0);
+            looper_live(t, c->c ? EV_NOTEON : EV_NOTEOFF, c->b, c->c);
+        }
         break;
     case OP_PARAM: {
         int old = synth_param(t, c->b);
@@ -148,6 +153,7 @@ static void run(const cmd_t *c)
     case OP_PRESS:
         synth_press(t, c->b);
         looper_live(t, EV_PRESS, c->b, 0);
+        arp_press(t, c->b);
         break;
     case OP_MOD:
         synth_mod(t, c->b);
@@ -163,19 +169,36 @@ static void run(const cmd_t *c)
     case OP_QUANT: looper_set_quant(t, c->b & 1, c->b >> 1, c->c); break;
     case OP_TEMPO: looper_set_tempo(c->a | c->b << 8); break;
     case OP_LEVEL: synth_set_level(t, c->b); break;
-    case OP_ENGINE: synth_set_engine(t, c->b); break;
+    case OP_ENGINE:
+        arp_stop(t);
+        synth_set_engine(t, c->b);
+        if (c->b == ENG_DRUMS)
+            looper_set_transpose(t, 0);          /* a drum loop's notes are its sounds */
+        break;
     case OP_PRESET: synth_load_preset(t, c->b); break;
     case OP_MET: LP.met_on = c->a; break;
     case OP_CLOSEQ: LP.close_q = c->a; break;
     case OP_COUNTIN: LP.countin = c->a; break;
     case OP_MODE: LP.t[t].replace = c->b; break;
-    case OP_MASTER: synth_set_master(c->a); break;
+    case OP_FX: synth_set_fx(c->a, c->b); break;
     case OP_CLICK: synth_set_click_level(c->a); break;
     case OP_ENDREC: looper_end_recording(t); break;
     case OP_LENGTH: looper_set_length(t, c->b ? 1 : -1); break;
     case OP_CLEARAUTO: looper_clear_auto(t); break;
     case OP_RT: looper_clock_in(c->a, c->b); break;     /* a: the port, b: the real-time byte */
     case OP_CLKSRC: looper_set_clock(c->a); break;
+    case OP_ARP: arp_set(t, c->b, c->c); break;
+    case OP_REPEAT: arp_repeat(c->a, c->b); break;
+    case OP_TRANS: looper_set_transpose(t, c->b - 64); break;
+    case OP_METAUTO: LP.met_auto = c->a; break;
+    case OP_COPY: {                          /* a: from, b: to */
+        int d = c->b;
+        arp_stop(d);
+        synth_copy(t, d);
+        looper_copy(t, d);
+        ARP.s[d] = ARP.s[t];
+        break;
+    }
     case OP_SWING:                           /* the loop page's swing; a drum track's KIT page shows it too */
         looper_set_swing(t, c->b);
         if (synth_engine(t) == ENG_DRUMS)
@@ -193,7 +216,15 @@ void app_audio_block(void)
         t = (t + 1u) & (QN - 1u);
     }
     q_tail = t;
+    arp_block();                                 /* its steps due, heard and recorded as played */
     looper_block();
+}
+
+/* what the arp and note repeat play: as a note played on the track */
+void arp_out(int trk, int note, int vel, int on)
+{
+    synth_note(trk, note, vel, on);
+    looper_live(trk, on ? EV_NOTEON : EV_NOTEOFF, note, vel);
 }
 
 /* loading a session holds the audio: the control side asks (susp_req), the audio side answers with silence and
@@ -328,6 +359,26 @@ void param_text(int p, int id, int v, char *out)
     fmt_int(out, v);
 }
 
+void fx_text(int k, int v, char *out, int big)
+{
+    out[0] = 0;
+    if (k == FXG_SIZE) {                         /* the reverb's RT60: 0.5 s x 2^(SIZE / 30) */
+        int32_t t10 = (int32_t)(((int64_t)exp2_q16(v * 65536 / 30) * 5 + 32768) >> 16);
+        fmt_tenths(out, t10);
+        cat(out, big ? " s DECAY" : "s", 16);
+    } else if (k == FXG_TIME) {
+        scopy(out, FX_TIME_NAME[v % FX_NTIMES], 16);
+    } else if (k == FXG_COMP && v == 0) {
+        scopy(out, "OFF", 16);
+    } else if (k == FXG_TONE && big) {
+        fmt_int(out, v * 100 / 127);
+        cat(out, v < 50 ? "% DARK" : v > 90 ? "% BRIGHT" : "%", 16);
+    } else {
+        fmt_int(out, v * 100 / 127);
+        cat(out, "%", 16);
+    }
+}
+
 static const pdesc_t *knob_param(int k)
 {
     const ppage_t *pg = synth_page(APP.sel, APP.page == PG_SOUND ? APP.sound_page : 0);
@@ -355,6 +406,7 @@ static void set_quant(int t, int on, int grid, int str)
 }
 
 static void session_pad(int s);
+static void copy_pad(int d);
 
 /* ---------------------------------------------------------------- init --- */
 void loupe_init(void)
@@ -363,10 +415,18 @@ void loupe_init(void)
     q_head = q_tail = 0;
     looper_init();
     synth_init();
+    arp_init();
     APP.met_level = 90;
-    APP.master = 90;
     APP.pop_frac = -1;
-    synth_set_master(APP.master);
+    APP.copy_pending = -1;
+    {                                            /* the device's settings (theme, metronome option, clock) */
+        settings_t st;
+        if (settings_load(&st)) {
+            APP.theme = (uint8_t)(st.theme % LP_NTHEMES);
+            LP.met_auto = st.met_auto;
+            looper_set_clock(st.clock_src);
+        }
+    }
     APP.dirty = 1;
     APP.sel = 0;
     APP.sess_pending = APP.load_slot = APP.cur_slot = -1;
@@ -416,6 +476,11 @@ void loupe_pad(int i, int vel, int down)
     if (APP.page == PG_SESSION) {                /* the top pads pick the slot */
         if (down && i < 8)
             session_pad(i);
+        return;
+    }
+    if (APP.copy_on) {                           /* copy track: a top pad is where it goes */
+        if (down && i < 8)
+            copy_pad(i);
         return;
     }
     if (APP.padmode) {                           /* play mode: the pads play the selected track; as on drum pads,
@@ -569,6 +634,93 @@ static void session_pad(int s)
     APP.dirty = 1;
 }
 
+/* ------------------------------------------------------- copy, transpose --- */
+static void copy_pad(int d)
+{
+    char b[40], n[4];
+    int again = APP.copy_pending == d;
+    APP.copy_pending = -1;
+    if (d == APP.sel) {
+        APP.copy_on = 0;
+        toast("COPY CANCELLED");
+        return;
+    }
+    if (recording()) {
+        APP.copy_on = 0;
+        toast("STOP RECORDING FIRST");
+        return;
+    }
+    fmt_int(n, d + 1);
+    if (looper_has_loop(&LP.t[d]) && !again) {
+        APP.copy_pending = (int8_t)d;
+        APP.copy_until = APP.now + 4000u;
+        scopy(b, "PRESS AGAIN: REPLACE ", sizeof b);
+        cat(b, n, sizeof b);
+        cat(b, " ", sizeof b);
+        cat(b, TRACK_NAME[d], sizeof b);
+        toast(b);
+        return;
+    }
+    push(OP_COPY, APP.sel, d, 0);
+    APP.copy_on = 0;
+    scopy(b, "COPIED TO ", sizeof b);
+    cat(b, n, sizeof b);
+    cat(b, " ", sizeof b);
+    cat(b, TRACK_NAME[d], sizeof b);
+    toast(b);
+    APP.sel = (uint8_t)d;                        /* the copy, ready to change */
+    if (APP.sound_page >= synth_npages(d))
+        APP.sound_page = 0;
+}
+
+static void copy_start(void)
+{
+    if (APP.copy_on) {
+        APP.copy_on = 0;
+        toast("COPY CANCELLED");
+        return;
+    }
+    if (recording()) {
+        toast("STOP RECORDING FIRST");
+        return;
+    }
+    APP.copy_on = 1;
+    APP.copy_pending = -1;
+    APP.copy_until = APP.now + 6000u;
+    APP.page = PG_MAIN;                          /* the tracks in view; the footer asks where to */
+    APP.toast_until = 0;
+    APP.dirty = 1;
+}
+
+static void transpose(int t, int d)
+{
+    const track_lp_t *tr = &LP.t[t];
+    char b[24], n[8];
+    int v;
+    if (synth_engine(t) == ENG_DRUMS) {
+        toast("DRUM LOOPS DON'T TRANSPOSE");
+        return;
+    }
+    if (!looper_has_loop(tr) || tr->state != TS_PLAY) {
+        toast("RECORD A LOOP FIRST");
+        return;
+    }
+    v = lp_clamp(tr->transpose + d, -24, 24);
+    push(OP_TRANS, t, v + 64, 0);
+    scopy(b, TRACK_NAME[t], sizeof b);
+    cat(b, " TRANSPOSE", sizeof b);
+    if (v > 0) {
+        n[0] = '+';
+        fmt_int(n + 1, v);
+    } else {
+        fmt_int(n, v);
+    }
+    cat(n, " ST", sizeof n);
+    pop(b, n, (v + 24) * 256 / 48);
+}
+
+static void settings_changed(void) { APP.settings_at = APP.now | 1u; }
+
 static void toggle_page(int pg)
 {
     APP.page = (uint8_t)(APP.page == pg ? PG_MAIN : pg);
@@ -635,7 +787,7 @@ void loupe_button(int id, int down)
         break;
     case BTN_PARA:
         if (s) {
-            toast("COPY TRACK: COMING SOON");
+            copy_start();
         } else if (APP.page != PG_SOUND) {
             APP.page = PG_SOUND;
             APP.sound_page = 0;
@@ -656,7 +808,14 @@ void loupe_button(int id, int down)
             toggle_page(PG_PATCH);
         }
         break;
-    case BTN_FX: toggle_page(PG_FX); break;
+    case BTN_FX:
+        if (s) {
+            push(OP_FX, FXG_BYPASS, !synth_fx(FXG_BYPASS), 0);
+            toast(synth_fx(FXG_BYPASS) ? "FX ON" : "FX BYPASSED");
+        } else {
+            toggle_page(PG_FX);
+        }
+        break;
     case BTN_GLOBE:
         if (s) {
             toggle_page(PG_SESSION);
@@ -667,11 +826,39 @@ void loupe_button(int id, int down)
             toggle_page(PG_GLOBAL);
         }
         break;
-    case BTN_ARP: toast("ARP: COMING SOON"); break;
-    case BTN_REPEAT: toast("NOTE REPEAT: COMING SOON"); break;
+    case BTN_ARP:
+        if (s) {
+            toggle_page(PG_ARP);
+        } else {
+            char b[24];
+            int on = !ARP.s[t].on;
+            push(OP_ARP, t, AS_ON, on);
+            scopy(b, on ? "ARP ON: " : "ARP OFF: ", sizeof b);
+            cat(b, TRACK_NAME[t], sizeof b);
+            toast(b);
+        }
+        break;
+    case BTN_REPEAT: {
+        char b[28];
+        int on = ARP.rep_on, r = ARP.rep_rate;
+        if (s)
+            r = (r + 1) % AR_COUNT;
+        else
+            on = !on;
+        push(OP_REPEAT, on, r, 0);
+        scopy(b, s ? "REPEAT RATE " : on ? "NOTE REPEAT ON " : "NOTE REPEAT OFF", sizeof b);
+        if (s || on)
+            cat(b, ARP_RATE_NAME[r], sizeof b);
+        toast(b);
+        break;
+    }
     case BTN_OCTDN:
     case BTN_OCTUP: {
         char b[8];
+        if (s) {                                 /* the selected loop, a semitone */
+            transpose(t, id == BTN_OCTUP ? 1 : -1);
+            break;
+        }
         APP.oct = (int8_t)lp_clamp(APP.oct + (id == BTN_OCTUP ? 1 : -1), -3, 3);
         fmt_int(b, APP.oct);
         pop("OCTAVE", b, -1);
@@ -771,8 +958,47 @@ void loupe_encoder(int k, int delta)
                 push(OP_CLEARAUTO, t, 0, 0);
                 toast("KNOB MOVES CLEARED");
             }
+        } else if (k == 7)
+            transpose(t, delta > 0 ? 1 : -1);
+        break;
+    case PG_FX: {
+        static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};
+        int step = delta > 1 || delta < -1 ? 2 : 1;
+        if (k < 2) {                             /* the track's sends: parameters, recorded like its knobs */
+            if (synth_engine(t) == ENG_EXT) {
+                toast("EXTERNAL: ITS SOUND IS ELSEWHERE");
+                break;
+            }
+            push(OP_PARAM, t, !k ? FX_REV : synth_engine(t) == ENG_DRUMS ? SP_E6 : FX_DLY,   /* (a kit's: its DLY) */
+                 lp_clamp(synth_send(t, k) + delta * step, 0, 127));
+        } else if (G[k - 2] == FXG_TIME) {
+            push(OP_FX, FXG_TIME, lp_clamp(synth_fx(FXG_TIME) + (delta > 0 ? 1 : -1), 0, FX_NTIMES - 1), 0);
+        } else {
+            push(OP_FX, G[k - 2], lp_clamp(synth_fx(G[k - 2]) + delta * step, 0, 127), 0);
         }
         break;
+    }
+    case PG_ARP: {
+        const arp_set_t *as = &ARP.s[t];
+        int d1 = delta > 0 ? 1 : -1;
+        if (k == 0)
+            push(OP_ARP, t, AS_ON, delta > 0);
+        else if (k == 1)
+            push(OP_ARP, t, AS_MODE, lp_clamp(as->mode + d1, 0, AM_COUNT - 1));
+        else if (k == 2)
+            push(OP_ARP, t, AS_RATE, lp_clamp(as->rate + d1, 0, AR_COUNT - 1));
+        else if (k == 3)
+            push(OP_ARP, t, AS_OCT, lp_clamp(as->oct + d1, 1, 4));
+        else if (k == 4)
+            push(OP_ARP, t, AS_GATE, lp_clamp(as->gate + d1 * 5, 10, 100));
+        else if (k == 5)
+            push(OP_ARP, t, AS_LATCH, delta > 0);
+        else if (k == 6)
+            push(OP_REPEAT, delta > 0, ARP.rep_rate, 0);
+        else if (k == 7)
+            push(OP_REPEAT, ARP.rep_on, lp_clamp(ARP.rep_rate + d1, 0, AR_COUNT - 1), 0);
+        break;
+    }
     case PG_SESSION:
         if (k == 0) {
             APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (delta > 0 ? 1 : -1), SM_SAVE, SM_DELETE);
@@ -793,14 +1019,18 @@ void loupe_encoder(int k, int delta)
             APP.met_level = (uint8_t)lp_clamp(APP.met_level + delta * 4, 0, 127);
             push(OP_CLICK, APP.met_level, 0, 0);
         } else if (k == 4) {
-            APP.master = (uint8_t)lp_clamp(APP.master + delta * 4, 0, 127);
-            push(OP_MASTER, APP.master, 0, 0);
+            push(OP_METAUTO, delta > 0, 0, 0);
+            settings_changed();
         } else if (k == 5) {
             int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, CLK_TRS);
             if (src != LP.clock_src) {
                 push(OP_CLKSRC, src, 0, 0);
                 toast(src == CLK_INT ? "CLOCK: LOUPE LEADS" : src == CLK_USB ? "CLOCK: FOLLOWS USB" : "CLOCK: FOLLOWS TRS");
+                settings_changed();
             }
+        } else if (k == 6) {
+            APP.theme = (uint8_t)lp_clamp(APP.theme + (delta > 0 ? 1 : -1), 0, LP_NTHEMES - 1);
+            settings_changed();
         }
         break;
     case PG_PATCH:
@@ -940,6 +1170,19 @@ void loupe_control(uint32_t now)
         APP.sess_pending = -1;
         APP.dirty = 1;
     }
+    if (APP.copy_on && (int32_t)(now - APP.copy_until) >= 0) {
+        APP.copy_on = 0;
+        APP.copy_pending = -1;
+        APP.dirty = 1;
+    }
+    if (APP.settings_at && now - APP.settings_at > 1500u && !recording()) {   /* at rest: written once */
+        settings_t st;
+        st.theme = APP.theme;
+        st.met_auto = LP.met_auto;
+        st.clock_src = LP.clock_src;
+        settings_save(&st);
+        APP.settings_at = 0;
+    }
     for (i = 8; i < 16; i++) {                   /* bottom pads held: clear */
         if (APP.pad_down[i] && !APP.pad_long[i] && now - APP.pad_down[i] > 700u) {
             APP.pad_long[i] = 1;
@@ -1000,6 +1243,15 @@ uint32_t loupe_pad_rgb(int i)
         return scale_rgb(APP.sess_mode == SM_DELETE ? 0xFF3030 : APP.sess_mode == SM_LOAD ? 0x40C0FF : 0xFFC820,
                          i == APP.cur_slot ? 255 : 120);
     }
+    if (APP.copy_on) {                           /* copy track: the source white, the places it can go blinking */
+        if (i >= 8)
+            return 0;
+        if (i == APP.sel)
+            return 0xFFFFFF;
+        if (APP.copy_pending == i)
+            return blink(150) ? 0xFF8A1E : 0x301808;
+        return blink(500) ? TRACK_RGB[i] : scale_rgb(TRACK_RGB[i], 40);
+    }
     if (APP.padmode) {                           /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];
         int n = i < 8 ? i + 8 : i - 8;
@@ -1043,7 +1295,9 @@ int loupe_led(int b)
     case BTN_SEQ: return APP.page == PG_LOOP;
     case BTN_GLOBE: return APP.page == PG_GLOBAL || APP.page == PG_SESSION;
     case BTN_PATCH: return APP.page == PG_PATCH;
-    case BTN_FX: return APP.page == PG_FX;
+    case BTN_FX: return synth_fx(FXG_BYPASS) ? blink(800) : APP.page == PG_FX;
+    case BTN_ARP: return ARP.s[APP.sel].on || APP.page == PG_ARP;
+    case BTN_REPEAT: return ARP.rep_on;
     case BTN_PADBANK: return APP.padmode;
     case BTN_FADERBANK: return APP.fbank;
     default: return 0;

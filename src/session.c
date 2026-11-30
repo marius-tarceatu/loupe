@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Loupe: sessions. Everything a jam is: the 8 tracks (their loops as they sound now, quantize, swing, overdub or
- * replace, mute, engine, preset, every parameter, level), the tempo and the global settings (loop closing,
- * count-in, metronome, levels). The undo history is not kept: a loaded session starts without one. The clock
- * source is the setup's, not the session's: it is written down but not loaded.
+ * replace, mute, transpose, engine, preset, every parameter, the sends, level, the arp), the tempo and the global
+ * settings (loop closing, count-in, metronome, the effects, note repeat). The undo history is not kept: a loaded
+ * session starts without one. The clock source is the setup's, not the session's (the device settings keep it):
+ * it is written down but not loaded.
  *
- * Format (little-endian), version 1:
+ * Format (little-endian), version 2:
  *   header (16): "LOUP", version, tracks (8), loops (tracks with a loop), bpm10 (2), close_q, countin, met_on,
  *                met_level, master, clock_src, 0
- *   a track (12 + 32 + 129 + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing, replace,
- *                len (2), 0; its 32 parameters; the drum sound edited and the 16 x 8 drum sound parameters; the
- *                events, each tick (2), kind, d1, d2
+ *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, 0 x 8
+ *   a track (12 + 32 + 129 [+ 16] + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing,
+ *                replace, len (2), 0; its 32 parameters; the drum sound edited and the 16 x 8 drum sound
+ *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
+ *                0 x 7; the events, each tick (2), kind, d1, d2
  *   the FNV-1a hash of everything before it (4)
+ * Version 1 (step 6) is read too: no effects (the defaults; sends 0), no transpose, no arp.
  * A slot that doesn't match (magic, version, sizes, hash) is not loaded, and nothing changes.
  *
  * Control context. Saving reads the looper and the sound while they play (app.c refuses it while anything
@@ -21,8 +25,9 @@
 #include "synth.h"
 #include "app.h"
 #include "session.h"
+#include "arp.h"
 
-#define S_VERSION 1
+#define S_VERSION 2
 
 /* the stream: 256 bytes at a time through the platform's storage, hashed as it goes */
 static uint8_t sb[256];
@@ -128,9 +133,19 @@ int session_save(int slot)
     w_u8(LP.countin);
     w_u8(LP.met_on);
     w_u8(APP.met_level);
-    w_u8(APP.master);
+    w_u8(synth_fx(FXG_MASTER));
     w_u8(LP.clock_src);
     w_u8(0);
+    w_u8(synth_fx(FXG_SIZE));
+    w_u8(synth_fx(FXG_TONE));
+    w_u8(synth_fx(FXG_TIME));
+    w_u8(synth_fx(FXG_FDBK));
+    w_u8(synth_fx(FXG_COMP));
+    w_u8(synth_fx(FXG_BYPASS));
+    w_u8(ARP.rep_on);
+    w_u8(ARP.rep_rate);
+    for (k = 0; k < 8; k++)
+        w_u8(0);
     for (i = 0; i < LP_NTRK; i++) {
         const track_lp_t *t = &LP.t[i];
         int loop = has_loop(t), n = 0;
@@ -150,6 +165,20 @@ int session_save(int slot)
         w_u8(synth_edit_slot(i));
         for (k = 0; k < 16 * 8; k++)
             w_u8(synth_param(i, SP_SLOT0 + k));
+        {
+            const arp_set_t *as = &ARP.s[i];
+            w_u8(synth_send(i, 0));
+            w_u8(synth_send(i, 1));
+            w_u8(t->transpose + 64);
+            w_u8(as->on);
+            w_u8(as->mode);
+            w_u8(as->rate);
+            w_u8(as->oct);
+            w_u8(as->gate);
+            w_u8(as->latch);
+            for (k = 0; k < 7; k++)
+                w_u8(0);
+        }
         if (loop)
             for (k = 0; k < t->nev; k++)
                 n += visible(t, &t->ev[k]);
@@ -187,13 +216,16 @@ int session_erase(int slot)
 /* read the slot through; with apply, make it the session as it goes (after a first pass found it whole) */
 static int parse(int slot, int apply)
 {
-    uint8_t h[16];
-    int i, k, ok;
+    uint8_t h[16], fx[16];
+    int i, k, ok, v;
     if (!loupe_store_open(slot, 0))
         return 0;
     s_begin();
-    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] == S_VERSION
+    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && (h[4] == 1 || h[4] == 2)
          && h[5] == LP_NTRK;
+    v = ok ? h[4] : 0;
+    if (ok && v >= 2)
+        ok = r_get(fx, 16);
     if (ok && apply) {
         int bpm10 = h[7] | h[8] << 8;
         if (looper_following())
@@ -204,14 +236,26 @@ static int parse(int slot, int apply)
         LP.countin = (uint8_t)(h[10] != 0);
         LP.met_on = (uint8_t)(h[11] != 0);
         APP.met_level = (uint8_t)(h[12] & 127);
-        APP.master = (uint8_t)(h[13] & 127);
         synth_set_click_level(APP.met_level);
-        synth_set_master(APP.master);
+        synth_set_fx(FXG_MASTER, h[13] & 127);
+        if (v >= 2) {
+            synth_set_fx(FXG_SIZE, fx[0]);
+            synth_set_fx(FXG_TONE, fx[1]);
+            synth_set_fx(FXG_TIME, fx[2]);
+            synth_set_fx(FXG_FDBK, fx[3]);
+            synth_set_fx(FXG_COMP, fx[4]);
+            synth_set_fx(FXG_BYPASS, fx[5]);
+            arp_repeat(fx[6], fx[7]);
+        } else {                                 /* (step 6's: no effects yet) */
+            synth_set_fx(FXG_BYPASS, 0);
+            arp_repeat(0, ARP.rep_rate);
+        }
     }
     for (i = 0; ok && i < LP_NTRK; i++) {
-        uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], nb[2];
+        uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], tx[16] = {0, 0, 64, 0, AM_UP, AR_16, 1, 60, 0}, nb[2];
         int len, n;
-        ok = r_get(th, 12) && r_get(prm, SP_COUNT) && r_get(dr, (int)sizeof dr) && r_get(nb, 2);
+        ok = r_get(th, 12) && r_get(prm, SP_COUNT) && r_get(dr, (int)sizeof dr) && (v < 2 || r_get(tx, 16))
+             && r_get(nb, 2);
         len = th[9] | th[10] << 8;
         n = nb[0] | nb[1] << 8;
         if (!ok || th[0] >= ENG_COUNT || len > LP_MAXLEN || n > LP_MAXEV)
@@ -227,6 +271,16 @@ static int parse(int slot, int apply)
                 synth_set_edit_slot(i, dr[0]);
             }
             synth_set_level(i, th[2]);
+            synth_set_param(i, FX_REV, tx[0]);
+            if (th[0] != ENG_DRUMS)
+                synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
+            arp_stop(i);
+            arp_set(i, AS_MODE, tx[4]);
+            arp_set(i, AS_RATE, tx[5]);
+            arp_set(i, AS_OCT, tx[6]);
+            arp_set(i, AS_GATE, tx[7]);
+            arp_set(i, AS_LATCH, tx[8]);
+            ARP.s[i].on = (uint8_t)(tx[3] != 0);
             looper_load_begin(i, len);
         }
         for (k = 0; ok && k < n; k++) {
@@ -243,6 +297,7 @@ static int parse(int slot, int apply)
             t->swing = (uint8_t)(th[7] & 127);
             t->replace = (uint8_t)(th[8] != 0);
             t->muted = (uint8_t)(th[3] != 0);
+            looper_set_transpose(i, th[0] == ENG_DRUMS ? 0 : tx[2] - 64);
             looper_load_end(i);
         }
     }
@@ -275,10 +330,53 @@ void session_info(int slot, slot_info_t *out)
     if (!loupe_store_open(slot, 0))
         return;
     s_begin();
-    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] == S_VERSION) {
+    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && (h[4] == 1 || h[4] == 2)) {
         out->used = 1;
         out->loops = h[6];
         out->bpm10 = (uint16_t)(h[7] | h[8] << 8);
     }
     loupe_store_close(0);
+}
+
+/* ---------------------------------------------------------- device settings --- */
+/* "LSET", version 1, theme, met_auto, clock_src, 0 x 8, a checksum (the sum of the 15 bytes before it) */
+int settings_load(settings_t *out)
+{
+    uint8_t b[16];
+    int k, sum = 0;
+    if (!loupe_store_open(LP_SETTINGS_SLOT, 0))
+        return 0;
+    s_begin();
+    if (!r_raw(b, 16)) {
+        loupe_store_close(0);
+        return 0;
+    }
+    loupe_store_close(0);
+    for (k = 0; k < 15; k++)
+        sum += b[k];
+    if (b[0] != 'L' || b[1] != 'S' || b[2] != 'E' || b[3] != 'T' || b[4] != 1 || (sum & 255) != b[15])
+        return 0;
+    out->theme = b[5];
+    out->met_auto = (uint8_t)(b[6] != 0);
+    out->clock_src = (uint8_t)(b[7] <= CLK_TRS ? b[7] : CLK_INT);
+    return 1;
+}
+
+int settings_save(const settings_t *in)
+{
+    uint8_t b[16] = {'L', 'S', 'E', 'T', 1};
+    int k, sum = 0;
+    b[5] = in->theme;
+    b[6] = in->met_auto;
+    b[7] = in->clock_src;
+    for (k = 0; k < 15; k++)
+        sum += b[k];
+    b[15] = (uint8_t)sum;
+    if (!loupe_store_open(LP_SETTINGS_SLOT, 1))
+        return 0;
+    s_begin();
+    w_raw(b, 16);
+    w_flush();
+    loupe_store_close(s_ok);
+    return s_ok;
 }

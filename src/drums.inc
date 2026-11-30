@@ -143,7 +143,7 @@ static void drum_reset_sounds(int p)
         d->sp[s][DS_DRIVE] = 0;
         d->sp[s][DS_LEVEL] = 100;
         d->sp[s][DS_PAN] = def.pan;
-        d->sp[s][DS_REVERB] = 0;
+        d->sp[s][DS_REVERB] = (uint8_t)(s == 1 || s == 2 || s == 14 ? 22 : s >= 5 && s <= 7 ? 12 : 0);   /* snares, clap, toms */
         d->L[s].key.type = 0xFF;
     }
 }
@@ -175,11 +175,11 @@ static void drum_hit(int p, int s, int vel)
                 dv_choke(&d->L[k].v);
 }
 
-static void drum_render(int p, int32_t *outL, int32_t *outR)
+static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
 {
     dpart_t *d = &dpart[p];
     const int16_t *kp = trk[p].p;
-    int s, i;
+    int s, i, sent = 0;
     int32_t y[CTL], mb[CTL], pk = 0;
     for (s = 0; s < NSLOT; s++) {
         dlane_t *L = &d->L[s];
@@ -230,6 +230,14 @@ static void drum_render(int p, int32_t *outL, int32_t *outR)
             outL[i] += (v * gl) >> 15;
             outR[i] += (v * gr) >> 15;
         }
+        if (sp[DS_REVERB]) {                     /* the sound's own reverb send (before the bus: CRUSH, COMP) */
+            int32_t rs = sp[DS_REVERB];
+            for (i = 0; i < CTL; i++) {
+                int32_t v = (y[i] * L->velg) >> 15;
+                rev[i] += ((v >> 1) * rs) >> 6;
+            }
+            sent = 1;
+        }
     }
     /* the bus: CRUSH (bits and rate), then COMP */
     if (kp[SP_E3] > 4) {
@@ -269,4 +277,5 @@ static void drum_render(int p, int32_t *outL, int32_t *outR)
     } else {
         d->comp_g = 32768;
     }
+    return sent;
 }

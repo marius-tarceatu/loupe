@@ -16,4 +16,11 @@ int session_load(int slot);                     /* 1 loaded; 0: unreadable, noth
 void session_info(int slot, slot_info_t *out);  /* reads the slot's header */
 int session_erase(int slot);
 
+/* the device's own settings (not a session's): the slot LP_SETTINGS_SLOT */
+typedef struct {
+    uint8_t theme, met_auto, clock_src;
+} settings_t;
+int settings_load(settings_t *out);             /* 1 read (else out is untouched) */
+int settings_save(const settings_t *in);
+
 #endif

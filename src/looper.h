@@ -59,6 +59,7 @@ typedef struct {
     uint8_t sess_pass;           /* overdubbing: the session's first pass (its cycles are passes from here on) */
     uint8_t pend;                /* overdubbing: this cycle's pass begins at its first change */
     uint8_t muted, replace;
+    int8_t transpose;            /* semitones the loop's notes play at (-24..24); what is played in is stored back by it */
     uint8_t q_on, q_grid, q_str; /* quantize: on, grid (QG_*), strength 0..100 % */
     uint8_t swing;               /* 0..127: the off-beats of the grid (1/16 when quantize is off) late, up to a triplet */
     uint8_t wraps;               /* loop cycles played (low 8 bits) */
@@ -82,6 +83,7 @@ typedef struct {
     uint8_t close_q;             /* CQ_* */
     uint8_t countin;             /* count-in before recording from stop: 1 bar */
     uint8_t met_on;              /* metronome clicks */
+    uint8_t met_auto;            /* the metronome goes off as a first take closes (it comes on to record) */
     int32_t stop_at;             /* stop at this global tick (end of bar), INT32_MIN = none */
     int32_t last_beat;           /* the last beat the metronome clicked */
     uint8_t clock_src;           /* CLK_INT: Loupe's own tempo, sent as MIDI clock; CLK_USB / CLK_TRS: followed */
@@ -137,6 +139,10 @@ void looper_mute(int trk, int on);
 void looper_set_quant(int trk, int on, int grid, int strength);
 void looper_set_swing(int trk, int swing);      /* 0..127 */
 void looper_set_tempo(int bpm10);
+void looper_set_transpose(int trk, int semis);  /* -24..24: what sounds moves at once (notes held end where they began) */
+void looper_copy(int src, int dst);             /* dst becomes src's loop (as it sounds now, one pass, in phase with
+                                                 * it) and settings; dst's own loop and history go */
+uint32_t looper_tick_inc(void);                 /* ticks a block, Q16 (the tempo, led or followed) */
 
 /* queries (any context) */
 int looper_bar_beat(int *bar, int *beat);        /* 1-based; returns 0 while stopped */
