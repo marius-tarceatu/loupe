@@ -4,6 +4,9 @@
 #   loupe-smk37-elite.fwsc   SMK-37 Elite
 #   loupe-smk37-pro.fwsc     SMK-37 Pro (and the Starrykey 37 Play)
 #   loupe-smk37-mke.fwsc     MKE-P37
+#   loupe-smk37-elite-diag.fwsc   the Elite's diagnostic build (not with --release): the screen on first and each
+#                                 start-up step shown
+# and next to each package its app area for jl-uboot-tool (-app-area.bin) and the app's symbols (-symbols.txt).
 #
 #   ./build.sh [--release X.Y]
 #
@@ -12,8 +15,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-rm -f build/*.fwsc
+rm -f build/loupe-*
 for model in elite pro mke; do
     python3 tools/build_fw.py --model "$model" "$@"
 done
-ls -l build/*.fwsc
+if [ "$#" -eq 0 ]; then
+    python3 tools/build_fw.py --model elite --diag
+fi
+ls -l build/loupe-*

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Build Loupe for the M-VAVE SMK-37: the app, the update loader and an installable .fwsc package.
 
-  tools/build_fw.py [--model elite|pro|mke] [--release X.Y]
+  tools/build_fw.py [--model elite|pro|mke] [--release X.Y | --diag]
 
 After Skiff's tools/build.py (GPL-3.0-only, Leo Kuroshita / Hügelton Instruments' Felucca, illuminus5's Skiff), cut
 down to what Loupe needs: the update loader from firmware/skiff/loader (Skiff's, built for this model and identity),
@@ -12,7 +12,9 @@ checks (the image, RAM, the pool, RAM code without calls, no chip ROM references
 layer only), and the package made by Skiff's fm1pkg_make.py.
 
 Identity: "SMK-37 Elite_800" (a development build; --release X.Y: _8XY), the model's own name so the stock updater
-still takes its factory package later. Package: build/loupe-smk37-<model>[-X.Y].fwsc.
+still takes its factory package later. Package: build/loupe-smk37-<model>[-X.Y].fwsc, and next to it the same app
+area as a file for jl-uboot-tool (-app-area.bin) and the app's symbols (-symbols.txt). --diag: the diagnostic build
+(-diag): the screen goes on first and each start-up step is shown, so a photo says where a start stops.
 
 Needs (the fm1-build workflow provides them): JIELI_TOOLCHAIN (JieLi's Linux toolchain), AC79_SDK (JieLi's AC79 SDK,
 for the package's boot files), Python 3. Linux x86-64, or Docker (JIELI_DOCKER=1).
@@ -296,10 +298,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=sorted(MODELS), default=os.environ.get("MODEL", "elite"))
     ap.add_argument("--release", metavar="X.Y", help="release build: identity <model>_8XY, version vX.Y")
+    ap.add_argument("--diag", action="store_true",
+                    help="the diagnostic build: the screen on first, each start-up step shown (LOUPE_DIAG)")
     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
     a = ap.parse_args()
     model = MODELS[a.model]
     product, version, stem = f"{model}_800", "DEV", f"loupe-smk37-{a.model}"
+    if a.diag:
+        if a.release:
+            raise SystemExit("--diag: not with --release")
+        version, stem = "DIAG", f"{stem}-diag"
     if a.release:
         m = re.fullmatch(r"(\d)\.(\d)(?:\.\d){0,2}(-[A-Za-z0-9]+)?", a.release)
         if not m:
@@ -307,7 +315,7 @@ def main():
         product, version, stem = f"{model}_8{m[1]}{m[2]}", "V" + a.release.upper(), f"{stem}-{a.release}"
     if len(product) > 20:
         raise SystemExit(f"{product}: longer than the package identity's 20 characters")
-    defs = ["-DBOARD_SMK37=1", f'-DSMK_MODEL="{model}"']
+    defs = ["-DBOARD_SMK37=1", f'-DSMK_MODEL="{model}"', *(["-DLOUPE_DIAG=1"] if a.diag else [])]
     fm1pkg_make.set_board("smk37")
     fm1pkg_make.SDK = a.sdk
     for rel, sha in SDK_SHA256.items():          # fail early without the SDK
@@ -328,11 +336,23 @@ def main():
         print("  FAIL ", e)
     if errors:
         raise SystemExit("build_fw: checks failed")
-    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY), ota, product)
+    flash = fm1pkg_make.flash_image(img, fm1pkg_make.KEY)
+    pkg = fm1pkg_make.ufw(flash, ota, product)
     out = SRC / "build" / f"{stem}.fwsc"
     out.write_bytes(pkg)
+    # next to the package: its app area as it lies in the flash (0x4000..0x9CFFF, the chip key's encryption), for
+    # jl-uboot-tool's `write 0x4000 FILE` in the boot ROM, without the update loader (docs/HARDWARE.md); and the
+    # app's symbols by address, to read a crash report's PC
+    area = flash[0x4000:fm1pkg_make.FLASH_SIZE]
+    (SRC / "build" / f"{stem}-app-area.bin").write_bytes(area)
+    rows = sorted({(int(m.group(1), 16), m.group(2)) for m in
+                   re.finditer(r"^([0-9a-f]{8}) .{7} \S+\s+[0-9a-f]+ (\S+)$", syms, re.M)
+                   if 0x01C00000 <= int(m.group(1), 16) < 0x02100000})
+    (SRC / "build" / f"{stem}-symbols.txt").write_text(
+        f"# {stem}: the app's symbols by address (objdump -t)\n" + "".join(f"{a:08x} {n}\n" for a, n in rows))
     print(f"app      {OUT / 'loupe.bin'}  {len(img)} B")
     print(f"package  {out}  {len(pkg)} B, identity {product}, sha256 {hashlib.sha256(pkg).hexdigest()[:16]}")
+    print(f"app area {stem}-app-area.bin  {len(area)} B, sha256 {hashlib.sha256(area).hexdigest()[:16]}")
     return 0
 
 

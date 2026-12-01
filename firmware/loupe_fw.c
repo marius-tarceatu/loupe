@@ -34,6 +34,8 @@
 #define FELUCCA_UART 0           /* the SMK's TRS jack is MIDI OUT (smk_uart_tx.h): no MIDI IN */
 #define FELUCCA_CPU2 0           /* one core */
 #define FM1_CPU1_USED 0
+#define FM1_CPU1_HOLD 1          /* but held at boot and before each reset, as Skiff does (fm1_sys.h): a second core
+                                  * left running would read the RAM being cleared, or take a vector meant for core 0 */
 #define FELUCCA_CAST 0
 #ifndef FELUCCA_ID
 #define FELUCCA_ID SMK_MODEL "_800"   /* the package identity (tools/build_fw.py passes it) */
@@ -180,7 +182,60 @@ static void screen_poll(void)
         band_next = -1;
 }
 
-/* ---------------------------------------------------------------- the crash --- */
+/* ------------------------------------------------------------ the plain text --- */
+/* 5 x 7 letters drawn with lcd_fill alone, for the crash report and the diagnostic build's start-up steps: they must
+ * work before Loupe's own screen code is set up, and without it (the first Elite install crashed before the screen
+ * was on, and the old report, drawn by Loupe's renderer, crashed in turn: a reset at once, every time) */
+static const char PT_CH[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:-.+/";
+static const uint8_t PT_FONT[sizeof PT_CH - 1u][7] = {     /* rows, bit 4 the left dot */
+    {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},   /* 0 1 */
+    {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},   /* 2 3 */
+    {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},   /* 4 5 */
+    {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},   /* 6 7 */
+    {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},   /* 8 9 */
+    {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},   /* A B */
+    {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}, {0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E},   /* C D */
+    {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}, {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},   /* E F */
+    {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}, {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},   /* G H */
+    {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}, {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C},   /* I J */
+    {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}, {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},   /* K L */
+    {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}, {0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11},   /* M N */
+    {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},   /* O P */
+    {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}, {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},   /* Q R */
+    {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}, {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},   /* S T */
+    {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},   /* U V */
+    {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}, {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},   /* W X */
+    {0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},   /* Y Z */
+    {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00}, {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},   /* : - */
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}, {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00},   /* . + */
+    {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10},                                                /* / */
+};
+#define PT_INK 0xFFFFu
+#define PT_CRASH_BG 0x8000u               /* dark red */
+#define PT_DIAG_BG 0x0010u                /* dark blue */
+#define PT_DIAG_INK 0xFFE0u               /* yellow */
+static uint8_t lcd_up;                    /* lcd_init has run this boot */
+
+static void pt_text(uint32_t x, uint32_t y, uint32_t s, uint16_t c, const char *t)   /* a dot s x s px */
+{
+    uint32_t k, r, i, b;
+    for (; *t && x + 5u * s <= 240u; t++, x += 6u * s) {
+        for (k = 0; PT_CH[k] && PT_CH[k] != *t; k++)
+            ;
+        if (!PT_CH[k])
+            continue;                                   /* a space, or a letter the font lacks */
+        for (r = 0; r < 7u; r++)
+            for (i = 0; i < 5u; i = b) {                /* each run of dots in the row: one fill */
+                for (; i < 5u && !(PT_FONT[k][r] >> (4u - i) & 1u); i++)
+                    ;
+                for (b = i; b < 5u && (PT_FONT[k][r] >> (4u - b) & 1u); b++)
+                    ;
+                if (b > i)
+                    lcd_fill(x + i * s, y + r * s, (b - i) * s, s, c);
+            }
+    }
+}
+
 static void hex8(char *b, uint32_t v)
 {
     uint32_t i;
@@ -189,24 +244,90 @@ static void hex8(char *b, uint32_t v)
     b[8] = 0;
 }
 
+static void pt_hex(uint32_t y, const char *label, uint32_t v)   /* "LABEL 0123ABCD", two dots a pixel */
+{
+    char b[24];
+    uint32_t i = 0;
+    while (label[i] && i < 12u) {
+        b[i] = label[i];
+        i++;
+    }
+    b[i++] = ' ';
+    hex8(b + i, v);
+    pt_text(6, y, 2, PT_INK, b);
+}
+
+/* ------------------------------------------------------- the diagnostic build --- */
+/* LOUPE_DIAG (tools/build_fw.py --diag): the screen goes on first thing, and each start-up step is shown before it
+ * runs, so a photo of the screen says where a start stops; the crash report then shows that step too */
+#ifndef LOUPE_DIAG
+#define LOUPE_DIAG 0
+#endif
+static uint8_t diag_step;
+static uint8_t boot_c1;                   /* the second core was running when Loupe started (then held) */
+#if LOUPE_DIAG
+static void diag_show(uint32_t step, const char *what)
+{
+    char b[8] = "STEP ";
+    diag_step = (uint8_t)step;
+    b[5] = (char)('0' + step / 10u);
+    b[6] = (char)('0' + step % 10u);
+    b[7] = 0;
+    fm1_wdt_feed();
+    lcd_fill(0, 60, 240, 110, PT_DIAG_BG);
+    pt_text(36, 70, 4, PT_DIAG_INK, b);
+    pt_text(6, 120, 2, PT_INK, what);
+    lcd_sync();
+}
+static void diag_begin(uint32_t p3, uint32_t src)
+{
+    char b[24] = "RESET ";
+    lcd_init();
+    lcd_up = 1;
+    lcd_fill(0, 0, 240, 240, PT_DIAG_BG);
+    pt_text(48, 12, 3, PT_INK, "LOUPE");
+    pt_text(48, 40, 1, PT_INK, "DIAGNOSTIC BUILD");
+    hex8(b + 6, p3 << 24 | (src & 0xFFFFFFu));         /* P3's reset source, then RST_SRC's low bits */
+    pt_text(6, 182, 2, PT_INK, b);
+    pt_text(6, 204, 2, boot_c1 ? 0xF800u : PT_INK, boot_c1 ? "CORE 2 WAS ON" : "CORE 2 OFF");
+    lcd_sync();
+}
+#define DIAG(step, what) diag_show((step), (what))
+#else
+#define DIAG(step, what) ((void)(diag_step = (uint8_t)(step)))   /* (no drawing: the crash report says the step) */
+#endif
+
+/* ---------------------------------------------------------------- the crash --- */
+/* drawn with the plain letters only (never Loupe's renderer, which may be what crashed or not be set up yet); the
+ * screen is set up here if the crash came before it. Then a reset: the boot guard counts a crash in the first 30 s,
+ * and after a few the chip's boot mode follows (the way to put a firmware back) */
 static void fm1_fault(const fm1_crash_t *c)
 {
-    char b[40];
-    uint32_t t0;
+    uint32_t t0, i, wait_ms = LOUPE_DIAG ? 20000u : 5000u;
     fm1_audio_stop();
-    lcd_wake_now();
-    b[0] = 'P';
-    b[1] = 'C';
-    b[2] = ' ';
-    hex8(b + 3, c->pc);
-    b[11] = ' ';
-    b[12] = 'V';
-    b[13] = ' ';
-    hex8(b + 14, c->vec);
-    screen_message("LOUPE CRASHED", b);
+    if (!lcd_up) {
+        lcd_init();
+        lcd_up = 1;
+    } else {
+        lcd_wake_now();
+    }
+    lcd_fill(0, 0, 240, 240, PT_CRASH_BG);
+    pt_text(6, 6, 2, PT_INK, "LOUPE CRASHED");
+    pt_hex(30, boot_c1 ? "STEP C2" : "STEP", diag_step);
+    pt_hex(48, "V", c->vec);
+    pt_hex(66, "PC", c->pc);
+    pt_hex(84, "RT", c->rets);
+    pt_hex(102, "SP", c->sp);
+    pt_hex(120, "EM", c->emu);
+    pt_hex(138, "DB", c->dbg);
+    for (i = 0; i < 4u; i++) {
+        char lab[3] = {'E', (char)('0' + i), 0};
+        pt_hex(156 + 18u * i, lab, c->etm[i]);
+    }
+    lcd_sync();
     t0 = fm1_ticks();
-    while ((uint32_t)(fm1_ticks() - t0) < 4000u * 1000u * FM1_TICKS_PER_US)
-        ;
+    while ((uint32_t)(fm1_ticks() - t0) < wait_ms * 1000u * FM1_TICKS_PER_US)
+        fm1_wdt_feed();
     fm1_reboot();
 }
 
@@ -629,23 +750,37 @@ static void safe_loop(void)
 
 static void loupe_main(void)
 {
-    uint32_t f = irq_save(), load_at = 0;
+    uint32_t f, load_at = 0;
+    DIAG(2, "FLASH ID");
+    f = irq_save();
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());     /* the SMK-37's part: else no storage, no updates here */
     irq_restore(f);
     if (flash_ok) {
+        DIAG(3, "FLASH WINDOW");
         fl_plain_window_init();                         /* (the trim and the stores read as plain text) */
+        DIAG(4, "UPDATE CLEANUP");
         ota_boot_cleanup();                             /* a staging area an update left */
     }
-    lcd_init();
+    DIAG(5, flash_ok ? "SCREEN" : "SCREEN - NO FLASH ID");
+    if (!LOUPE_DIAG) {                                  /* (the diagnostic build has it on already) */
+        lcd_init();
+        lcd_up = 1;
+    }
+    DIAG(6, "INPUT");
     fm1_input_init();
+    DIAG(7, "CALIBRATION READ");
     if (flash_ok)
         smk_trim_load(fm1_xip_ptr(SMK_TRIM_FLASH));     /* the unit's key and pad curves (USRTRIM: read only) */
     smk_pad_steps = 1;                                  /* every pad press comes to Loupe (smk_padq) */
     if (safe_mode) {
+        DIAG(8, "SAFE MODE");
         safe_loop();
         return;
     }
-    screen_message("LOUPE", LOUPE_VERSION);
+    DIAG(9, "FIRST MESSAGE");
+    if (!LOUPE_DIAG)
+        screen_message("LOUPE", LOUPE_VERSION);
+    DIAG(10, "CORE INIT");
     loupe_set_caps(LP_CAP_NO_TRS_IN);
     loupe_init();                                       /* (reads the settings from the flash) */
     loupe_set_caps(LP_CAP_NO_TRS_IN);
@@ -654,13 +789,20 @@ static void loupe_main(void)
         for (i = 0; i < 2u * HALF_WORDS; i++)
             abuf[i] = 0;
     }
+    DIAG(11, "AUDIO");
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
+    DIAG(12, "USB");
     usb_start();
+    DIAG(13, "MIDI OUT JACK");
     smk_uart_tx_init();                                 /* the TRS jack: MIDI OUT */
+    DIAG(14, "TIMER");
     fm1_timer5_start(isr_timer5, 4);                    /* above the audio: the scan nests into a render */
     fm1_guard_lock_top();
+    DIAG(15, "INTERRUPTS ON");
     fm1_irq_enable_all();
-    fm1_delay_ms(600);                                  /* the name a moment (the faders and wheels settle) */
+    DIAG(16, "SPLASH");
+    fm1_delay_ms(LOUPE_DIAG ? 2000u : 600u);           /* the name a moment (the faders and wheels settle) */
+    DIAG(17, "FIRST DRAW");
     {
         uint32_t i;
         for (i = 0; i < 4u; i++)
@@ -671,6 +813,7 @@ static void loupe_main(void)
     }
     screen_message(0, 0);
     screen_now();
+    diag_step = 18u;                                    /* (the step a crash report from the main loop says) */
     for (;;) {
         system_poll();
         inputs_poll();
@@ -692,7 +835,9 @@ void fm1_cstart(void)
 {
     extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
     extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[], _ramx_start[], _ramx_end[];
-    uint32_t *s, *d, p3, src, wdt, safe = 0;
+    uint32_t *s, *d, p3, src, wdt, safe = 0, c1;
+    c1 = (uint32_t)fm1_cpu1_enabled();                 /* the second core, as the boot stage left it */
+    fm1_cpu1_halt();                                    /* held before the RAM it may read is cleared (Skiff) */
     fm1_time_init();
     fm1_reset_reason();
     p3 = fm1_boot.p3_rst;
@@ -728,7 +873,12 @@ void fm1_cstart(void)
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
         *d = *s;                                        /* the flash driver's code that runs from RAM */
     safe_mode = (uint8_t)safe;                          /* (after the RAM is set up: it is in .bss) */
+    boot_c1 = (uint8_t)c1;
     fm1_mailbox_clear();
+#if LOUPE_DIAG
+    diag_begin(p3, src);                                /* the screen first: each step below shows before it runs */
+#endif
+    DIAG(1, safe ? "GUARDS - SAFE MODE NEXT" : "GUARDS");
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
     fm1_boot.p3_rst = (uint8_t)p3;
     fm1_boot.rst_src = src;

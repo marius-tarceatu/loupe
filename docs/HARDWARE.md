@@ -1,10 +1,10 @@
 # Loupe on the keyboard: back up, install, test, go back
 
 > **Don't install hardware build 1 on an SMK-37 Elite.** On the first Elite it was tried on (V016, 2026-12-01) the
-> write went through and checked out, but the keyboard's boot stage never started Loupe: the screen stayed dark and the
-> chip went to its boot mode after a minute. Restoring the backup (section 7) brought M-VAVE's firmware back, exactly
-> as it was. The Elite's boot stage is not the one Skiff was proven on (the SMK-37 Pro's); the next build will be made
-> for it. Steps 1 to 3 (and the backup) are safe and still worth doing.
+> write went through and checked out, but Loupe stopped in its first moments, before the screen was on, and the chip
+> went to its boot mode. Skiff's Elite build, written the same way, started; so the package and the way it is written
+> are fine, and the bug is in Loupe's start-up. The **diagnostic build** (section 9) shows where it stops. Restoring
+> the backup (section 7) brings M-VAVE's firmware back exactly as it was. Steps 1 to 3 (and the backup) are safe.
 
 This is for **hardware build 1**, the first Loupe that runs on an SMK-37. It has never run on a keyboard yet. The
 parts that talk to the hardware (screen, keys, pads, sound, USB, the flash, the update path) are Skiff's, which runs
@@ -171,12 +171,42 @@ firmware may start with its factory settings.
   py jluboottool.py --device \\.\X: "read 0 0x100000 smk37-restored.bin"
   fc /b smk37-backup-1.bin smk37-restored.bin
   ```
-  `fc` must say **no differences encountered**; then switch off and on: M-VAVE's firmware starts as before (done on
-  an Elite on 2026-12-01). Never write anything else to the flash, and never write the backup's first 16 KB
-  (0x0..0x3FFF) or anything from 0xC0000 up (the calibration), unless we have talked about it first.
+  `fc` must say **no differences encountered**; then switch off, **unplug the cable**, plug it in again and switch
+  on: M-VAVE's firmware starts as before (done on an Elite on 2026-12-01). If `fc` lists differences at 0xEAFF8..
+  0xEAFFF (`usrdata`, the end marker of M-VAVE's user data, which Skiff or Loupe erase before they first use that
+  area), write that last block back too, then read and compare again:
+  ```
+  py -c "d=open('smk37-backup-1.bin','rb').read(); open('usrflash-end.bin','wb').write(d[0xEA000:0xEB000])"
+  py jluboottool.py --device \\.\X: "write 0xEA000 usrflash-end.bin"
+  ```
+  Never write anything else to the flash, and never write the backup's first 16 KB (0x0..0x3FFF) or the calibration
+  (0xC0000..0xC1FFF), unless we have talked about it first.
+- **Switching off with the cable in:** in boot mode, and in some states of a firmware, the computer keeps the chip
+  powered through USB: the screen goes dark but the chip goes on as it was. To restart it, switch off **and** unplug.
 - **Nothing at all on the computer:** another USB data cable, another port, a restart of the computer.
 
 ## 8. What to send me
 
 For each test in step 5: worked, or what happened instead. The CPU number from test 9. Anything that looked or sounded
 wrong (a photo of the screen helps). And keep the backup files safe; don't send them.
+
+## 9. The diagnostic build (SMK-37 Elite)
+
+`loupe-smk37-elite-diag-app-area.bin`, in the same **packages** download as the packages: Loupe with the screen on
+first thing (LOUPE, DIAGNOSTIC BUILD) and each start-up step shown before it runs (STEP 01 GUARDS, STEP 02 FLASH ID,
+... STEP 17 FIRST DRAW, then Loupe's own screen). If it crashes, a red screen says LOUPE CRASHED with the step and the
+addresses, for 20 seconds; after a few crashes the chip goes to its boot mode by itself (a minute or two).
+
+It is written straight into the firmware area in the boot mode, as the restore is (no installer, no update loader):
+
+1. Put the keyboard in boot mode (step 3.1 of section 3, the `--uboot` command), and find the drive's letter (step 3.2).
+2. Administrator terminal, in `C:\jl-uboot-tool`, with the file saved there:
+   ```
+   py jluboottool.py --device \\.\X: "write 0x4000 loupe-smk37-elite-diag-app-area.bin"
+   ```
+3. Switch off, unplug the cable, plug it in again, switch on, and **film the screen** until Loupe's screen shows or the
+   red screen has been up a few seconds.
+4. Send me the video or a photo of the last step shown (and of the red screen, if one came), plus the file
+   `loupe-smk37-elite-diag-symbols.txt` from the same download (it turns the addresses into names).
+5. Put M-VAVE's firmware back as in section 7 (the boot mode comes by itself after a few crashes; if Loupe runs,
+   OCTAVE- and OCTAVE+ held 5 seconds).

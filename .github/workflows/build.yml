@@ -19,5 +19,5 @@ jobs:
       attestations: write
     with:
       build: ./build.sh
-      packages: build/*.fwsc
+      packages: build/loupe-*
       test: ./tools/test.sh

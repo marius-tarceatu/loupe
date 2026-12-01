@@ -12,6 +12,8 @@ CK=(clang --target=i386-unknown-none -ffreestanding -fsyntax-only -Wall -Wno-unu
 for model in "SMK-37 Elite" "SMK-37 Pro" "MKE-P37"; do
     "${CK[@]}" "-DSMK_MODEL=\"$model\"" -Ifirmware/skiff/hal -Ifirmware/skiff/src -Isrc -I"$gen" firmware/loupe_fw.c
 done
+"${CK[@]}" "-DSMK_MODEL=\"SMK-37 Elite\"" -DLOUPE_DIAG=1 -Ifirmware/skiff/hal -Ifirmware/skiff/src -Isrc -I"$gen" \
+    firmware/loupe_fw.c
 for f in app looper synth ui gfx midi session arp; do
     "${CK[@]}" -Isrc "src/$f.c"
 done

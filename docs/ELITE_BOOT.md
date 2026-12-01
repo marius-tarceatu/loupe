@@ -39,8 +39,30 @@ build; nothing here comes from the unit's private areas (calibration, pairing).
 The backup's 0x4000..0xBFFFF written back with jl-uboot-tool, read back: equal to the backup everywhere; V016 starts
 again (`SMK-37 Elite_016 [running]`).
 
-## Open
+## Later the same day: it is Loupe's start-up
 
-Why the Elite's boot stage does not start an app area that checks out: its `uboot.boot` differs from the SDK's (and
-maybe from the Pro's). To compare: M-VAVE's official Elite V016 package (its head and app area), the Pro's head, and
-what the boot stage checks before it jumps.
+- **M-VAVE's official Elite V016 package**: its head is byte for byte the unit's (so the boot stage is V016's own), and
+  its app area has Loupe's layout (the same entries, region table and CRC convention: plain-text CRCs).
+- **The update records are not it.** Loupe's app area written with jl-uboot-tool over the backup's VM (all three
+  records back): still a dark screen and boot mode. (The records' names: `ota-SMK-37+VA_101` is **Baud Girl**'s
+  (SMK-37+VA), `ota-SMK-37 Pro_016` at 0xBFF00 with 0xBB000 is a Felucca-family Pro build's (SLOOP / Snoop37): both
+  were installed on this unit before, and ran.)
+- **Skiff 2.7.2's Elite build starts** when its app area (from `skiff-2.7.2-smk37-elite.fwsc`) is written the same
+  way: same packaging (fm1pkg_make), same structure (block 0x9769F, app.bin 0x97400), even the first 48 bytes of the
+  image the same (crt0). So the boot stage, the package and the way it is written are fine.
+- **Loupe goes to boot mode within a second** of a power-on (the UBOOT disk at once, the screen dark, no MIDI port).
+  Too fast for the boot guard's usual way (each crash report stays 4 s). The likely way: an early crash, before the
+  screen is set up, whose report crashed in turn (it drew with Loupe's renderer, not set up yet): fm1_fault_c resets at
+  once on a fault while reporting, the boot guard counts each of those boots, and after six or so (well under a
+  second) it enters UBOOT. Entering UBOOT through P33 seems to lose the RAM, which would explain why the RAM read in
+  boot mode held only power-on noise (no boot guard, no crash record, no crt0 STATUS).
+- **Note for the guide:** with the USB cable in, the power switch does not restart the chip in boot mode (the screen
+  goes dark, the chip stays as it was): switch off **and** unplug.
+- Skiff, when it ran, erased the `usrdata` marker at 0xEAFF8 (its USRFLASH release); the restore wrote that block back
+  from the backup too.
+
+## Next
+
+The crash report now draws with plain 5 x 7 letters and lcd_fill only (setting the screen up itself if the crash came
+first), so it can no longer crash in turn; the diagnostic build (`--diag`) also shows each start-up step before it
+runs. HARDWARE.md section 9 says how to write it and what to send back.

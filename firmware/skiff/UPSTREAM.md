@@ -23,6 +23,8 @@ Local changes (marked "Loupe, local change" in the files):
 
 - `src/usb.c`: the app's USB names, "Loupe" and "Loupe SMK-37" (the update loader keeps "Felucca Update").
 - `hal/fm1_lcd_hw.h`: `fm1_lcd_done()`, so the main loop can poll the screen's transfer instead of waiting.
+- `hal/fm1_sys.h`: `FM1_CPU1_HOLD`, the second core's hold (`fm1_cpu1_halt`, and `fm1_cpu1_enabled`) without the
+  second core built in, so Loupe holds it at boot and before each reset as Skiff does.
 
-Everything else is byte for byte Skiff's. To take a newer Skiff: copy the same files from its tree, apply the two
+Everything else is byte for byte Skiff's. To take a newer Skiff: copy the same files from its tree, apply the local
 changes again, run `tools/check_fw.sh`, build, and test on a keyboard.

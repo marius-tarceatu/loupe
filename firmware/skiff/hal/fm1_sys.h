@@ -46,7 +46,12 @@ static uint32_t fm1_p33_timeouts;
 #ifndef FM1_CPU1_USED
 #define FM1_CPU1_USED 0
 #endif
-#if FM1_CPU1_USED
+/* (Loupe, local change) FM1_CPU1_HOLD: the hold without the second core built in (an app that never starts it still
+ * holds it at boot and before each reset, as Skiff does; the update loader leaves it out, for its size) */
+#ifndef FM1_CPU1_HOLD
+#define FM1_CPU1_HOLD 0
+#endif
+#if FM1_CPU1_USED || FM1_CPU1_HOLD
 #define FM1_C1_CON (*(volatile uint32_t *)0x1EEE004u)
 #define FM1__DBG_WR_EN (*(volatile uint32_t *)0x1EEE240u)  /* (fm1_irq.h FM1_DBG_*: this header comes first) */
 #define FM1__DBG_MSG_CLR (*(volatile uint32_t *)0x1EEE248u)
@@ -74,6 +79,7 @@ FM1_INLINE void fm1_cpu1_halt(void)
         FM1__DBG_WR_EN = 0xE7u;                  /* lock again */
     __asm__ volatile("csync" ::: "memory");
 }
+FM1_INLINE int fm1_cpu1_enabled(void) { return (FM1_C1_CON & 0x8u) != 0; }   /* (Loupe, local change) */
 #define FM1_RESET_PREP() fm1_cpu1_halt()
 #else
 #define FM1_RESET_PREP() ((void)0)
