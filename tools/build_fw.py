@@ -169,14 +169,41 @@ def write_smk_ldr(ota):
 
 # ---- the app
 
-def hot_sections(obj):
-    """synth.o's sections (-ffunction-sections): the per-block functions (HOT_FN) and the rest"""
+def hot_sections(obj, others):
+    """synth.o's sections (-ffunction-sections): the per-block functions (HOT_FN) and the rest. A call from flash
+    code reaches no further than 4 MiB back, short of the RAM code (a call out of RAM reaches flash), so a function
+    any flash code calls stays in flash: the hot set loses what the cold sections of synth.o, or the other objects,
+    call, until nothing in flash calls into it (synth_render itself is entered through a pointer, app.c)"""
     hdr = tc("common/bin/objdump", "-h", obj)
     names = re.findall(r"^\s*\d+\s+(\.text\.\S+)\s", hdr, re.M)
-    hot = [n for n in names if HOT_FN.fullmatch(n[6:].split(".")[0]) and not COLD_FN.fullmatch(n[6:].split(".")[0])]
+    hot = {n for n in names if HOT_FN.fullmatch(n[6:].split(".")[0]) and not COLD_FN.fullmatch(n[6:].split(".")[0])}
     if ".text.synth_render" not in hot:
         raise SystemExit("hot_sections: synth_render's section not found in synth.o")
-    return hot, [n for n in names if n not in hot]
+
+    def calls(dump):                              # {section: {called section or symbol}} from objdump -r
+        out, sec = {}, None
+        for ln in dump.splitlines():
+            m = re.match(r"RELOCATION RECORDS FOR \[(\S+)\]", ln)
+            if m:
+                sec = m.group(1)
+                continue
+            p = ln.split()
+            if sec and len(p) >= 3 and re.search(r"JUMP|CALL|BRANCH", p[1]):
+                t = re.sub(r"[+-]0x[0-9a-f]+$", "", p[2])
+                out.setdefault(sec, set()).add(t if t.startswith(".text.") else ".text." + t)
+        return out
+    own = calls(tc("common/bin/objdump", "-r", obj))
+    ext = set().union(*calls(tc("common/bin/objdump", "-r", *others)).values())
+    hot -= ext
+    while True:
+        cold_calls = set().union(set(), *(t for sct, t in own.items() if sct not in hot))
+        drop = hot & cold_calls
+        if not drop:
+            break
+        hot -= drop
+    if ".text.synth_render" not in hot:
+        raise SystemExit("hot_sections: synth_render is called directly from flash code")
+    return sorted(hot), [n for n in names if n not in hot]
 
 
 def ld_hot(txt, cold):
@@ -201,7 +228,7 @@ def build_app(defs, product, version):
            *[("cc", *flags, *(["-fno-optimize-sibling-calls"] if c in ("app", "synth") else []), "-c",
               SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])   # (a tail call is a jump: +-4 MiB, not
                                                                               # the XIP <-> RAM code distance; calls reach)
-    _, cold = hot_sections(OUT / "synth.o")
+    _, cold = hot_sections(OUT / "synth.o", [o for o in objs if o.name != "synth.o"])
     txt = ld_hot((SK / "app.ld").read_text(), cold)
     if txt.count("LENGTH = 0x8DFBC") != 1:
         raise SystemExit("app.ld: the XIP LENGTH line was not found")
