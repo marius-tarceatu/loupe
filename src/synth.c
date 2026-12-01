@@ -14,6 +14,24 @@ typedef struct track {
 static track_t trk[NPART];
 #include "../third_party/felucca-engines/src/dsp.c"
 
+/* synth.o's own memset, inlined and a word at a time: on the keyboard the render runs from RAM, and a call from there
+ * to app.c's lp_memset (flash) does not reach (tools/build_fw.py hot_sections); the render clears several blocks a
+ * part each time, so the byte loop was slow too */
+static inline __attribute__((always_inline)) void *sy_memset(void *d, int c, uint32_t n)
+{
+    uint8_t *p = (uint8_t *)d;
+    if (!(((uintptr_t)p | n) & 3u)) {
+        uint32_t w = (uint8_t)c * 0x01010101u, *q = (uint32_t *)d;
+        for (n >>= 2; n; n--)
+            *q++ = w;
+        return d;
+    }
+    while (n--)
+        *p++ = (uint8_t)c;
+    return d;
+}
+#define lp_memset sy_memset
+
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
     uint8_t eng, preset, level, mute_live;

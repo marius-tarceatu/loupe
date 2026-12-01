@@ -71,7 +71,7 @@ static void keys_reset(int p)
 }
 
 /* the patch through HARD, ATK, DEC, REL and DETUNE (the knobs that change the patch itself) */
-static void keys_make(int p)
+static inline __attribute__((always_inline)) void keys_make(int p)   /* (inlined: tools/build_fw.py's RAM set) */
 {
     static const uint8_t SHAPES[] = {KY_HARD, KY_ATK, KY_DEC, KY_REL, KY_DETUNE};
     static const int8_t SPREAD[6] = {0, 1, -1, 2, -2, 3};

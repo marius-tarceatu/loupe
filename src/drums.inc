@@ -65,7 +65,7 @@ static const dslot_t KIT_HAND[NSLOT] = {
     {DVT_CLAP, 0, 0, 0, 40, 64, "CLAP"},
 };
 
-static dslot_t kit_slot(int kit, int s)
+static inline __attribute__((always_inline)) dslot_t kit_slot(int kit, int s)   /* (inlined: the RAM set) */
 {
     dslot_t d;
     int m;
