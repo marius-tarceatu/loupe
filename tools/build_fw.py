@@ -20,6 +20,7 @@ Needs (the fm1-build workflow provides them): JIELI_TOOLCHAIN (JieLi's Linux too
 for the package's boot files), Python 3. Linux x86-64, or Docker (JIELI_DOCKER=1).
 """
 import argparse
+import bisect
 import hashlib
 import os
 import platform
@@ -169,47 +170,44 @@ def write_smk_ldr(ota):
 
 # ---- the app
 
-def hot_sections(obj, others):
-    """synth.o's sections (-ffunction-sections): the per-block functions (HOT_FN) and the rest. A call from flash
-    code reaches no further than 4 MiB back, short of the RAM code (a call out of RAM reaches flash), so a function
-    any flash code calls stays in flash: the hot set loses what the cold sections of synth.o, or the other objects,
-    call, until nothing in flash calls into it (synth_render itself is entered through a pointer, app.c)"""
-    hdr = tc("common/bin/objdump", "-h", obj)
-    names = re.findall(r"^\s*\d+\s+(\.text\.\S+)\s", hdr, re.M)
-    hot = {n for n in names if HOT_FN.fullmatch(n[6:].split(".")[0]) and not COLD_FN.fullmatch(n[6:].split(".")[0])}
-    if ".text.synth_render" not in hot:
-        raise SystemExit("hot_sections: synth_render's section not found in synth.o")
+def hot_sections(mapfile, dis):
+    """from a first link (its map and disassembly): synth.o's per-block functions (HOT_FN) that may move to RAM. A
+    call from flash reaches no further than 4 MiB back, short of the RAM code (a call out of RAM reaches flash), so a
+    function any flash code refers to stays in flash: the hot set loses what any other section refers to, until
+    nothing outside it does (synth_render is entered through a pointer, app.c). Returns synth.o's cold sections"""
+    secs = sorted((int(m.group(2), 16), int(m.group(3), 16), m.group(1), m.group(4)) for m in
+                  re.finditer(r"^ (\.text\S*)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o)$", mapfile.read_text(), re.M)
+                  if int(m.group(3), 16))
+    starts = [x[0] for x in secs]
 
-    def calls(dump):                              # {code section: {section or symbol it refers to}} (objdump -r;
-        out, sec = {}, None                       # every reference from code counts: a call or an address taken)
-        for ln in dump.splitlines():
-            m = re.search(r"RELOCATION RECORDS FOR \[(\S+?)\]", ln)
-            if m:                                 # (older objdumps name the relocation section: .rel(a).text.f)
-                n = re.sub(r"^\.rela?(?=\.)", "", m.group(1))
-                sec = n if n.startswith(".text") else None
-                continue
-            p = ln.split()
-            if sec and len(p) >= 3 and re.fullmatch(r"[0-9a-fA-F]+", p[0]):
-                t = re.sub(r"[+-](0x)?[0-9a-fA-F]+$", "", p[-1])
-                out.setdefault(sec, set()).add(t if t.startswith(".text.") else ".text." + t)
-        return out
-    d_own = tc("common/bin/objdump", "-r", obj)
-    own = calls(d_own)
-    d_ext = tc("common/bin/objdump", "-r", *others)
-    ext = set().union(set(), *calls(d_ext).values())
-    print("hot_sections debug:", [ln for ln in d_ext.splitlines() if "synth_send" in ln or "RECORDS" in ln][:12],
-          d_own.splitlines()[:12], sorted(ext)[:20])
-    if not own or not ext:
-        raise SystemExit("hot_sections: no relocations read from objdump -r:\n" + "\n".join(d_own.splitlines()[:30]))
-    hot -= ext - {".text.synth_render"}           # (synth_render: its address taken in app.c, never called)
+    def sec_at(a):
+        i = bisect.bisect_right(starts, a) - 1
+        return (secs[i][2], secs[i][3]) if i >= 0 and a < secs[i][0] + secs[i][1] else None
+    refs = {}
+    for ln in dis.splitlines():
+        mm = LINE.match(ln)
+        if not mm:
+            continue
+        src = sec_at(int(mm.group(1), 16))
+        if not src:
+            continue
+        for v in re.findall(r": ([0-9a-f]+) >|= (-?\d+) <", mm.group(3)):
+            dst = sec_at(int(v[0], 16) if v[0] else int(v[1]) & 0xFFFFFFFF)
+            if dst and dst != src:
+                refs.setdefault(src, set()).add(dst)
+    synth = {(n, o) for _, _, n, o in secs if o.endswith("synth.o")}
+    render = (".text.synth_render", next((o for n, o in synth if n == ".text.synth_render"), ""))
+    hot = {(n, o) for n, o in synth if n.startswith(".text.") and HOT_FN.fullmatch(n[6:].split(".")[0])
+           and not COLD_FN.fullmatch(n[6:].split(".")[0])}
+    if render not in hot or not refs:
+        raise SystemExit("hot_sections: synth_render's section, or the code's references, not found")
     while True:
-        cold_calls = set().union(set(), *(t for sct, t in own.items() if sct not in hot))
-        drop = (hot & cold_calls) - {".text.synth_render"}
+        drop = set().union(set(), *(d for sct, d in refs.items() if sct not in hot)) & hot - {render}
         if not drop:
             break
         hot -= drop
-    print(f"hot_sections: {len(hot)} of {len(names)} synth.o functions into RAM")
-    return sorted(hot), [n for n in names if n not in hot]
+    print(f"hot_sections: {len(hot)} of {len(synth)} synth.o functions into RAM")
+    return [n for n, o in sorted(synth) if (n, o) not in hot]
 
 
 def ld_hot(txt, cold):
@@ -234,13 +232,15 @@ def build_app(defs, product, version):
            *[("cc", *flags, *(["-fno-optimize-sibling-calls"] if c in ("app", "synth") else []), "-c",
               SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])   # (a tail call is a jump: +-4 MiB, not
                                                                               # the XIP <-> RAM code distance; calls reach)
-    _, cold = hot_sections(OUT / "synth.o", [o for o in objs if o.name != "synth.o"])
-    txt = ld_hot((SK / "app.ld").read_text(), cold)
+    txt = (SK / "app.ld").read_text()
     if txt.count("LENGTH = 0x8DFBC") != 1:
         raise SystemExit("app.ld: the XIP LENGTH line was not found")
-    ld = OUT / "app.ld"
-    ld.write_text(txt.replace("LENGTH = 0x8DFBC", f"LENGTH = {fm1pkg_make.APP_SLOT:#x}"))   # the SMK's app slot
-    elf = OUT / "loupe.elf"
+    txt = txt.replace("LENGTH = 0x8DFBC", f"LENGTH = {fm1pkg_make.APP_SLOT:#x}")   # the SMK's app slot
+    ld, elf = OUT / "app.ld", OUT / "loupe.elf"
+    ld.write_text(txt)                            # a first link, all in flash: the map and the code's references
+    tc("pi32v2/bin/ld", "-T", ld, *objs, "-o", elf, f"-Map={(OUT / 'loupe0.map').relative_to(SRC)}")
+    cold = hot_sections(OUT / "loupe0.map", tc("common/bin/objdump", "-d", elf))
+    ld.write_text(ld_hot(txt, cold))              # then the per-block code in RAM
     tc("pi32v2/bin/ld", "-T", ld, *objs, "-o", elf)
     for sect in ("text.bin", "data.bin", "ramtext.bin"):
         (OUT / sect).unlink(missing_ok=True)
