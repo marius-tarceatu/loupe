@@ -113,6 +113,27 @@ typedef struct { uint8_t op, a, b, c; } cmd_t;
 static cmd_t q[QN];
 static volatile uint32_t q_head, q_tail;       /* head: producer (control), tail: consumer (audio) */
 
+/* the queue's head: published by the control side after the command is written, read by the audio side before
+ * it reads the commands. The firmware runs on one core and the audio is an interrupt of it: a compiler barrier
+ * keeps the order (the chip's compiler has no atomic loads: it would call a compare-and-swap that isn't there) */
+#ifdef LOUPE_FIRMWARE
+#define Q_PUBLISH(v, x)                                                                                              \
+    do {                                                                                                             \
+        __asm__ volatile("" ::: "memory");                                                                           \
+        (v) = (x);                                                                                                   \
+    } while (0)
+static inline uint32_t q_acquire(volatile uint32_t *p)
+{
+    uint32_t v = *p;
+    __asm__ volatile("" ::: "memory");
+    return v;
+}
+#define Q_ACQUIRE(v) q_acquire(&(v))
+#else
+#define Q_PUBLISH(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELEASE)
+#define Q_ACQUIRE(v) __atomic_load_n(&(v), __ATOMIC_ACQUIRE)
+#endif
+
 static void push(int op, int a, int b, int c)
 {
     uint32_t h = q_head, n = (h + 1u) & (QN - 1u);
@@ -122,7 +143,7 @@ static void push(int op, int a, int b, int c)
     q[h].a = (uint8_t)a;
     q[h].b = (uint8_t)b;
     q[h].c = (uint8_t)c;
-    __atomic_store_n(&q_head, n, __ATOMIC_RELEASE);
+    Q_PUBLISH(q_head, n);
 }
 
 static void run(const cmd_t *c)
@@ -210,7 +231,7 @@ static void run(const cmd_t *c)
 
 void app_audio_block(void)
 {
-    uint32_t h = __atomic_load_n(&q_head, __ATOMIC_ACQUIRE), t = q_tail;
+    uint32_t h = Q_ACQUIRE(q_head), t = q_tail;
     while (t != h) {
         run(&q[t]);
         t = (t + 1u) & (QN - 1u);
