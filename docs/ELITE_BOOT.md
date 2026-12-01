@@ -66,3 +66,17 @@ again (`SMK-37 Elite_016 [running]`).
 The crash report now draws with plain 5 x 7 letters and lcd_fill only (setting the screen up itself if the crash came
 first), so it can no longer crash in turn; the diagnostic build (`--diag`) also shows each start-up step before it
 runs. HARDWARE.md section 9 says how to write it and what to send back.
+
+## Found (2026-12-01, the boot trail)
+
+The marker build's trail (loupe_trail, LTR1, in the RAM the boot ROM's mode keeps) read back: boots 1, steps 1 to 6,
+then nothing. So the boot stage **does** start Loupe, and Loupe stopped right after arming the watchdog, in the boot
+guard. The guard's own words showed failed 0, safe 0, the pending byte 0 and the magic never written: exactly what the
+"safe mode died twice" branch leaves just before fm1_enter_uboot. The guard was a `static` object in .noinit, and the
+compiler took its initial value as zero (fm1_irq.h warns of this for fm1_crash): it folded the magic check, so the
+power-on's random RAM was read as two failed boots and two failed safe modes, and the first start went into the boot
+ROM at once. Skiff's guard is not static, which is why Skiff started. (The earlier conclusion "Loupe never ran" came
+from looking for the magic, which this bug never wrote.)
+
+Fix: `loupe_bootguard`, not static and volatile, as loupe_trail. Everything earlier on this page (the package, the
+records, the zero words) was not the cause.

@@ -59,9 +59,13 @@
 #include "fm1_lcd_hw.h"
 #include "fm1_xip.h"
 
-/* the boot guard (in RAM that survives a reset; a power-on finds the magic gone) */
+/* the boot guard (in RAM that survives a reset; a power-on finds the magic gone). Not static, and volatile: a
+ * file-local object lets the compiler assume its zero initial value and fold the magic check away (fm1_irq.h says so of
+ * fm1_crash). It did: on the first Elite, the power-on's random RAM read as two failed boots and two failed safe modes,
+ * and the very first start went straight into the boot ROM (the boot trail stopped right here, 2026-12-01) */
 #define BOOTGUARD_MAGIC 0x4C424731u                    /* "LBG1" */
-static struct { uint32_t magic, failed, pending, safe; } bootguard __attribute__((section(".noinit")));
+volatile struct { uint32_t magic, failed, pending, safe; } loupe_bootguard __attribute__((section(".noinit")));
+#define bootguard loupe_bootguard
 static uint8_t safe_mode;
 
 /* the boot trail, in RAM the boot ROM's mode keeps (read with jl-uboot-tool's memread 0x1c7c000 0x4000): how far each
