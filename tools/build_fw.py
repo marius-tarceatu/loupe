@@ -183,19 +183,21 @@ def hot_sections(obj, others):
     def calls(dump):                              # {code section: {section or symbol it refers to}} (objdump -r;
         out, sec = {}, None                       # every reference from code counts: a call or an address taken)
         for ln in dump.splitlines():
-            m = re.search(r"RELOCATION RECORDS FOR \[(\S+)\]", ln)
-            if m:
-                sec = m.group(1) if m.group(1).startswith(".text") else None
+            m = re.search(r"RELOCATION RECORDS FOR \[(\S+?)\]", ln)
+            if m:                                 # (older objdumps name the relocation section: .rel(a).text.f)
+                n = re.sub(r"^\.rela?(?=\.)", "", m.group(1))
+                sec = n if n.startswith(".text") else None
                 continue
             p = ln.split()
             if sec and len(p) >= 3 and re.fullmatch(r"[0-9a-fA-F]+", p[0]):
                 t = re.sub(r"[+-](0x)?[0-9a-fA-F]+$", "", p[-1])
                 out.setdefault(sec, set()).add(t if t.startswith(".text.") else ".text." + t)
         return out
-    own = calls(tc("common/bin/objdump", "-r", obj))
+    d_own = tc("common/bin/objdump", "-r", obj)
+    own = calls(d_own)
     ext = set().union(set(), *calls(tc("common/bin/objdump", "-r", *others)).values())
     if not own or not ext:
-        raise SystemExit("hot_sections: no relocations read from objdump -r")
+        raise SystemExit("hot_sections: no relocations read from objdump -r:\n" + "\n".join(d_own.splitlines()[:30]))
     hot -= ext - {".text.synth_render"}           # (synth_render: its address taken in app.c, never called)
     while True:
         cold_calls = set().union(set(), *(t for sct, t in own.items() if sct not in hot))
