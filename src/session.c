@@ -237,7 +237,7 @@ static int parse(int slot, int apply)
         LP.met_on = (uint8_t)(h[11] != 0);
         APP.met_level = (uint8_t)(h[12] & 127);
         synth_set_click_level(APP.met_level);
-        synth_set_fx(FXG_MASTER, h[13] & 127);
+        (void)h[13];                             /* (the master volume when saved: the keyboard's own now, settings) */
         if (v >= 2) {
             synth_set_fx(FXG_SIZE, fx[0]);
             synth_set_fx(FXG_TONE, fx[1]);
@@ -339,7 +339,8 @@ void session_info(int slot, slot_info_t *out)
 }
 
 /* ---------------------------------------------------------- device settings --- */
-/* "LSET", version 1, theme, met_auto, clock_src, 0 x 8, a checksum (the sum of the 15 bytes before it) */
+/* "LSET", version 1, theme, met_auto, clock_src, the master volume + 1 (0: none, older files), 0 x 7, a checksum (the
+ * sum of the 15 bytes before it) */
 int settings_load(settings_t *out)
 {
     uint8_t b[16];
@@ -359,6 +360,7 @@ int settings_load(settings_t *out)
     out->theme = b[5];
     out->met_auto = (uint8_t)(b[6] != 0);
     out->clock_src = (uint8_t)(b[7] <= CLK_TRS ? b[7] : CLK_INT);
+    out->master = b[8] ? (uint8_t)((b[8] - 1) & 127) : 0xFF;
     return 1;
 }
 
@@ -369,6 +371,7 @@ int settings_save(const settings_t *in)
     b[5] = in->theme;
     b[6] = in->met_auto;
     b[7] = in->clock_src;
+    b[8] = in->master <= 127 ? (uint8_t)(in->master + 1) : 0;
     for (k = 0; k < 15; k++)
         sum += b[k];
     b[15] = (uint8_t)sum;

@@ -477,6 +477,8 @@ void loupe_init(void)
             APP.theme = (uint8_t)(st.theme % LP_NTHEMES);
             LP.met_auto = st.met_auto;
             looper_set_clock(st.clock_src == CLK_TRS && (caps & LP_CAP_NO_TRS_IN) ? CLK_INT : st.clock_src);
+            if (st.master <= 127)
+                synth_set_fx(FXG_MASTER, st.master);
         }
     }
     APP.dirty = 1;
@@ -979,6 +981,38 @@ static void loop_length(int t, int delta)
     }
 }
 
+/* the volumes one move away: SHIFT + knob 1 the master (the keyboard's, kept in the settings), SHIFT + knob 2 the
+ * selected track's sound volume (its VOL / LVL parameter, recorded like its knobs; the fader stays the mix level) */
+static void volume_knob(int k, int delta)
+{
+    int t = APP.sel, step = delta > 1 || delta < -1 ? 3 : 1, v, e = synth_engine(t), id;
+    char b[16];
+    if (k == 0) {
+        v = lp_clamp(synth_fx(FXG_MASTER) + delta * step, 0, 127);
+        push(OP_FX, FXG_MASTER, v, 0);
+        settings_changed();
+        fmt_int(b, v * 100 / 127);
+        cat(b, "%", sizeof b);
+        pop("MASTER VOLUME", b, v * 256 / 127);
+        return;
+    }
+    if (e == ENG_EXT) {
+        toast("EXTERNAL: ITS VOLUME IS ON THE INSTRUMENT");
+        return;
+    }
+    id = e == ENG_VA ? VA_VOL : e == ENG_KEYS ? KY_VOL : SP_VOL;
+    v = lp_clamp(synth_param(t, id) + delta * step, 0, 127);
+    push(OP_PARAM, t, id, v);
+    fmt_int(b, v * 100 / 127);
+    cat(b, "%", sizeof b);
+    {
+        char l[20];
+        scopy(l, TRACK_NAME[t], sizeof l);
+        cat(l, " VOLUME", sizeof l);
+        pop(l, b, v * 256 / 127);
+    }
+}
+
 void loupe_encoder(int k, int delta)
 {
     int t = APP.sel;
@@ -986,6 +1020,10 @@ void loupe_encoder(int k, int delta)
     char b[16];
     if (!delta || k < 0 || k >= LP_NENC)
         return;
+    if (APP.shift && k < 2) {                    /* SHIFT + knob 1: the master volume; + knob 2: the track's, any page */
+        volume_knob(k, delta);
+        return;
+    }
     APP.last_knob = (uint8_t)k;
     switch (APP.page) {
     case PG_MAIN:
@@ -1027,6 +1065,8 @@ void loupe_encoder(int k, int delta)
             push(OP_FX, FXG_TIME, lp_clamp(synth_fx(FXG_TIME) + (delta > 0 ? 1 : -1), 0, FX_NTIMES - 1), 0);
         } else {
             push(OP_FX, G[k - 2], lp_clamp(synth_fx(G[k - 2]) + delta * step, 0, 127), 0);
+            if (G[k - 2] == FXG_MASTER)
+                settings_changed();
         }
         break;
     }
@@ -1061,7 +1101,7 @@ void loupe_encoder(int k, int delta)
         if (k == 0 && looper_following()) {
             toast("THE TEMPO FOLLOWS THE CLOCK");
         } else if (k == 0) {
-            int bpm10 = lp_clamp(LP.bpm10 + delta * (APP.shift ? 1 : 10), LP_BPM_MIN * 10, LP_BPM_MAX * 10);
+            int bpm10 = lp_clamp(LP.bpm10 + delta * 10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
             push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
         } else if (k == 1) {
             push(OP_CLOSEQ, lp_clamp(LP.close_q + delta, 0, 2), 0, 0);
@@ -1083,6 +1123,11 @@ void loupe_encoder(int k, int delta)
         } else if (k == 6) {
             APP.theme = (uint8_t)lp_clamp(APP.theme + (delta > 0 ? 1 : -1), 0, LP_NTHEMES - 1);
             settings_changed();
+        } else if (k == 7 && looper_following()) {
+            toast("THE TEMPO FOLLOWS THE CLOCK");
+        } else if (k == 7) {                     /* the tempo in tenths (SHIFT + knob 1 is the master volume) */
+            int bpm10 = lp_clamp(LP.bpm10 + delta, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
+            push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
         }
         break;
     case PG_PATCH:
@@ -1232,6 +1277,7 @@ void loupe_control(uint32_t now)
         st.theme = APP.theme;
         st.met_auto = LP.met_auto;
         st.clock_src = LP.clock_src;
+        st.master = (uint8_t)synth_fx(FXG_MASTER);
         settings_save(&st);
         APP.settings_at = 0;
     }

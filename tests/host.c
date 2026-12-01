@@ -2162,6 +2162,31 @@ int main(void)
         loupe_init();
         run_ms(50);
         CHECK(APP.theme == 3 && LP.met_auto, "power-up: the theme and the metronome option from the settings");
+        {   /* SHIFT + knob 1: the master volume, any page, kept by the keyboard; SHIFT + knob 2: the track's volume */
+            int m0 = synth_fx(FXG_MASTER), v0, pg = APP.page;
+            APP.sel = 2;
+            v0 = synth_param(2, synth_engine(2) == ENG_VA ? VA_VOL : synth_engine(2) == ENG_KEYS ? KY_VOL : SP_VOL);
+            APP.page = PG_LOOP;
+            loupe_button(BTN_BT, 1);
+            loupe_encoder(0, -5);
+            run_ms(20);
+            CHECK(synth_fx(FXG_MASTER) < m0 && APP.pop_until && !strcmp(APP.pop_label, "MASTER VOLUME"),
+                  "SHIFT + knob 1 turns the master down (on the loop page too)");
+            loupe_encoder(1, -4);
+            loupe_button(BTN_BT, 0);
+            run_ms(20);
+            CHECK(synth_param(2, synth_engine(2) == ENG_VA ? VA_VOL : synth_engine(2) == ENG_KEYS ? KY_VOL : SP_VOL) < v0
+                  && !strcmp(APP.pop_label, "BASS VOLUME"), "SHIFT + knob 2 turns the selected track's volume down");
+            m0 = synth_fx(FXG_MASTER);
+            run_ms(2000);                            /* the settings written at rest */
+            synth_set_fx(FXG_MASTER, 127);
+            session_load(3);
+            CHECK(synth_fx(FXG_MASTER) == 127, "loading a session leaves the master volume as it is");
+            loupe_init();
+            run_ms(50);
+            CHECK(synth_fx(FXG_MASTER) == m0, "power-up: the master volume from the settings");
+            APP.page = (uint8_t)pg;
+        }
         shot("47_powerup_theme");
     }
 

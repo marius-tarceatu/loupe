@@ -579,8 +579,8 @@ static void global_page(void)
     cell_t c[8];
     char big[16];
     int i, k;
-    static const char *const names[7] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL",
-                                         "METRONOME AUTO-OFF", "CLOCK", "THEME"};
+    static const char *const names[8] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL",
+                                         "METRONOME AUTO-OFF", "CLOCK", "THEME", "TEMPO (FINE)"};
     static const char *const cq[3] = {"BEAT", "1/2 BAR", "BAR"};
     static const char *const cqs[3] = {"BEAT", "1/2", "BAR"};
     for (i = 0; i < 8; i++) {
@@ -603,9 +603,15 @@ static void global_page(void)
     scat(c[5].value, LP.clock_src == CLK_USB ? "USB" : LP.clock_src == CLK_TRS ? "TRS" : "INT");
     c[6].label = "THME";
     scat(c[6].value, THEME_NAME[APP.theme]);
-    k = APP.last_knob < 7 ? APP.last_knob : 0;
+    c[7].label = "FINE";
+    fmt_int(c[7].value, LP.bpm10 / 10);
+    {
+        char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
+        scat(c[7].value, d);
+    }
+    k = APP.last_knob < 8 ? APP.last_knob : 0;
     big[0] = 0;
-    if (k == 0) {
+    if (k == 0 || k == 7) {
         fmt_int(big, LP.bpm10 / 10);
         {
             char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
@@ -848,10 +854,10 @@ void ui_draw(void)
         footer_bar();
         if (LP.xport == XP_COUNTIN)
             countin();
-        if (APP.pop_until)
-            popup();
         break;
     }
+    if (APP.pop_until)                            /* (any page: SHIFT + knob 1 / 2, the volumes) */
+        popup();
     if (APP.toast_until)
         toast_box();
 }

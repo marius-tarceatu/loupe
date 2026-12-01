@@ -180,29 +180,30 @@ def hot_sections(obj, others):
     if ".text.synth_render" not in hot:
         raise SystemExit("hot_sections: synth_render's section not found in synth.o")
 
-    def calls(dump):                              # {section: {called section or symbol}} from objdump -r
-        out, sec = {}, None
+    def calls(dump):                              # {code section: {section or symbol it refers to}} (objdump -r;
+        out, sec = {}, None                       # every reference from code counts: a call or an address taken)
         for ln in dump.splitlines():
-            m = re.match(r"RELOCATION RECORDS FOR \[(\S+)\]", ln)
+            m = re.search(r"RELOCATION RECORDS FOR \[(\S+)\]", ln)
             if m:
-                sec = m.group(1)
+                sec = m.group(1) if m.group(1).startswith(".text") else None
                 continue
             p = ln.split()
-            if sec and len(p) >= 3 and re.search(r"JUMP|CALL|BRANCH", p[1]):
-                t = re.sub(r"[+-]0x[0-9a-f]+$", "", p[2])
+            if sec and len(p) >= 3 and re.fullmatch(r"[0-9a-fA-F]+", p[0]):
+                t = re.sub(r"[+-](0x)?[0-9a-fA-F]+$", "", p[-1])
                 out.setdefault(sec, set()).add(t if t.startswith(".text.") else ".text." + t)
         return out
     own = calls(tc("common/bin/objdump", "-r", obj))
-    ext = set().union(*calls(tc("common/bin/objdump", "-r", *others)).values())
-    hot -= ext
+    ext = set().union(set(), *calls(tc("common/bin/objdump", "-r", *others)).values())
+    if not own or not ext:
+        raise SystemExit("hot_sections: no relocations read from objdump -r")
+    hot -= ext - {".text.synth_render"}           # (synth_render: its address taken in app.c, never called)
     while True:
         cold_calls = set().union(set(), *(t for sct, t in own.items() if sct not in hot))
-        drop = hot & cold_calls
+        drop = (hot & cold_calls) - {".text.synth_render"}
         if not drop:
             break
         hot -= drop
-    if ".text.synth_render" not in hot:
-        raise SystemExit("hot_sections: synth_render is called directly from flash code")
+    print(f"hot_sections: {len(hot)} of {len(names)} synth.o functions into RAM")
     return sorted(hot), [n for n in names if n not in hot]
 
 
