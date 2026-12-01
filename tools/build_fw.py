@@ -414,9 +414,9 @@ def main():
                       re.finditer(r"^[0-9a-f]{8} .{6}F (\S+)\s+([0-9a-f]+) (\S+)$", syms, re.M)), reverse=True)
         hot = [(n, s) for n, s, sec in [(f[1], f[0], f[2]) for f in fns] if sec == ".ram_text"]
         lo, hi = symv_or0(syms, "_rt_hot"), symv_or0(syms, "_rt_end")
-        calls = sorted({m.group(1) for ln in rt.splitlines() if (mm := LINE.match(ln)) and lo <= int(mm.group(1), 16) < hi
+        calls = sorted({m.group(1).strip() for ln in rt.splitlines() if (mm := LINE.match(ln)) and lo <= int(mm.group(1), 16) < hi
                         for m in re.finditer(r"call -?\d+ <([^:>+]+)", mm.group(3))
-                        if not any(m.group(1) == h for h, _ in hot)})
+                        if not any(m.group(1).strip() == h for h, _ in hot)})
         notes.append(f"RAM hot code {hi - lo} B: {', '.join(f'{n} {s}' for n, s in hot if lo <= symv_or0(syms, n) < hi)}")
         notes.append(f"RAM hot code calls into flash: {', '.join(calls) or 'none'}")
         body = notes + errors + [f"{n} {s} {sec}" for n, s, sec in fns[:60]]

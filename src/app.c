@@ -1272,7 +1272,9 @@ void loupe_control(uint32_t now)
         APP.copy_pending = -1;
         APP.dirty = 1;
     }
-    if (APP.settings_at && now - APP.settings_at > 1500u && !recording()) {   /* at rest: written once */
+    if (APP.settings_at && now - APP.settings_at > 1500u && !recording() && LP.xport == XP_STOPPED) {
+        /* at rest, and with the loops stopped: written once (the sector's erase silences the sound ~20-50 ms;
+         * a master volume turned during a loop is saved when it stops) */
         settings_t st;
         st.theme = APP.theme;
         st.met_auto = LP.met_auto;
