@@ -42,9 +42,16 @@ static int32_t delay_samples(void)
     return lp_clamp(s, 16, DLY_LEN - 1);
 }
 
-/* the send in, the repeats added to wet */
-static void fx_delay(const int32_t *in, int32_t *wet)
+/* resting: a bus whose send and output have been exactly 0 long enough (the delay: its whole line; the reverb:
+ * its longest line and the diffusers, with room) holds only zeros, so it skips its work until a send arrives */
+#define DLY_REST (DLY_LEN / CTL + 2u)
+#define HL_REST ((743u + 131u + 307u) / HL_NC + 8u)
+static uint16_t dly_quiet, hl_quiet;
+
+/* the send in, the repeats added to wet; 1: something was in the line's tap or went into it */
+static int fx_delay(const int32_t *in, int32_t *wet)
 {
+    int32_t any = 0;
     int32_t want = delay_samples(), fb = fxg[FXG_FDBK] * 240, i;   /* feedback 0 .. 0.93 */
     if (!dly.dl)
         dly.dl = want;
@@ -66,11 +73,13 @@ static void fx_delay(const int32_t *in, int32_t *wet)
         v = dly.lp - dly.hp + dly.he;            /* the low cut, its step's remainder kept (no offset held) */
         dly.he = v & 63;
         dly.hp += v >> 6;
-        dly_buf[dly.w & (DLY_LEN - 1u)] =
-            (int16_t)clamp((clamp(in[i], -262143, 262143) >> 1) + mulq15(dly.lp - dly.hp, fb), -32768, 32767);
+        v = clamp((clamp(in[i], -262143, 262143) >> 1) + mulq15(dly.lp - dly.hp, fb), -32768, 32767);
+        dly_buf[dly.w & (DLY_LEN - 1u)] = (int16_t)v;
+        any |= v | x;
         dly.w++;
         wet[i] += x * 2;
     }
+    return any != 0;
 }
 
 /* -------------------------------------------------------------- reverb --- */
@@ -192,9 +201,10 @@ static inline void hall_end_lp(const int16_t *b, int16_t *y, uint32_t n, int32_t
     }
 
 #define HL_LFO ((uint32_t)(0.37 * CTL / FS * 4294967296.0))   /* the drift: 0.37 Hz (even lines), 0.74 Hz (odd) */
-/* a block of the send -> the mid added to out, the side into hl.sd */
-static void fx_reverb(const int32_t *rev_in, int32_t *out)
+/* a block of the send -> the mid added to out, the side into hl.sd; 1: something still rings */
+static int fx_reverb(const int32_t *rev_in, int32_t *out)
 {
+    int32_t any = 0;
     int16_t *b = hl_line, *a = hl_apb;
     uint32_t i, k, s, m, d;
     int32_t kd = HL_KD(127 - fxg[FXG_TONE]);
@@ -259,6 +269,8 @@ static void fx_reverb(const int32_t *rev_in, int32_t *out)
         hl.y[5][i] = (int16_t)clamp(2 * p4 + y5 - y0 + x, -32768, 32767);
         hl.y[6][i] = (int16_t)clamp(2 * p5 + y6 - y0 + x, -32768, 32767);
         hl.y[7][i] = (int16_t)clamp(2 * p6 + y7 - y0 - x, -32768, 32767);
+        any |= x | hl.l[i] | hl.r[i] | hl.y[0][i] | hl.y[1][i] | hl.y[2][i] | hl.y[3][i] | hl.y[4][i] | hl.y[5][i]
+               | hl.y[6][i] | hl.y[7][i];
     }
     b = hl_line;
     for (k = 0; k < HL_NL; k++) {                       /* back into the lines (and the mirror after a wrap) */
@@ -277,17 +289,19 @@ static void fx_reverb(const int32_t *rev_in, int32_t *out)
         sp = ss;
     }
     hl.m = mp, hl.s = sp;
+    return any || mp || sp;
 }
 
 /* -------------------------------------------------------------- master --- */
 /* COMP: one knob that drives the mix into a compressor: COMP raises the gain into it (up to x2.5, +8 dB) and its
  * ratio (2:1 .. 6:1) over a fixed threshold; the peak follower ~3 ms up, ~90 ms down (a block at a time), so it
  * breathes with the beat. What was quiet comes up, the hits are held: denser and louder. The gain glides across
- * the block. Then the click, then the limiter: a peak follower (a few samples up, ~150 ms down) that holds the
- * level under LIM_T, so a loud mix gets quieter instead of crushed by the soft clip after it. */
+ * the block. Then the click, then the limiter (it looks a block ahead) that holds the level under LIM_T, so a loud
+ * mix gets quieter instead of crushed by the soft clip after it. */
 #define COMP_THR 14000
 #define LIM_T 24000
-static int32_t comp_env, comp_g = 16384, comp_red, lim_env = LIM_T;   /* comp_red: its pull before make-up (the meter) */
+static int32_t comp_env, comp_g = 16384, comp_red;   /* comp_red: its pull before make-up (the meter) */
+static int32_t lim_l[CTL], lim_r[CTL], lim_pk, lim_g = 32768;   /* the limiter's block in hand, its peak, its gain (Q15) */
 static int32_t fx_wet_g;         /* the bypass's fade: 0 (bypassed) .. 32768, a step a block */
 
 static int32_t soft(int32_t x)
@@ -302,7 +316,7 @@ static int32_t soft(int32_t x)
 
 static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out)
 {
-    int32_t mq = 400 + fxg[FXG_MASTER] * 24, a = fxg[FXG_BYPASS] ? 0 : fxg[FXG_COMP], g0 = comp_g, g1 = 16384, i;
+    int32_t mq = 400 + fxg[FXG_MASTER] * 24, a = fxg[FXG_BYPASS] ? 0 : fxg[FXG_COMP], g0 = comp_g, g1 = 16384, i, opk = 0;
     for (i = 0; i < CTL; i++) {
         l[i] = (int32_t)(((int64_t)l[i] * mq) >> 12);
         r[i] = (int32_t)(((int64_t)r[i] * mq) >> 12);
@@ -333,20 +347,37 @@ static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out
         }
         x += click[i];
         y += click[i];
+        l[i] = x;
+        r[i] = y;
         m = x < 0 ? -x : x;
-        if ((y < 0 ? -y : y) > m)
-            m = y < 0 ? -y : y;
-        if (m > lim_env)
-            lim_env += (m - lim_env) >> 2;
-        else if (lim_env > LIM_T)
-            lim_env -= ((lim_env - LIM_T) >> 12) + 1;
-        if (lim_env > LIM_T) {
-            int32_t lg = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)lim_env);   /* (fits 32 bits) */
-            x = (int32_t)(((int64_t)x * lg) >> 15);
-            y = (int32_t)(((int64_t)y * lg) >> 15);
+        if (m > opk)
+            opk = m;
+        m = y < 0 ? -y : y;
+        if (m > opk)
+            opk = m;
+    }
+    {   /* the limiter, a block ahead: the block out now is the last one; its gain glides across it to what the
+         * louder of it and this one allow (both ends under the limit, so every sample between is), or recovers
+         * towards 1 (~90 ms). Nothing goes past LIM_T, the soft clip only guards; the cost: 32 samples (0.7 ms) */
+        int32_t big = opk > lim_pk ? opk : lim_pk, gt = 32768, gn, lg0 = lim_g;
+        if (big > LIM_T)
+            gt = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)big);   /* (fits 32 bits) */
+        gn = gt < lg0 ? gt : lg0 + ((gt - lg0) >> 7) + 1;
+        if (gn > gt)
+            gn = gt;
+        lim_g = gn;
+        for (i = 0; i < CTL; i++) {
+            int32_t g = lg0 + (((gn - lg0) * i) >> 5), x = lim_l[i], y = lim_r[i];
+            if (g != 32768) {
+                x = (int32_t)(((int64_t)x * g) >> 15);
+                y = (int32_t)(((int64_t)y * g) >> 15);
+            }
+            out[2 * i] = (int16_t)lp_clamp(soft(x), -32768, 32767);
+            out[2 * i + 1] = (int16_t)lp_clamp(soft(y), -32768, 32767);
+            lim_l[i] = l[i];
+            lim_r[i] = r[i];
         }
-        out[2 * i] = (int16_t)lp_clamp(soft(x), -32768, 32767);
-        out[2 * i + 1] = (int16_t)lp_clamp(soft(y), -32768, 32767);
+        lim_pk = opk;
     }
     comp_g = g1;
 }
@@ -367,8 +398,26 @@ static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
             dly_in[i] = (int32_t)(((int64_t)dly_in[i] * g) >> 15);
         }
     lp_memset(wet, 0, sizeof wet);
-    fx_delay(dly_in, wet);
-    fx_reverb(rev_in, wet);
+    {
+        int32_t din = 0, rin = 0;
+        for (i = 0; i < CTL; i++) {
+            din |= dly_in[i];
+            rin |= rev_in[i];
+        }
+        if (din || dly_quiet < DLY_REST) {
+            if (fx_delay(dly_in, wet))
+                dly_quiet = 0;
+            else
+                dly_quiet++;
+        }
+        if (rin || hl_quiet < HL_REST) {
+            if (fx_reverb(rev_in, wet))
+                hl_quiet = 0;
+            else
+                hl_quiet++;
+        } else
+            lp_memset(hl.sd, 0, sizeof hl.sd);
+    }
     for (i = 0; i < CTL; i++) {
         int32_t sd = hl.sd[i];
         if (w0 != 32768 || w1 != 32768) {
@@ -390,8 +439,12 @@ static void fx_reset(void)
     lp_memset(&hl, 0, sizeof hl);
     comp_env = comp_red = 0;
     comp_g = 16384;
-    lim_env = LIM_T;
+    lp_memset(lim_l, 0, sizeof lim_l);
+    lp_memset(lim_r, 0, sizeof lim_r);
+    lim_pk = 0;
+    lim_g = 32768;
     fx_wet_g = fxg[FXG_BYPASS] ? 0 : 32768;
+    dly_quiet = hl_quiet = 0;
 }
 
 void synth_set_fx(int k, int v)

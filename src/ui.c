@@ -623,12 +623,20 @@ static void global_page(void)
             scat(big, "%");
     }
     {
-        char right[12] = "LOUPE";
+        char right[20] = "LOUPE";
         if (APP.load) {                           /* (the keyboard: the audio's CPU share) */
             right[0] = 0;
             scat(right, "CPU ");
             fmt_int(right + 4, APP.load);
             scat(right, "%");
+        }
+        if (APP.usb_khz) {                        /* a computer is recording the USB audio */
+            char k[8];
+            fmt_int(k, APP.usb_khz);
+            if (!APP.load)
+                right[0] = 0;
+            scat(right, APP.load ? " USB" : "USB ");
+            scat(right, k);
         }
         knob_page("GLOBAL", right, c, names[k], big, c[k].frac, 0, 0, 0, 0);
     }

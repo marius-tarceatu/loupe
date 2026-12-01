@@ -31,6 +31,8 @@
 #define FELUCCA_CDC 0
 #define FELUCCA_UAC 1
 #define FELUCCA_UAC_TONE 0
+#define FELUCCA_USB_PID 0x0003   /* (pid.codes test id, as Skiff's 0x0001) its own: a computer that met Skiff or Felucca
+                                  * on 0x0001 kept their name ("Felucca") for the device; Loupe's comes up fresh */
 #define FELUCCA_UART 0           /* the SMK's TRS jack is MIDI OUT (smk_uart_tx.h): no MIDI IN */
 #define FELUCCA_CPU2 0           /* one core */
 #define FM1_CPU1_USED 0
@@ -847,6 +849,12 @@ static void loupe_main(void)
         if (fm1_ms - load_at >= 500u) {                 /* the CPU readout (GLOBE page) */
             load_at = fm1_ms;
             loupe_set_load((int)((audio_load_q8 * 100u + 128u) >> 8) + 1);
+            {   /* the USB audio: a computer reading it (packets taken since the last look) at its rate */
+                static uint32_t pk0;
+                uint32_t pk = uac.pkts;
+                loupe_set_usb_audio(usb.config && uac.alt && uac.flowing && pk != pk0 ? (uac.r48 ? 48 : 44) : 0);
+                pk0 = pk;
+            }
         }
         leds_poll();
         if (lcd_idle()) {

@@ -22,6 +22,8 @@ typedef struct {
     int32_t mod;                 /* mod wheel 0..127: more of the VA's LFO */
     int32_t peak;
     uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
+    uint8_t qeng;                /* the engine the quiet count is for */
+    uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
 } part_t;
 
 static part_t part[NPART];
@@ -400,6 +402,29 @@ void out_click(int accent)
 }
 
 
+/* a part with no voice whose output has been exactly 0 for PART_REST blocks sleeps until a voice starts: its
+ * DC blockers, the KEYS chorus's line (512 samples) and a kit's bus have settled to 0 by then, so skipping it
+ * changes nothing that is heard (what an idle part cost: ~a third of the CPU with nothing playing) */
+#define PART_REST 32
+static int part_has_voice(int p)
+{
+    int k;
+    if (part[p].eng == ENG_VA) {
+        const va_part_t *vp = va_of(p);
+        for (k = 0; k < NVOICE; k++)
+            if (vp->v[k].active)
+                return 1;
+    } else if (part[p].eng == ENG_KEYS) {
+        return keys_voices(p) != 0;
+    } else {
+        const dpart_t *d = &dpart[p];
+        for (k = 0; k < NSLOT; k++)
+            if (d->L[k].v.live || d->L[k].v.trig)
+                return 1;
+    }
+    return 0;
+}
+
 void synth_render(int16_t *lr, int frames)
 {
     int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
@@ -419,6 +444,17 @@ void synth_render(int16_t *lr, int frames)
                 pt->peak = 0;
                 continue;
             }
+            if (pt->qeng != pt->eng) {
+                pt->qeng = pt->eng;
+                pt->quiet = 0;
+            }
+            if (!part_has_voice(p)) {
+                if (pt->quiet >= PART_REST) {        /* asleep */
+                    pt->peak = 0;
+                    continue;
+                }
+            } else
+                pt->quiet = 0;
             lp_memset(bl, 0, sizeof bl);
             lp_memset(br, 0, sizeof br);
             if (pt->eng == ENG_VA)
@@ -432,6 +468,21 @@ void synth_render(int16_t *lr, int frames)
             g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
             if (pt->mute_live)
                 g = 0;
+            {
+                int32_t any = 0;
+                for (i = 0; i < LP_BLOCK; i++)
+                    any |= bl[i] | br[i] | (dr ? rv[i] : 0);
+                if (any)
+                    pt->quiet = 0;
+                else if (pt->quiet < PART_REST)
+                    pt->quiet++;
+                if (!any) {                          /* nothing to mix */
+                    pt->peak = pt->peak - (pt->peak >> 4) - 1;
+                    if (pt->peak < 0)
+                        pt->peak = 0;
+                    continue;
+                }
+            }
             for (i = 0; i < LP_BLOCK; i++) {
                 int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
                 int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r, m = (l >> 1) + (r >> 1);

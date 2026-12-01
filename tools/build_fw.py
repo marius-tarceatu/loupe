@@ -46,6 +46,11 @@ LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 LDR_MAX = 0xBEF00 - 0xBD000         # the stock app's staging for a loader (Skiff's build.py)
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
+# the sound's code that runs every block, moved out of the XIP cache into RAM (app.ld's .ram_hot, RAMTEXT): the
+# render and what it calls in synth.o; the rest of synth.o (notes, parameters, pages) stays in flash
+HOT_FN = re.compile(r"synth_render|synth_send|(va|keys|drum|fx|hall|fm6|dv|tsvf|adsr|osc|blep|noise|soft|sine|"
+                    r"mulq|clamp|cents|pitch|half_life|sh_tz|exp2)\w*")
+COLD_FN = re.compile(r".*(load|preset|note|reset|init|set_|copy|all_off|choke|voices|name|page|param).*")
 CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 SDK_SHA256 = {                      # AC79NN_SDK_V1.2.1_2023-12-13 (the version Skiff tested)
@@ -164,6 +169,18 @@ def write_smk_ldr(ota):
 
 # ---- the app
 
+def hot_into_ram(obj):
+    """synth.o's per-block functions (HOT_FN, their own -ffunction-sections sections) renamed into .ram_hot"""
+    hdr = tc("common/bin/objdump", "-h", "-w", obj)
+    names = re.findall(r"^\s*\d+\s+\.text\.(\S+)\s", hdr, re.M)
+    hot = [n for n in names if HOT_FN.fullmatch(n.split(".")[0]) and not COLD_FN.fullmatch(n.split(".")[0])]
+    if "synth_render" not in hot:
+        raise SystemExit("hot_into_ram: synth_render's section not found in synth.o")
+    ren = [a for n in hot for a in ("--rename-section", f".text.{n}=.ram_hot.{n},alloc,load,readonly,code")]
+    tc("common/bin/objcopy", *ren, obj)
+    return hot
+
+
 def build_app(defs, product, version):
     inc = [f"-I{(SK / 'hal').relative_to(SRC)}", f"-I{(SK / 'src').relative_to(SRC)}", "-Isrc",
            f"-I{GEN.relative_to(SRC)}"]
@@ -174,6 +191,7 @@ def build_app(defs, product, version):
            ("cc", "-c", SK / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
            ("cc", *flags, "-c", FW / "loupe_fw.c", "-o", OUT / "loupe_fw.o"),
            *[("cc", *flags, "-c", SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])
+    hot_into_ram(OUT / "synth.o")
     txt = (SK / "app.ld").read_text()
     if txt.count("LENGTH = 0x8DFBC") != 1:
         raise SystemExit("app.ld: the XIP LENGTH line was not found")
@@ -208,6 +226,11 @@ def build_app(defs, product, version):
     img += b"\xff" * (-len(img) % 4)
     (OUT / "loupe.bin").write_bytes(img)
     return bytes(img), syms, dis, rt
+
+
+def symv_or0(syms, name):
+    m = re.search(r"^([0-9a-f]+) .*\s" + re.escape(name) + r"$", syms, re.M)
+    return int(m.group(1), 16) if m else 0
 
 
 def check(img, syms, dis, rt):
@@ -337,6 +360,13 @@ def main():
     if os.environ.get("GITHUB_ACTIONS"):          # one annotation: the sizes, readable without the log
         fns = sorted(((int(m.group(2), 16), m.group(3), m.group(1)) for m in
                       re.finditer(r"^[0-9a-f]{8} .{6}F (\S+)\s+([0-9a-f]+) (\S+)$", syms, re.M)), reverse=True)
+        hot = [(n, s) for n, s, sec in [(f[1], f[0], f[2]) for f in fns] if sec == ".ram_text"]
+        lo, hi = symv_or0(syms, "_rt_hot"), symv_or0(syms, "_rt_end")
+        calls = sorted({m.group(1) for ln in rt.splitlines() if (mm := LINE.match(ln)) and lo <= int(mm.group(1), 16) < hi
+                        for m in re.finditer(r"call -?\d+ <([^:>+]+)", mm.group(3))
+                        if not any(m.group(1) == h for h, _ in hot)})
+        notes.append(f"RAM hot code {hi - lo} B: {', '.join(f'{n} {s}' for n, s in hot if lo <= symv_or0(syms, n) < hi)}")
+        notes.append(f"RAM hot code calls into flash: {', '.join(calls) or 'none'}")
         body = notes + errors + [f"{n} {s} {sec}" for n, s, sec in fns[:60]]
         print(f"::notice title=sizes {stem}::" + "%0A".join(body))
     if errors:

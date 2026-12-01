@@ -267,6 +267,13 @@ void loupe_set_load(int pct)
     APP.load = (uint8_t)lp_clamp(pct, 0, 100);
 }
 
+void loupe_set_usb_audio(int khz)
+{
+    if (APP.usb_khz != (uint8_t)khz && APP.page == PG_GLOBAL)
+        APP.dirty = 1;
+    APP.usb_khz = (uint8_t)lp_clamp(khz, 0, 99);
+}
+
 void loupe_audio_rt(int port, int byte)
 {
     if (!susp_req && (byte == 0xF8 || byte == 0xFA || byte == 0xFB || byte == 0xFC))
