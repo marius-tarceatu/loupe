@@ -195,7 +195,10 @@ def hot_sections(obj, others):
         return out
     d_own = tc("common/bin/objdump", "-r", obj)
     own = calls(d_own)
-    ext = set().union(set(), *calls(tc("common/bin/objdump", "-r", *others)).values())
+    d_ext = tc("common/bin/objdump", "-r", *others)
+    ext = set().union(set(), *calls(d_ext).values())
+    print("hot_sections debug:", [ln for ln in d_ext.splitlines() if "synth_send" in ln or "RECORDS" in ln][:12],
+          d_own.splitlines()[:12], sorted(ext)[:20])
     if not own or not ext:
         raise SystemExit("hot_sections: no relocations read from objdump -r:\n" + "\n".join(d_own.splitlines()[:30]))
     hot -= ext - {".text.synth_render"}           # (synth_render: its address taken in app.c, never called)
