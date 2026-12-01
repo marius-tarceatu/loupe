@@ -183,41 +183,48 @@ def hot_sections(mapfile, dis):
     def sec_at(a):
         i = bisect.bisect_right(starts, a) - 1
         return (secs[i][2], secs[i][3]) if i >= 0 and a < secs[i][0] + secs[i][1] else None
-    refs = {}
+    calls = {}                                    # section -> the sections it calls (an address loaded is no call)
     for ln in dis.splitlines():
         mm = LINE.match(ln)
         if not mm:
             continue
         src = sec_at(int(mm.group(1), 16))
-        if not src:
-            continue
-        for v in re.findall(r": ([0-9a-f]+) >|= (-?\d+) <", mm.group(3)):
-            dst = sec_at(int(v[0], 16) if v[0] else int(v[1]) & 0xFFFFFFFF)
+        for v in re.findall(r": ([0-9a-f]+) >", mm.group(3)) if src else ():
+            dst = sec_at(int(v, 16))
             if dst and dst != src:
-                refs.setdefault(src, set()).add(dst)
-    synth = {(n, o) for _, _, n, o in secs if o.endswith("synth.o")}
+                calls.setdefault(src, set()).add(dst)
+    allsec = {(n, o) for _, _, n, o in secs}
+    synth = {(n, o) for n, o in allsec if o.endswith("synth.o")}
     render = (".text.synth_render", next((o for n, o in synth if n == ".text.synth_render"), ""))
-    hot = {(n, o) for n, o in synth if n.startswith(".text.") and HOT_FN.fullmatch(n[6:].split(".")[0])
-           and not COLD_FN.fullmatch(n[6:].split(".")[0])}
-    if render not in hot or not refs:
-        raise SystemExit("hot_sections: synth_render's section, or the code's references, not found")
-    while True:
-        drop = set().union(set(), *(d for sct, d in refs.items() if sct not in hot)) & hot - {render}
-        if not drop:
-            break
+    if render not in synth or not calls:
+        raise SystemExit("hot_sections: synth_render's section, or the code's calls, not found")
+    hot = {render}
+    while True:                                   # what the render calls (any object), less what flash code calls
+        grow = set().union(set(), *(calls.get(h, ()) for h in hot)) - hot
+        hot |= grow
+        drop = set().union(set(), *(d for sct, d in calls.items() if sct not in hot)) & hot - {render}
         hot -= drop
-    print(f"hot_sections: {len(hot)} of {len(synth)} synth.o functions into RAM")
-    return [n for n, o in sorted(synth) if (n, o) not in hot]
+        if not grow - drop:
+            break
+    out = sorted({d[0][6:] for h in hot for d in calls.get(h, ()) if d not in hot})
+    print(f"hot_sections: {len(hot)} functions into RAM ({len(hot & synth)} of synth.o's {len(synth)})")
+    if out:                                       # called from RAM and from flash: neither place reaches both
+        raise SystemExit("hot_sections: the render calls functions that flash code calls too (give the render its "
+                         "own, or call them through a pointer): " + ", ".join(out))
+    return [(n, o) for n, o in sorted(allsec) if (n, o) not in hot]
 
 
 def ld_hot(txt, cold):
-    """app.ld: synth.o's cold sections stay in .text (XIP), the rest of its code goes to .ram_hot (RAM); the
-    toolchain's objcopy cannot rename sections, the linker script places them"""
+    """app.ld: every code section but the hot ones stays in .text (XIP) by name, the hot ones go to .ram_hot (RAM);
+    the toolchain's objcopy cannot rename sections, the linker script places them"""
     keep = "*(.text*)"
     if txt.count(keep) != 1 or txt.count("KEEP(*(.ram_hot*))") != 1:
         raise SystemExit("app.ld: the .text or .ram_hot line was not found")
-    txt = txt.replace(keep, "*(EXCLUDE_FILE(*synth.o) .text*) *synth.o(.text " + " ".join(cold) + ")")
-    return txt.replace("KEEP(*(.ram_hot*))", "KEEP(*(.ram_hot*)) *synth.o(.text*)")
+    by = {}
+    for n, o in cold:                             # per object: a static's name may be in several
+        by.setdefault(Path(o).name, []).append(n)
+    txt = txt.replace(keep, "*(.text) " + " ".join(f"*{o}(" + " ".join(ns) + ")" for o, ns in sorted(by.items())))
+    return txt.replace("KEEP(*(.ram_hot*))", "KEEP(*(.ram_hot*)) *(.text*)")
 
 
 def build_app(defs, product, version):
