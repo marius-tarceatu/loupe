@@ -22,11 +22,15 @@ Written for Windows. Allow about an hour the first time.
 
 - The keyboard on **M-VAVE's firmware V016** (yours is).
 - A **USB-C data cable** (some cables only charge) and a USB port on the computer itself, not a hub.
-- **Python 3** from [python.org](https://www.python.org/downloads/). In its installer, tick **Add python.exe to
-  PATH**. Then in a terminal (Start, type `cmd`, Enter):
+- **Python 3.12** from [python.org](https://www.python.org/downloads/) (python-rtmidi has ready-made Windows
+  packages only up to 3.12). If python.org gives you the **Python install manager**, decline the latest version it
+  offers and run `py install 3.12` instead; with the classic installer, tick **Add python.exe to PATH**. Then in a
+  terminal (Start, type `cmd`, Enter):
   ```
   py -m pip install mido python-rtmidi
   ```
+  If you have more than one Python, type `py -V:3.12` everywhere this guide says `py`. A pip warning about scripts
+  not on PATH, or about a newer pip, doesn't matter.
 - **Loupe**: on [github.com/marius-tarceatu/loupe](https://github.com/marius-tarceatu/loupe), **Code > Download ZIP**,
   and unpack it, for example to `C:\loupe`. The installer is `C:\loupe\firmware\skiff\tools\fm1_install.py`.
 - **The package**: on the repository's **Actions** tab, open the newest **build** run on `main` with a green tick;
@@ -51,8 +55,10 @@ With the keyboard on and plugged in:
 py firmware\skiff\tools\fm1_install.py --info
 ```
 
-It should print the keyboard's identity, something like `SMK-37 Elite_016`. If it says it found nothing: another
-cable, another port, and close any program that uses the keyboard's MIDI (a DAW, M-VAVE's editor).
+It should print the keyboard's identity, something like `1. SMK-37 Elite_016  [running]`. If Python says
+"can't open file", the terminal isn't in the Loupe folder: `cd` there first (or, in Explorer, open the folder, type
+`cmd` in the address bar and press Enter). If it says it found nothing: another cable, another port, and close any
+program that uses the keyboard's MIDI (a DAW, M-VAVE's editor).
 
 ## 3. Back up the flash
 
@@ -60,18 +66,23 @@ cable, another port, and close any program that uses the keyboard's MIDI (a DAW,
    ```
    py firmware\skiff\tools\fm1_install.py --uboot loupe-smk37-elite.fwsc
    ```
-   The keyboard starts the update loader without writing anything, then switches to the boot mode: Windows sees a USB
-   disk named **WL82 UBOOT1.00**. **If Windows offers to format it, click Cancel.** (Never format it.)
-2. Find its disk number: Start, type `Disk Management`, open **Create and format hard disk partitions**. Find the
-   small disk that appeared (about 1 MB or "No Media"; the name shows in its Properties): note its number,
-   **Disk N**.
+   The keyboard starts the update loader without writing anything, then switches to the boot mode: Windows sees a new
+   USB drive with no name (it has no file system; its hardware name, **WL82 UBOOT1.00**, shows only in its
+   Properties). **If Windows offers to format it, click Cancel.** (Never format it.)
+2. Find its drive letter: right-click the Start button, **Disk Management**. At the bottom, the keyboard is the new
+   disk that says **Removable (X:)** and **No Media**: note the letter **X**. (Right-click the grey "Disk" box,
+   **Properties**: the name has UBOOT in it.)
 3. Open a terminal **as administrator** (Start, type `cmd`, right-click **Command Prompt**, **Run as administrator**)
-   and read the flash twice (put your number in place of `N`):
+   and read the flash twice (put your letter in place of `X`):
    ```
    cd C:\jl-uboot-tool
-   py jluboottool.py --device \\.\PhysicalDriveN "read 0 0x100000 smk37-backup-1.bin"
-   py jluboottool.py --device \\.\PhysicalDriveN "read 0 0x100000 smk37-backup-2.bin"
+   py jluboottool.py --device \\.\X: "read 0 0x100000 smk37-backup-1.bin"
+   py jluboottool.py --device \\.\X: "read 0 0x100000 smk37-backup-2.bin"
    ```
+   Each one prints `ok (WL82 UBOOT1.00 ...)`, the chip (WL82, AC791N series) and a Reading bar up to 1.00M. (The
+   tool puts its loader in the chip's memory to read; nothing is written to the flash.) If it only prints dots after
+   "Waiting for", Windows won't let it open the drive: Ctrl+C, and check the letter and that the window's title
+   starts with **Administrator:**. If it stops with "not a JieLi chip", the letter is another drive's.
 4. Check them:
    ```
    fc /b smk37-backup-1.bin smk37-backup-2.bin
@@ -144,12 +155,12 @@ firmware may start with its factory settings.
 - **LOUPE CRASHED** with two numbers: a crash; it restarts by itself after 4 seconds. Please photograph the numbers.
 - **UPDATE MODE on the screen, or a MIDI device called "Felucca Update":** an install was cut off. Run the install
   command again: it finishes the write.
-- **A USB disk WL82 UBOOT1.00:** the chip's boot mode. Switch the keyboard off and on. If it comes back to boot mode
-  every time, write M-VAVE's firmware back from your backup (administrator terminal, in `C:\jl-uboot-tool`, with
-  your disk number):
+- **A nameless USB drive (WL82 UBOOT1.00 in its Properties):** the chip's boot mode. Switch the keyboard off and
+  on. If it comes back to boot mode every time, write M-VAVE's firmware back from your backup (administrator
+  terminal, in `C:\jl-uboot-tool`, with the drive's letter from Disk Management, as in step 3):
   ```
   py -c "d=open('smk37-backup-1.bin','rb').read(); open('app-area.bin','wb').write(d[0x4000:0x9D000])"
-  py jluboottool.py --device \\.\PhysicalDriveN "write 0x4000 app-area.bin"
+  py jluboottool.py --device \\.\X: "write 0x4000 app-area.bin"
   ```
   then switch off and on. Never write anything else to the flash, and never write the backup's first 16 KB
   (0x0..0x3FFF) or the calibration area, unless we have talked about it first.
