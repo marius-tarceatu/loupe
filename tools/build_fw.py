@@ -171,7 +171,7 @@ def write_smk_ldr(ota):
 
 def hot_into_ram(obj):
     """synth.o's per-block functions (HOT_FN, their own -ffunction-sections sections) renamed into .ram_hot"""
-    hdr = tc("common/bin/objdump", "-h", "-w", obj)
+    hdr = tc("common/bin/objdump", "-h", obj)
     names = re.findall(r"^\s*\d+\s+\.text\.(\S+)\s", hdr, re.M)
     hot = [n for n in names if HOT_FN.fullmatch(n.split(".")[0]) and not COLD_FN.fullmatch(n.split(".")[0])]
     if "synth_render" not in hot:
