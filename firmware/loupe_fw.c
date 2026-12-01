@@ -64,6 +64,22 @@
 static struct { uint32_t magic, failed, pending, safe; } bootguard __attribute__((section(".noinit")));
 static uint8_t safe_mode;
 
+/* the boot trail, in RAM the boot ROM's mode keeps (read with jl-uboot-tool's memread 0x1c7c000 0x4000): how far each
+ * start got, from the first line of fm1_cstart on. Not static, and volatile: nothing may fold or reorder it */
+#define TRAIL_MAGIC 0x3152544Cu                        /* "LTR1" */
+volatile struct { uint32_t magic, boots, step, max_step, mask_lo, mask_hi, fault_pc, fault_vec; }
+    loupe_trail __attribute__((section(".noinit")));
+#define TRAIL(n) do {                                                                       \
+        uint32_t trail_n_ = (n);                                                            \
+        loupe_trail.step = trail_n_;                                                        \
+        if (trail_n_ > loupe_trail.max_step)                                                \
+            loupe_trail.max_step = trail_n_;                                                \
+        if (trail_n_ < 32u)                                                                 \
+            loupe_trail.mask_lo |= 1u << trail_n_;                                          \
+        else                                                                                \
+            loupe_trail.mask_hi |= 1u << (trail_n_ & 31u);                                  \
+    } while (0)
+
 /* the I2S buffer: two halves of HALF_FRAMES stereo 24-bit words (storage_hw.c silences it before an erase) */
 #define HALF_WORDS (HALF_FRAMES * 2u)
 static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
@@ -292,9 +308,9 @@ static void diag_begin(uint32_t p3, uint32_t src)
     pt_text(6, 204, 2, boot_c1 ? 0xF800u : PT_INK, boot_c1 ? "CORE 2 WAS ON" : "CORE 2 OFF");
     lcd_sync();
 }
-#define DIAG(step, what) diag_show((step), (what))
+#define DIAG(step, what) do { TRAIL(20u + (step)); diag_show((step), (what)); } while (0)
 #else
-#define DIAG(step, what) ((void)(diag_step = (uint8_t)(step)))   /* (no drawing: the crash report says the step) */
+#define DIAG(step, what) do { TRAIL(20u + (step)); diag_step = (uint8_t)(step); } while (0)   /* (no drawing) */
 #endif
 
 /* ---------------------------------------------------------------- the crash --- */
@@ -304,13 +320,18 @@ static void diag_begin(uint32_t p3, uint32_t src)
 static void fm1_fault(const fm1_crash_t *c)
 {
     uint32_t t0, i, wait_ms = LOUPE_DIAG ? 20000u : 5000u;
+    loupe_trail.fault_pc = c->pc;
+    loupe_trail.fault_vec = c->vec;
+    TRAIL(60u);
     fm1_audio_stop();
+    TRAIL(61u);
     if (!lcd_up) {
         lcd_init();
         lcd_up = 1;
     } else {
         lcd_wake_now();
     }
+    TRAIL(62u);
     lcd_fill(0, 0, 240, 240, PT_CRASH_BG);
     pt_text(6, 6, 2, PT_INK, "LOUPE CRASHED");
     pt_hex(30, boot_c1 ? "STEP C2" : "STEP", diag_step);
@@ -836,14 +857,26 @@ void fm1_cstart(void)
     extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
     extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[], _ramx_start[], _ramx_end[];
     uint32_t *s, *d, p3, src, wdt, safe = 0, c1;
+    if (loupe_trail.magic != TRAIL_MAGIC) {             /* (a power-on: a new trail) */
+        loupe_trail.magic = TRAIL_MAGIC;
+        loupe_trail.boots = loupe_trail.max_step = loupe_trail.mask_lo = loupe_trail.mask_hi = 0;
+        loupe_trail.fault_pc = loupe_trail.fault_vec = 0;
+    }
+    loupe_trail.boots++;
+    TRAIL(1u);
     c1 = (uint32_t)fm1_cpu1_enabled();                 /* the second core, as the boot stage left it */
+    TRAIL(2u);
     fm1_cpu1_halt();                                    /* held before the RAM it may read is cleared (Skiff) */
+    TRAIL(3u);
     fm1_time_init();
+    TRAIL(4u);
     fm1_reset_reason();
+    TRAIL(5u);
     p3 = fm1_boot.p3_rst;
     src = fm1_boot.rst_src;
     wdt = fm1_boot.wdt_con;
     fm1_wdt_arm(0x0D);                                  /* 8 s */
+    TRAIL(6u);
     if (bootguard.magic != BOOTGUARD_MAGIC) {
         bootguard.magic = BOOTGUARD_MAGIC;
         bootguard.failed = bootguard.pending = bootguard.safe = 0;
@@ -861,22 +894,31 @@ void fm1_cstart(void)
         bootguard.safe++;
         safe = 1;
     }
+    TRAIL(7u);
     fm1_irq_init();
+    TRAIL(8u);
     for (d = _bss_start; d < _bss_end; d++)
         *d = 0;
+    TRAIL(9u);
     for (d = _pool_start; d < _pool_end; d++)
         *d = 0;
+    TRAIL(10u);
     for (d = _ramx_start; d < _ramx_end; d++)
         *d = 0;
+    TRAIL(11u);
     for (s = _data_load, d = _data_start; d < _data_end; s++, d++)
         *d = *s;
+    TRAIL(12u);
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
         *d = *s;                                        /* the flash driver's code that runs from RAM */
+    TRAIL(13u);
     safe_mode = (uint8_t)safe;                          /* (after the RAM is set up: it is in .bss) */
     boot_c1 = (uint8_t)c1;
     fm1_mailbox_clear();
+    TRAIL(14u);
 #if LOUPE_DIAG
     diag_begin(p3, src);                                /* the screen first: each step below shows before it runs */
+    TRAIL(15u);
 #endif
     DIAG(1, safe ? "GUARDS - SAFE MODE NEXT" : "GUARDS");
     fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
