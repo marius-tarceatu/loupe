@@ -189,7 +189,9 @@ def hot_sections(mapfile, dis):
         if not mm:
             continue
         src = sec_at(int(mm.group(1), 16))
-        for v in re.findall(r": ([0-9a-f]+) >", mm.group(3)) if src else ():
+        if not src or re.match(r"\s*\[?\w+\]?\s*=\s", mm.group(3)):   # (r1 = <f: addr>: an address loaded)
+            continue
+        for v in re.findall(r": ([0-9a-f]+) >", mm.group(3)):
             dst = sec_at(int(v, 16))
             if dst and dst != src:
                 calls.setdefault(src, set()).add(dst)
