@@ -1,5 +1,11 @@
 # Loupe on the keyboard: back up, install, test, go back
 
+> **Don't install hardware build 1 on an SMK-37 Elite.** On the first Elite it was tried on (V016, 2026-12-01) the
+> write went through and checked out, but the keyboard's boot stage never started Loupe: the screen stayed dark and the
+> chip went to its boot mode after a minute. Restoring the backup (section 7) brought M-VAVE's firmware back, exactly
+> as it was. The Elite's boot stage is not the one Skiff was proven on (the SMK-37 Pro's); the next build will be made
+> for it. Steps 1 to 3 (and the backup) are safe and still worth doing.
+
 This is for **hardware build 1**, the first Loupe that runs on an SMK-37. It has never run on a keyboard yet. The
 parts that talk to the hardware (screen, keys, pads, sound, USB, the flash, the update path) are Skiff's, which runs
 on an SMK-37 Pro; the Elite is the same keyboard under another name, but nobody has run these on an Elite before. So
@@ -156,14 +162,18 @@ firmware may start with its factory settings.
 - **UPDATE MODE on the screen, or a MIDI device called "Felucca Update":** an install was cut off. Run the install
   command again: it finishes the write.
 - **A nameless USB drive (WL82 UBOOT1.00 in its Properties):** the chip's boot mode. Switch the keyboard off and
-  on. If it comes back to boot mode every time, write M-VAVE's firmware back from your backup (administrator
-  terminal, in `C:\jl-uboot-tool`, with the drive's letter from Disk Management, as in step 3):
+  on. If it comes back to boot mode every time, put the flash back as it was in your backup (administrator terminal,
+  in `C:\jl-uboot-tool`, with the drive's letter from Disk Management, as in step 3). This writes the firmware area
+  and M-VAVE's settings area, 0x4000 up to just before the calibration (0xC0000), then reads everything back:
   ```
-  py -c "d=open('smk37-backup-1.bin','rb').read(); open('app-area.bin','wb').write(d[0x4000:0x9D000])"
-  py jluboottool.py --device \\.\X: "write 0x4000 app-area.bin"
+  py -c "d=open('smk37-backup-1.bin','rb').read(); open('restore.bin','wb').write(d[0x4000:0xC0000])"
+  py jluboottool.py --device \\.\X: "write 0x4000 restore.bin"
+  py jluboottool.py --device \\.\X: "read 0 0x100000 smk37-restored.bin"
+  fc /b smk37-backup-1.bin smk37-restored.bin
   ```
-  then switch off and on. Never write anything else to the flash, and never write the backup's first 16 KB
-  (0x0..0x3FFF) or the calibration area, unless we have talked about it first.
+  `fc` must say **no differences encountered**; then switch off and on: M-VAVE's firmware starts as before (done on
+  an Elite on 2026-12-01). Never write anything else to the flash, and never write the backup's first 16 KB
+  (0x0..0x3FFF) or anything from 0xC0000 up (the calibration), unless we have talked about it first.
 - **Nothing at all on the computer:** another USB data cable, another port, a restart of the computer.
 
 ## 8. What to send me
