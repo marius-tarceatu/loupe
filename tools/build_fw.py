@@ -334,6 +334,11 @@ def main():
         print("  ok   ", n)
     for e in errors:
         print("  FAIL ", e)
+    if os.environ.get("GITHUB_ACTIONS"):          # one annotation: the sizes, readable without the log
+        fns = sorted(((int(m.group(2), 16), m.group(3), m.group(1)) for m in
+                      re.finditer(r"^[0-9a-f]{8} .{6}F (\S+)\s+([0-9a-f]+) (\S+)$", syms, re.M)), reverse=True)
+        body = notes + errors + [f"{n} {s} {sec}" for n, s, sec in fns[:60]]
+        print(f"::notice title=sizes {stem}::" + "%0A".join(body))
     if errors:
         raise SystemExit("build_fw: checks failed")
     flash = fm1pkg_make.flash_image(img, fm1pkg_make.KEY)
