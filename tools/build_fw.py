@@ -198,7 +198,9 @@ def build_app(defs, product, version):
            ("cc", "-c", SK / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
            ("cc", "-c", SK / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
            ("cc", *flags, "-c", FW / "loupe_fw.c", "-o", OUT / "loupe_fw.o"),
-           *[("cc", *flags, "-c", SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])
+           *[("cc", *flags, *(["-fno-optimize-sibling-calls"] if c in ("app", "synth") else []), "-c",
+              SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])   # (a tail call is a jump: +-4 MiB, not
+                                                                              # the XIP <-> RAM code distance; calls reach)
     _, cold = hot_sections(OUT / "synth.o")
     txt = ld_hot((SK / "app.ld").read_text(), cold)
     if txt.count("LENGTH = 0x8DFBC") != 1:
