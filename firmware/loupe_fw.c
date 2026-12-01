@@ -629,7 +629,7 @@ static void safe_loop(void)
 
 static void loupe_main(void)
 {
-    uint32_t f = irq_save();
+    uint32_t f = irq_save(), load_at = 0;
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());     /* the SMK-37's part: else no storage, no updates here */
     irq_restore(f);
     if (flash_ok) {
@@ -676,6 +676,10 @@ static void loupe_main(void)
         inputs_poll();
         midi_in_main();
         loupe_control(fm1_ms);
+        if (fm1_ms - load_at >= 500u) {                 /* the CPU readout (GLOBE page) */
+            load_at = fm1_ms;
+            loupe_set_load((int)((audio_load_q8 * 100u + 128u) >> 8) + 1);
+        }
         leds_poll();
         if (lcd_idle()) {
             padled_flush();                             /* (between screen transfers: the same SPI) */

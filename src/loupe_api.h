@@ -11,6 +11,7 @@ void loupe_init(void);
 /* what the platform lacks (LP_CAP_*: before or after loupe_init) */
 enum { LP_CAP_NO_TRS_IN = 1 };                        /* no TRS MIDI IN (the SMK-37: its jack is MIDI OUT) */
 void loupe_set_caps(int caps);
+void loupe_set_load(int pct);                         /* the audio's share of the CPU (%), shown on the GLOBE page */
 
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */

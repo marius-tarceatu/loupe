@@ -3,8 +3,8 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 to 7 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving, effects and the theme menu) run in the browser emulator. USB audio waits for the hardware. Nothing here is ready to
-install on a keyboard yet: builds named `loupe-pipeline-test-*` only check that the firmware toolchain works.
+**Status: early development.** Steps 1 to 7 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving, effects and the theme menu) run in the browser emulator. The first hardware build is ready to try on a keyboard, after a flash backup ([docs/HARDWARE.md](docs/HARDWARE.md)). Builds
+named `loupe-pipeline-test-*` (before December 2026) only checked the toolchain: never install those.
 
 ## Try it in the browser
 
@@ -22,6 +22,16 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
 - sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
 - the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
+
+## On the keyboard (hardware build 1)
+
+`./build.sh` builds a package for each SMK-37 model (`build/loupe-smk37-elite.fwsc`, `-pro`, `-mke`) on Skiff's
+board layer (`firmware/skiff/`, see its UPSTREAM.md): the screen, keys, pads, knobs, faders, wheels, sound, USB MIDI
+and USB audio, MIDI OUT on the TRS jack, sessions on the flash, and the update path the installers use. Each build
+on GitHub attaches them under **Artifacts**. Not tried on a keyboard yet: **[docs/HARDWARE.md](docs/HARDWARE.md)**
+first (the flash backup, the install, the first tests, the way back).
+
+On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLOBE page shows the audio's CPU share.
 
 ## Effects, arpeggiator and more (step 7)
 
@@ -124,7 +134,9 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
-| `build.sh` | the firmware build (stage 0: a pipeline test of the SMK-37 base) |
+| `firmware/` | the SMK-37 platform (`loupe_fw.c`) and Skiff's board layer it runs on (`skiff/`) |
+| `docs/HARDWARE.md` | backing up, installing, testing and going back on a keyboard |
+| `build.sh`, `tools/build_fw.py` | the firmware build (one package per SMK-37 model); `tools/check_fw.sh` checks its sources on a host |
 
 ## Building
 

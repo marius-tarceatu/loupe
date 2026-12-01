@@ -260,6 +260,13 @@ void loupe_set_caps(int c)
         looper_set_clock(CLK_INT);
 }
 
+void loupe_set_load(int pct)
+{
+    if (APP.load != (uint8_t)lp_clamp(pct, 0, 100) && APP.page == PG_GLOBAL)
+        APP.dirty = 1;
+    APP.load = (uint8_t)lp_clamp(pct, 0, 100);
+}
+
 void loupe_audio_rt(int port, int byte)
 {
     if (!susp_req && (byte == 0xF8 || byte == 0xFA || byte == 0xFB || byte == 0xFC))

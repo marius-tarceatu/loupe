@@ -40,6 +40,7 @@ typedef struct {
     int8_t copy_pending;         /* the destination waiting for its second press (it has a loop), -1 none */
     uint32_t copy_until;
     uint32_t settings_at;        /* the device settings changed: saved once they rest (0 none) */
+    uint8_t load;                /* the audio's CPU share (%) the platform measured, 0 unknown */
 } app_t;
 
 #define LP_NTHEMES 8

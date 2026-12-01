@@ -622,7 +622,16 @@ static void global_page(void)
         if (k == 3)
             scat(big, "%");
     }
-    knob_page("GLOBAL", "LOUPE", c, names[k], big, c[k].frac, 0, 0, 0, 0);
+    {
+        char right[12] = "LOUPE";
+        if (APP.load) {                           /* (the keyboard: the audio's CPU share) */
+            right[0] = 0;
+            scat(right, "CPU ");
+            fmt_int(right + 4, APP.load);
+            scat(right, "%");
+        }
+        knob_page("GLOBAL", right, c, names[k], big, c[k].frac, 0, 0, 0, 0);
+    }
 }
 
 static void patch_page(void)
