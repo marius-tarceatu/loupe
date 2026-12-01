@@ -31,6 +31,15 @@ static inline __attribute__((always_inline)) void *sy_memset(void *d, int c, uin
     return d;
 }
 #define lp_memset sy_memset
+static inline __attribute__((always_inline)) void *sy_memcpy(void *d, const void *s, uint32_t n)   /* (the same) */
+{
+    uint8_t *p = (uint8_t *)d;
+    const uint8_t *q = (const uint8_t *)s;
+    while (n--)
+        *p++ = *q++;
+    return d;
+}
+#define lp_memcpy sy_memcpy
 
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
