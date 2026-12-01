@@ -169,16 +169,24 @@ def write_smk_ldr(ota):
 
 # ---- the app
 
-def hot_into_ram(obj):
-    """synth.o's per-block functions (HOT_FN, their own -ffunction-sections sections) renamed into .ram_hot"""
+def hot_sections(obj):
+    """synth.o's sections (-ffunction-sections): the per-block functions (HOT_FN) and the rest"""
     hdr = tc("common/bin/objdump", "-h", obj)
-    names = re.findall(r"^\s*\d+\s+\.text\.(\S+)\s", hdr, re.M)
-    hot = [n for n in names if HOT_FN.fullmatch(n.split(".")[0]) and not COLD_FN.fullmatch(n.split(".")[0])]
-    if "synth_render" not in hot:
-        raise SystemExit("hot_into_ram: synth_render's section not found in synth.o")
-    ren = [a for n in hot for a in ("--rename-section", f".text.{n}=.ram_hot.{n},alloc,load,readonly,code")]
-    tc("common/bin/objcopy", *ren, obj)
-    return hot
+    names = re.findall(r"^\s*\d+\s+(\.text\.\S+)\s", hdr, re.M)
+    hot = [n for n in names if HOT_FN.fullmatch(n[6:].split(".")[0]) and not COLD_FN.fullmatch(n[6:].split(".")[0])]
+    if ".text.synth_render" not in hot:
+        raise SystemExit("hot_sections: synth_render's section not found in synth.o")
+    return hot, [n for n in names if n not in hot]
+
+
+def ld_hot(txt, cold):
+    """app.ld: synth.o's cold sections stay in .text (XIP), the rest of its code goes to .ram_hot (RAM); the
+    toolchain's objcopy cannot rename sections, the linker script places them"""
+    keep = "*(.text*)"
+    if txt.count(keep) != 1 or txt.count("KEEP(*(.ram_hot*))") != 1:
+        raise SystemExit("app.ld: the .text or .ram_hot line was not found")
+    txt = txt.replace(keep, "*(EXCLUDE_FILE(*synth.o) .text*) *synth.o(.text " + " ".join(cold) + ")")
+    return txt.replace("KEEP(*(.ram_hot*))", "KEEP(*(.ram_hot*)) *synth.o(.text*)")
 
 
 def build_app(defs, product, version):
@@ -191,8 +199,8 @@ def build_app(defs, product, version):
            ("cc", "-c", SK / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
            ("cc", *flags, "-c", FW / "loupe_fw.c", "-o", OUT / "loupe_fw.o"),
            *[("cc", *flags, "-c", SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])
-    hot_into_ram(OUT / "synth.o")
-    txt = (SK / "app.ld").read_text()
+    _, cold = hot_sections(OUT / "synth.o")
+    txt = ld_hot((SK / "app.ld").read_text(), cold)
     if txt.count("LENGTH = 0x8DFBC") != 1:
         raise SystemExit("app.ld: the XIP LENGTH line was not found")
     ld = OUT / "app.ld"
