@@ -432,7 +432,8 @@ void synth_render(int16_t *lr, int frames)
     int f, p, i;
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
-        app_audio_block();                           /* the looper and the queued commands, once a block */
+        void (*volatile looper_block_fn)(void) = app_audio_block;   /* (a pointer: from RAM to flash, see app.c) */
+        looper_block_fn();                           /* the looper and the queued commands, once a block */
         lp_memset(mixl, 0, sizeof mixl);
         lp_memset(mixr, 0, sizeof mixr);
         lp_memset(rev_in, 0, sizeof rev_in);

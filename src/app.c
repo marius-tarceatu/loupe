@@ -288,7 +288,10 @@ void loupe_audio(int16_t *lr, int frames)
         return;
     }
     susp_ack = 0;
-    synth_render(lr, frames);
+    {   /* through a pointer: on the keyboard the render runs from RAM, further than a direct call reaches */
+        void (*volatile render)(int16_t *, int) = synth_render;
+        render(lr, frames);
+    }
 }
 
 /* --------------------------------------------------------------- the UI --- */
