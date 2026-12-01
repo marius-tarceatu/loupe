@@ -1,10 +1,7 @@
 # Loupe on the keyboard: back up, install, test, go back
 
-> **Don't install hardware build 1 on an SMK-37 Elite.** On the first Elite it was tried on (V016, 2026-12-01) the
-> write went through and checked out, but Loupe stopped in its first moments, before the screen was on, and the chip
-> went to its boot mode. Skiff's Elite build, written the same way, started; so the package and the way it is written
-> are fine, and the bug is in Loupe's start-up. The **diagnostic build** (section 9) shows where it stops. Restoring
-> the backup (section 7) brings M-VAVE's firmware back exactly as it was. Steps 1 to 3 (and the backup) are safe.
+> **SMK-37 Elite:** Loupe runs on it since the boot-guard fix (2026-12-01, docs/ELITE_BOOT.md). Updating an
+> Elite that already runs Loupe: section 10 (written in the boot mode, the way that has been tried on it).
 
 This is for **hardware build 1**, the first Loupe that runs on an SMK-37. It has never run on a keyboard yet. The
 parts that talk to the hardware (screen, keys, pads, sound, USB, the flash, the update path) are Skiff's, which runs
@@ -210,3 +207,20 @@ It is written straight into the firmware area in the boot mode, as the restore i
    `loupe-smk37-elite-diag-symbols.txt` from the same download (it turns the addresses into names).
 5. Put M-VAVE's firmware back as in section 7 (the boot mode comes by itself after a few crashes; if Loupe runs,
    OCTAVE- and OCTAVE+ held 5 seconds).
+
+## 10. Updating Loupe on an Elite that runs it
+
+The file: `loupe-smk37-elite-app-area.bin` from the newest **packages** download (the normal build; the `-diag-` one
+is section 9's). Your backup stays the way back, as before.
+
+1. On Loupe, hold **OCTAVE-** and **OCTAVE+** for 5 seconds: the keyboard goes to its boot mode (the screen goes dark
+   and the drive appears; find its letter as in step 3.2).
+2. Administrator terminal, in `C:\jl-uboot-tool`, with the file saved there:
+   ```
+   py jluboottool.py --device \\.\X: "write 0x4000 loupe-smk37-elite-app-area.bin"
+   ```
+3. Switch off, unplug the cable, plug it in again, switch on: LOUPE / DEV, then Loupe's screen.
+
+What is kept: the saved sessions and the settings (they are outside the firmware area), and the calibration (never
+written).
+
