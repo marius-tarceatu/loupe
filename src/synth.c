@@ -41,6 +41,9 @@ static inline __attribute__((always_inline)) void *sy_memcpy(void *d, const void
 }
 #define lp_memcpy sy_memcpy
 
+static uint32_t voice_clock;     /* note-ons, all parts: a voice's age (VA and KEYS), for the governor's choice */
+#define KILL_BLOCKS 4            /* the governor's fade: 4 blocks, 2.9 ms */
+
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
     uint8_t eng, preset, level, mute_live;
@@ -102,8 +105,8 @@ static union {
     va_part_t va;
     keys_part_t keys;
 } eng_mem[NPART] LP_BIG;
-static va_part_t *va_of(int p) { return &eng_mem[p].va; }
-static keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
+static inline __attribute__((always_inline)) va_part_t *va_of(int p) { return &eng_mem[p].va; }
+static inline __attribute__((always_inline)) keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
 
 static void eng_reset(int p)
 {
@@ -456,11 +459,59 @@ static int part_has_voice(int p)
     return 0;
 }
 
+/* the voice governor: the platform says how much of the last audio period the render took; past 88 % a voice
+ * fades out (past 97 %: two), the cheapest loss: a released note's tail first, then the oldest note, VA or KEYS
+ * (each KEYS note runs six operators; four tracks of many notes reached 100 % and crackled, 2 Dec) */
+static volatile uint8_t gov_steal;
+
+void synth_govern(int load_pct)
+{
+    gov_steal = (uint8_t)(load_pct >= 97 ? 2 : load_pct >= 88 ? 1 : 0);
+}
+
+static void gov_steal_one(void)
+{
+    int p, k, bp = -1, bk = 0, brel = 0;
+    uint32_t bage = 0;
+    for (p = 0; p < NPART; p++) {
+        if (part[p].eng == ENG_VA) {
+            va_part_t *vp = va_of(p);
+            for (k = 0; k < NVOICE; k++) {
+                const va_voice_t *v = &vp->v[k];
+                int rel = !v->gate || v->stage == 3;
+                if (!v->active || v->kill || !v->stage)
+                    continue;
+                if (bp < 0 || (rel && !brel) || (rel == brel && v->age < bage))
+                    bp = p, bk = k, brel = rel, bage = v->age;
+            }
+        } else if (part[p].eng == ENG_KEYS) {
+            keys_part_t *kp = keys_of(p);
+            for (k = 0; k < NVOICE; k++) {
+                int rel = !kp->gate[k];
+                if (!kp->live[k] || kp->kill[k])
+                    continue;
+                if (bp < 0 || (rel && !brel) || (rel == brel && kp->age[k] < bage))
+                    bp = p, bk = k, brel = rel, bage = kp->age[k];
+            }
+        }
+    }
+    if (bp < 0)
+        return;
+    if (part[bp].eng == ENG_VA)
+        va_of(bp)->v[bk].kill = KILL_BLOCKS;
+    else
+        keys_of(bp)->kill[bk] = KILL_BLOCKS;
+}
+
 void synth_render(int16_t *lr, int frames)
 {
     int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
     int32_t rev_in[LP_BLOCK], dly_in[LP_BLOCK], clk[LP_BLOCK];
     int f, p, i;
+    if (gov_steal) {                                 /* (once a render call: a block, on the keyboard) */
+        gov_steal--;
+        gov_steal_one();
+    }
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
         void (*volatile looper_block_fn)(void) = app_audio_block;   /* (a pointer: from RAM to flash, see app.c) */

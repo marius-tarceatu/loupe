@@ -197,7 +197,7 @@ static void run(const cmd_t *c)
             looper_set_transpose(t, 0);          /* a drum loop's notes are its sounds */
         break;
     case OP_PRESET: synth_load_preset(t, c->b); break;
-    case OP_MET: LP.met_on = c->a; LP.met_kept_off = (uint8_t)!c->a; break;   /* (the player's choice, kept) */
+    case OP_MET: LP.met_on = c->a; break;   /* (only CHORD switches it on; recording leaves it as it is) */
     case OP_CLOSEQ: LP.close_q = c->a; break;
     case OP_COUNTIN: LP.countin = c->a; break;
     case OP_MODE: LP.t[t].replace = c->b; break;
@@ -265,6 +265,11 @@ void loupe_set_load(int pct)
     if (APP.load != (uint8_t)lp_clamp(pct, 0, 100) && APP.page == PG_GLOBAL)
         APP.dirty = 1;
     APP.load = (uint8_t)lp_clamp(pct, 0, 100);
+}
+
+void loupe_audio_load(int pct)
+{
+    synth_govern(pct);
 }
 
 void loupe_set_usb_audio(int khz)

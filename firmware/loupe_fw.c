@@ -449,6 +449,8 @@ void fm1_alnk0_irq(void)                                /* via isr_alnk0 (hal/fm
         fm1_audio_ack_half();
         us = (fm1_ticks() - t0 - t5_nested_ticks) / FM1_TICKS_PER_US;
         audio_load_q8 = (audio_load_q8 * 31u + us * 256u / (HALF_FRAMES * 1000000u / 44100u)) / 32u;
+        loupe_audio_load((int)((fm1_ticks() - t0) / FM1_TICKS_PER_US * 100u / (HALF_FRAMES * 1000000u / 44100u)));
+        /* (all of it, TIMER5 too: the deadline counts it; past 88 % the synth fades a voice, not crackle) */
     }
     in_audio = 0;
 }

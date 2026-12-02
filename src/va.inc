@@ -126,6 +126,7 @@ typedef struct {
     int32_t nst, pend;           /* the noise; the second half of a sync step, for the next sample */
     int32_t amp;                 /* the amplitude at the end of the last block, Q15 */
     uint32_t age;
+    uint8_t kill;                /* the voice governor fades it out: blocks left (synth.c gov_steal) */
 } va_voice_t;
 
 typedef struct {
@@ -138,7 +139,6 @@ typedef struct {
 } va_part_t;
 
 static va_part_t *va_of(int p);    /* synth.c: the part's engine memory */
-static uint32_t va_age;
 
 /* unison: where each voice of a group sits (Q12, -1 .. 1: detune and pan), and the group's gain (1 / sqrt n) */
 static const int16_t UPOS[4][4] = {{0}, {-4096, 4096}, {-4096, 0, 4096}, {-4096, -1365, 1365, 4096}};
@@ -167,7 +167,8 @@ static void va_voice_on(int p, va_voice_t *v, int note, int vel, int32_t from, i
     v->uni = (uint8_t)uni;
     v->nuni = (uint8_t)nuni;
     v->stage = v->fstage = 1;
-    v->age = ++va_age;
+    v->age = ++voice_clock;
+    v->kill = 0;
     if (!sounding) {
         v->env = v->fenv = v->amp = 0;
         v->ic1 = v->ic2 = v->ic3 = v->ic4 = 0;
@@ -511,6 +512,13 @@ static void va_render(int p, int32_t *L, int32_t *R)
         if (!v->active)
             continue;
         a = adsr_tick(&v->stage, &v->env, pp[VA_ATK], pp[VA_DEC], pp[VA_SUS], pp[VA_REL]);
+        if (v->kill == 1) {                      /* the governor's fade ended at 0 last block: off */
+            v->kill = 0;
+            v->stage = 0;
+        } else if (v->kill) {                    /* the amp glides down: 2/3, 1/3, 0 (KILL_BLOCKS 4) */
+            v->kill--;
+            a = a * (v->kill - 1) / (KILL_BLOCKS - 1);
+        }
         if (!v->stage || (v->stage == 2 && !pp[VA_SUS] && v->env < (1 << 24) / 4000)) {
             v->active = 0;                       /* released, or decayed away with no sustain */
             v->stage = 0;
