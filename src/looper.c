@@ -1296,7 +1296,8 @@ void looper_block(void)
     b = floordiv(g1, LP_BEAT);
     if (b != LP.last_beat && g1 > g0) {
         int32_t at = b * LP_BEAT;
-        if (at > g0 && at <= g1) {
+        if (at >= g0 && at <= g1) {                  /* (>=: the count-in's first beat is the transport's first tick;
+                                                      * last_beat keeps a beat from clicking twice) */
             if (LP.met_on || at < 0)
                 out_click(modp(b, 4) == 0);
         }

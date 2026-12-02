@@ -2099,8 +2099,19 @@ int main(void)
         btn(BTN_GLOBE);
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3, empty: record from stop */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        run_ms(20);
-        CHECK(LP.met_on, "recording: the metronome comes on");
+        {   /* the count-in: four clicks, the first on the press (it went missing: three heard, 2 Dec) */
+            long c0 = frame_pos, bf = (long)LP_SR * 600 / LP.bpm10;
+            int j, heard = 0;
+            run_ms(20);
+            CHECK(LP.met_on, "recording: the metronome comes on");
+            run_to_tick(-1);
+            for (j = 0; j < 4; j++) {
+                int pk = peak_in(c0 + j * bf, c0 + j * bf + LP_SR / 50);
+                printf("   count-in beat %d: peak %d\n", j + 1, pk);
+                heard += pk > 1000;                  /* (a click ~2200; without it ~300) */
+            }
+            CHECK(heard == 4, "the count-in clicks four times, the first beat too");
+        }
         run_to_tick(200);
         tap_key(0, 100, 200);
         run_to_tick(LP_BAR - 200);
