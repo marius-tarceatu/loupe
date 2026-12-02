@@ -255,10 +255,14 @@ void synth_load_preset(int p, int pr)
         ext_off(p);
     pt->preset = (uint8_t)pr;
     lp_memset(t->p, 0, sizeof t->p);
-    if (pt->eng == ENG_VA) {
+    if (pt->eng == ENG_VA) {                         /* (VA and KEYS start at half their presets' volume: they sat
+                                                      * ~6 dB over the drums on the keyboard, 2 Dec; the balance
+                                                      * among presets stays, and SHIFT + knob 2 has room to go up) */
         va_load_preset(p, pr);
+        t->p[VA_VOL] = (int16_t)(t->p[VA_VOL] / 2);
     } else if (pt->eng == ENG_KEYS) {
         keys_load_preset(p, pr);
+        t->p[KY_VOL] = (int16_t)(t->p[KY_VOL] / 2);
     } else if (pt->eng == ENG_EXT) {                 /* another channel: what sounds on the old one stops */
         static const uint8_t def[8] = {64, 64, 64, 64, 64, 0, 0, 64};
         int k;

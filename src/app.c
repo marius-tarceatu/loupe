@@ -197,7 +197,7 @@ static void run(const cmd_t *c)
             looper_set_transpose(t, 0);          /* a drum loop's notes are its sounds */
         break;
     case OP_PRESET: synth_load_preset(t, c->b); break;
-    case OP_MET: LP.met_on = c->a; break;
+    case OP_MET: LP.met_on = c->a; LP.met_kept_off = (uint8_t)!c->a; break;   /* (the player's choice, kept) */
     case OP_CLOSEQ: LP.close_q = c->a; break;
     case OP_COUNTIN: LP.countin = c->a; break;
     case OP_MODE: LP.t[t].replace = c->b; break;

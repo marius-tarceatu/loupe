@@ -909,7 +909,7 @@ void looper_rec_button(int i)
         } else {
             start_overdub(i);
         }
-        LP.met_on = 1;
+        LP.met_on = (uint8_t)!LP.met_kept_off;   /* recording: the click on, unless the player switched it off */
         if (!looper_following())                     /* following: the outside's Start starts it, at tick 0 */
             start_transport(LP.countin);
         return;
@@ -923,7 +923,7 @@ void looper_rec_button(int i)
         begin_pass(i, 0);
         t->rec_start = (g >= 0 && g - prev <= LATE_GRACE) ? prev : (g == prev ? prev : next);
         t->state = t->rec_start <= g ? TS_REC : TS_ARMED;
-        LP.met_on = 1;
+        LP.met_on |= (uint8_t)!LP.met_kept_off;
         break;
     }
     case TS_ARMED:
@@ -942,7 +942,7 @@ void looper_rec_button(int i)
     case TS_PLAY:
         if (!t->od) {
             start_overdub(i);
-            LP.met_on = 1;
+            LP.met_on |= (uint8_t)!LP.met_kept_off;
         } else {
             t->od = 0;
             t->pend = 0;

@@ -720,7 +720,7 @@ int main(void)
             pk = peak_in(t1, frame_pos);
             if (pk < lo)
                 lo = pk;
-            if (pk < 2000) {
+            if (pk < 600) {                         /* (half volume and the master's -10 dB top since 2 Dec) */
                 silent++;
                 snprintf(quiet, sizeof quiet, "%s", synth_preset_name(ENG_VA, pr));
             }
@@ -938,7 +938,7 @@ int main(void)
                     hi = pk;
             }
             printf("   LFO > AMP: 50 ms peaks %d .. %d\n", lo, hi);
-            CHECK(hi > 3000 && lo < hi / 8, "the LFO swings the amp");
+            CHECK(hi > 1000 && lo < hi / 8, "the LFO swings the amp");
             synth_note(2, 57, 0, 0);
             run_ms(300);
         }
@@ -2111,6 +2111,23 @@ int main(void)
         btn(BTN_PLAY);
         run_ms(2000);
         CHECK(store_len[LP_SETTINGS_SLOT] == 16, "the device settings saved once they rest");
+        btn(BTN_CHORD);                          /* the metronome switched off by hand: recording leaves it off */
+        run_ms(20);
+        if (LP.met_on) {
+            btn(BTN_CHORD);
+            run_ms(20);
+        }
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3 has its loop: an overdub from stop */
+        run_ms(20);
+        CHECK(!LP.met_on && LP.t[2].od, "metronome switched off: recording leaves it off");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        btn(BTN_PLAY);
+        run_ms(20);
+        btn(BTN_CHORD);
+        run_ms(20);
+        CHECK(LP.met_on && !LP.met_kept_off, "switched on again: recording may turn it on as before");
+        btn(BTN_CHORD);
+        run_ms(20);
 
         /* sessions v2: the sends, transpose, the arp and the effects come back */
         synth_set_param(4, FX_REV, 77);
