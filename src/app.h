@@ -10,7 +10,9 @@ enum { SM_SAVE, SM_LOAD, SM_DELETE };           /* the sessions page's action */
 
 typedef struct {
     uint8_t sel;                 /* selected track */
-    uint8_t shift;               /* BT held */
+    uint8_t shift;               /* SHIFT on: BT held, or tapped (then on for 3 s, or until a button uses it) */
+    uint8_t shift_held, shift_used;
+    uint32_t shift_until;        /* (a tapped SHIFT's end) */
     uint8_t page, sound_page;
     uint8_t padmode;             /* 0 loop, 1 drum */
     uint8_t fbank;               /* faders: 0 tracks 1-4, 1 tracks 5-8 */

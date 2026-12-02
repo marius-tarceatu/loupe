@@ -784,13 +784,27 @@ static void toggle_page(int pg)
 void loupe_button(int id, int down)
 {
     int s = APP.shift, t = APP.sel;
-    if (id == BTN_BT) {
-        APP.shift = (uint8_t)(down != 0);
+    if (id == BTN_BT) {                          /* SHIFT: held, or tapped and then used within 3 s (one hand) */
+        if (down) {
+            APP.shift = APP.shift_held = 1;
+            APP.shift_used = 0;
+        } else {
+            APP.shift_held = 0;
+            if (APP.shift_used)
+                APP.shift = 0;
+            else
+                APP.shift_until = APP.now + 3000u;
+        }
         APP.dirty = 1;
         return;
     }
     if (!down)
         return;
+    if (s) {                                     /* a button used SHIFT: a tapped one is spent */
+        APP.shift_used = 1;
+        if (!APP.shift_held)
+            APP.shift = 0;
+    }
     switch (id) {
     case BTN_PLAY:
         if (LP.xport == XP_STOPPED && looper_following())
@@ -1021,6 +1035,9 @@ void loupe_encoder(int k, int delta)
     if (!delta || k < 0 || k >= LP_NENC)
         return;
     if (APP.shift && k < 2) {                    /* SHIFT + knob 1: the master volume; + knob 2: the track's, any page */
+        APP.shift_used = 1;
+        if (!APP.shift_held)                     /* tapped: on while the knob turns, 1.5 s after */
+            APP.shift_until = APP.now + 1500u;
         volume_knob(k, delta);
         return;
     }
@@ -1248,6 +1265,10 @@ void loupe_control(uint32_t now)
 {
     int i;
     APP.now = now;
+    if (APP.shift && !APP.shift_held && (int32_t)(now - APP.shift_until) >= 0) {
+        APP.shift = 0;                           /* a tapped SHIFT ran out */
+        APP.dirty = 1;
+    }
     if (APP.load_slot >= 0 && susp_ack) {        /* the audio is held: load */
         int s = APP.load_slot, ok;
         q_tail = q_head;                         /* what was queued was for the old session */

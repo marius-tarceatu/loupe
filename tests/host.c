@@ -2177,6 +2177,21 @@ int main(void)
             run_ms(20);
             CHECK(synth_param(2, synth_engine(2) == ENG_VA ? VA_VOL : synth_engine(2) == ENG_KEYS ? KY_VOL : SP_VOL) < v0
                   && !strcmp(APP.pop_label, "BASS VOLUME"), "SHIFT + knob 2 turns the selected track's volume down");
+            {   /* tapped: BT down and up, then knob 1 within 3 s; and it runs out */
+                int m1 = synth_fx(FXG_MASTER);
+                loupe_button(BTN_BT, 1);
+                loupe_button(BTN_BT, 0);
+                run_ms(500);
+                loupe_encoder(0, 3);
+                run_ms(20);
+                CHECK(synth_fx(FXG_MASTER) > m1 && APP.shift, "a tapped SHIFT, then knob 1: the master volume");
+                run_ms(2000);
+                CHECK(!APP.shift, "a tapped SHIFT runs out after the knob rests");
+                loupe_button(BTN_BT, 1);
+                loupe_button(BTN_BT, 0);
+                run_ms(3200);
+                CHECK(!APP.shift, "a tapped SHIFT, unused, is off after 3 s");
+            }
             m0 = synth_fx(FXG_MASTER);
             run_ms(2000);                            /* the settings written at rest */
             synth_set_fx(FXG_MASTER, 127);
