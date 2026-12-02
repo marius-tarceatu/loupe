@@ -406,15 +406,14 @@ static void smk__encoders(void)                    /* (Skiff) fm1_input.h fm1__f
         fm1_in.enc_prev[e] = (uint8_t)cur;
         if (*sub > 100 || *sub < -100)
             *sub = 0;
-        if (cur == fm1_in.enc_rest[e]) {          /* back on the detent: whole cycles, a lost transition or two */
-            int32_t n = *sub < 0 ? -*sub : *sub;   /* forgiven (one click = 4 transitions) */
-            n = n >= 2 ? (n + 2) / 4 : 0;
-            fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] + (*sub < 0 ? -n : n));
-            if (n) {
-                fm1_in.enc_dir[e] = (int8_t)(*sub < 0 ? -1 : 1);
-                fm1_in.enc_dfr[e] = fm1_in.frames;
-            }
-            *sub = 0;
+        if (*sub >= 2 || *sub <= -2) {            /* (Loupe: the SMK's knobs turn smoothly, no detents) a step every
+                                                    * half cycle, 2 transitions: twice the old whole-cycle steps, and a
+                                                    * contact chattering on one edge (+1 -1) never makes one */
+            int32_t n = *sub / 2;
+            fm1_in.enc_steps[e] = (int16_t)(fm1_in.enc_steps[e] + n);
+            fm1_in.enc_dir[e] = (int8_t)(n < 0 ? -1 : 1);
+            fm1_in.enc_dfr[e] = fm1_in.frames;
+            *sub = (int8_t)(*sub - 2 * n);
         }
     }
 }

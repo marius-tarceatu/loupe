@@ -543,7 +543,7 @@ void synth_render(int16_t *lr, int frames)
             for (i = 0; i < LP_BLOCK; i++) {
                 int32_t a = a0 + ((a1 - a0) * i) / LP_BLOCK;
                 click_ph += click_inc;
-                clk[i] = (((osc_sine(click_ph) * a) >> 17) * click_level / 127) * (400 + fxg[FXG_MASTER] * 24) >> 12;
+                clk[i] = (((osc_sine(click_ph) * a) >> 17) * click_level / 127) * master_q() >> 12;
             }
         }
         fx_master(mixl, mixr, clk, lr + f * 2);

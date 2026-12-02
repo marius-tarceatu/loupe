@@ -969,7 +969,7 @@ static void edit_param(int k, int delta)
     if (!d) {
         return;
     }
-    step = d->fmt == PF_ENUM || d->max - d->min < 64 ? 1 : (delta > 1 || delta < -1) ? 2 : 1;
+    step = d->fmt == PF_ENUM || d->max - d->min < 64 ? 1 : APP.knob_speed;
     v = lp_clamp(synth_param(t, d->id) + delta * step, d->min, d->max);
     push(OP_PARAM, t, d->id, v);
     APP.last_knob = (uint8_t)k;
@@ -999,7 +999,7 @@ static void loop_length(int t, int delta)
  * selected track's sound volume (its VOL / LVL parameter, recorded like its knobs; the fader stays the mix level) */
 static void volume_knob(int k, int delta)
 {
-    int t = APP.sel, step = delta > 1 || delta < -1 ? 3 : 1, v, e = synth_engine(t), id;
+    int t = APP.sel, step = APP.knob_speed, v, e = synth_engine(t), id;
     char b[16];
     if (k == 0) {
         v = lp_clamp(synth_fx(FXG_MASTER) + delta * step, 0, 127);
@@ -1034,6 +1034,16 @@ void loupe_encoder(int k, int delta)
     char b[16];
     if (!delta || k < 0 || k >= LP_NENC)
         return;
+    {   /* the knobs have no detents: slow turns move a step at a time, faster ones further (x2, x4, x8), so a
+         * 0..127 setting crosses in about a turn turned briskly (it took 12 turns) */
+        static uint32_t at[LP_NENC];
+        uint32_t dt = APP.now - at[k];
+        int n = delta < 0 ? -delta : delta;
+        at[k] = APP.now;
+        if (n > 1)                               /* several steps since the last look: as fast */
+            dt /= (uint32_t)n;
+        APP.knob_speed = (uint8_t)(dt >= 100u ? 1 : dt >= 40u ? 2 : dt >= 15u ? 4 : 8);
+    }
     if (APP.shift && k < 2) {                    /* SHIFT + knob 1: the master volume; + knob 2: the track's, any page */
         APP.shift_used = 1;
         if (!APP.shift_held)                     /* tapped: on while the knob turns, 1.5 s after */
@@ -1057,7 +1067,7 @@ void loupe_encoder(int k, int delta)
         else if (k == 3)
             push(OP_MODE, t, delta > 0, 0);
         else if (k == 4)
-            push(OP_SWING, t, lp_clamp(tr->swing + delta * (delta > 1 || delta < -1 ? 4 : 2), 0, 127), 0);
+            push(OP_SWING, t, lp_clamp(tr->swing + delta * 2 * APP.knob_speed, 0, 127), 0);
         else if (k == 5)
             loop_length(t, delta);
         else if (k == 6 && delta < 0) {
@@ -1070,7 +1080,7 @@ void loupe_encoder(int k, int delta)
         break;
     case PG_FX: {
         static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};
-        int step = delta > 1 || delta < -1 ? 2 : 1;
+        int step = APP.knob_speed;
         if (k < 2) {                             /* the track's sends: parameters, recorded like its knobs */
             if (synth_engine(t) == ENG_EXT) {
                 toast("EXTERNAL: ITS SOUND IS ELSEWHERE");

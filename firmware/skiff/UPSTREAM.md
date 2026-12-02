@@ -26,5 +26,8 @@ Local changes (marked "Loupe, local change" in the files):
 - `hal/fm1_sys.h`: `FM1_CPU1_HOLD`, the second core's hold (`fm1_cpu1_halt`, and `fm1_cpu1_enabled`) without the
   second core built in, so Loupe holds it at boot and before each reset as Skiff does.
 
+- `hal/smk_input.h`: the knobs give a step every half quadrature cycle (2 transitions), not on returning to the
+  detent state: the SMK's knobs have no detents, and 12 turns took the master volume from 100 to 0 (2026-12-02).
+
 Everything else is byte for byte Skiff's. To take a newer Skiff: copy the same files from its tree, apply the local
 changes again, run `tools/check_fw.sh`, build, and test on a keyboard.

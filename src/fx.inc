@@ -15,6 +15,14 @@
 /* ------------------------------------------------------------- settings --- */
 static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 90, 0};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS */
 
+/* the master volume's gain (Q12): squared, so the knob's travel is even to the ear and 0 is silence; 127 is 0.63
+ * (-4 dB), the default 90 0.32 (it was 400 + 24 x: 0 still let a tenth through and the whole output was ~6 dB hot) */
+static inline int32_t master_q(void)
+{
+    int32_t m = fxg[FXG_MASTER];
+    return m * m * 2600 / (127 * 127);
+}
+
 /* the delay's TIME: the looper's note values, in ticks (dotted: x 1.5, T: x 2/3) */
 static const uint16_t DTIME_TICKS[FX_NTIMES] = {60, 80, 120, 160, 180, 240, 320, 360, 480, 720, 960};
 const char *const FX_TIME_NAME[FX_NTIMES] = {"1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D",
@@ -316,7 +324,7 @@ static int32_t soft(int32_t x)
 
 static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out)
 {
-    int32_t mq = 400 + fxg[FXG_MASTER] * 24, a = fxg[FXG_BYPASS] ? 0 : fxg[FXG_COMP], g0 = comp_g, g1 = 16384, i, opk = 0;
+    int32_t mq = master_q(), a = fxg[FXG_BYPASS] ? 0 : fxg[FXG_COMP], g0 = comp_g, g1 = 16384, i, opk = 0;
     for (i = 0; i < CTL; i++) {
         l[i] = (int32_t)(((int64_t)l[i] * mq) >> 12);
         r[i] = (int32_t)(((int64_t)r[i] * mq) >> 12);
