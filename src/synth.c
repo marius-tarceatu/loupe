@@ -364,7 +364,7 @@ void synth_init(void)
     static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, VP_SOFT_PAD, VP_SAW_LEAD,
                                            VP_PLUCK, VP_STRINGS};
     static const uint8_t def_send[NPART][2] = {{0, 0}, {12, 0}, {0, 0}, {28, 0}, {40, 0}, {24, 30}, {20, 36}, {36, 0}};
-    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 90, 0};   /* 2.2 s, a little dark, 1/8D, 35 % */
+    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0};   /* 2.2 s, a little dark, 1/8D, 35 % */
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);

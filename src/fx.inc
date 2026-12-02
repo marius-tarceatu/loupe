@@ -13,14 +13,15 @@
  * Memory: the delay's line 128 KB (1.49 s), the reverb's ~11 KB. Audio context. */
 
 /* ------------------------------------------------------------- settings --- */
-static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 90, 0};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS */
+static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS */
 
-/* the master volume's gain (Q12): squared, so the knob's travel is even to the ear and 0 is silence; 127 is 0.63
- * (-4 dB), the default 90 0.32 (it was 400 + 24 x: 0 still let a tenth through and the whole output was ~6 dB hot) */
+/* the master volume's gain (Q12): squared, so the knob's travel is even to the ear and 0 is silence; 127 is 0.32
+ * (-10 dB), the default 100 0.20 (it was 400 + 24 x: 0 still let a tenth through, and the output was ~12 dB hotter;
+ * 2600 at 127 was still too loud on the keyboard, 2 Dec) */
 static inline int32_t master_q(void)
 {
     int32_t m = fxg[FXG_MASTER];
-    return m * m * 2600 / (127 * 127);
+    return m * m * 1300 / (127 * 127);
 }
 
 /* the delay's TIME: the looper's note values, in ticks (dotted: x 1.5, T: x 2/3) */
