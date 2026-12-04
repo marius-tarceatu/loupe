@@ -260,6 +260,8 @@ void loupe_set_caps(int c)
         looper_set_clock(CLK_INT);
 }
 
+int app_has_trs_in(void) { return !(caps & LP_CAP_NO_TRS_IN); }
+
 void loupe_set_load(int pct)
 {
     if (APP.load != (uint8_t)lp_clamp(pct, 0, 100) && APP.page == PG_GLOBAL)

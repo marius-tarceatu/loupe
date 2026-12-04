@@ -574,77 +574,122 @@ static void loop_page(void)
               0, 0);
 }
 
+/* ---- the GLOBE page: a settings list, one row a setting, its knob in a disc on the left (knobs 1 and 8 share
+   the tempo row: the beats and the tenths); the knob turned last lights its row. Rows 30 pixels from y = 25. */
+#define GL_Y0 25
+#define GL_ROW 30
+
+static void gl_badge(int cx, int y, int n, int on)
+{
+    char d[2] = {(char)('0' + n), 0};
+    gfx_disc(cx, y + 15, 8, on ? C_ACC : C_LANE);
+    gfx_text_c(cx, y + 7, &FONT_S, d, on ? C_ACC_INK : C_SOFT);
+}
+
+/* a row's frame: its ground, its line and its label beside the knob's disc */
+static int gl_row(int r, int knob, const char *label, int on)
+{
+    int y = GL_Y0 + r * GL_ROW;
+    if (on)
+        gfx_fill(0, y, SCR_W, GL_ROW - 1, C_SEL);
+    if (r < 6)
+        gfx_fill(0, y + GL_ROW - 1, SCR_W, 1, C_LINE);
+    if (knob >= 0)
+        gl_badge(16, y, knob + 1, on);
+    gfx_text(knob >= 0 ? 30 : 47, y + 7, &FONT_S, label, on ? C_ACC : C_INK);
+    return y;
+}
+
+/* the lit part of a control: the accent on the knob in hand, a light grey elsewhere */
+#define GL_LIT(on) ((on) ? C_ACC : RGB(176, 176, 182))
+
+/* a choice of n, right-aligned: pills 30 x 18 */
+static void gl_choice(int y, const char *const *names, int n, int cur, int on)
+{
+    int i, x = 232 - n * 30 - (n - 1) * 2;
+    for (i = 0; i < n; i++, x += 32) {
+        int lit = i == cur;
+        gfx_round(x, y + 6, 30, 18, 3, lit ? GL_LIT(on) : C_LANE);
+        gfx_text_c(x + 15, y + 7, &FONT_S, names[i], lit ? (on ? C_ACC_INK : C_BG) : C_SOFT);
+    }
+}
+
+/* an ON / OFF switch, right-aligned, its word to its left */
+static void gl_switch(int y, int v, int on)
+{
+    gfx_text_r(194, y + 7, &FONT_S, v ? "ON" : "OFF", on ? C_ACC : C_INK);
+    gfx_round(200, y + 7, 32, 16, 8, v ? (on ? C_ACC_DIM : RGB(74, 74, 80)) : C_LANE);
+    gfx_disc(v ? 224 : 208, y + 15, 6, v ? GL_LIT(on) : RGB(90, 90, 96));
+}
+
 static void global_page(void)
 {
-    cell_t c[8];
-    char big[16];
-    int i, k;
-    static const char *const names[8] = {"TEMPO", "LOOP CLOSES ON", "COUNT-IN", "METRONOME LEVEL",
-                                         "METRONOME AUTO-OFF", "CLOCK", "THEME", "TEMPO (FINE)"};
-    static const char *const cq[3] = {"BEAT", "1/2 BAR", "BAR"};
-    static const char *const cqs[3] = {"BEAT", "1/2", "BAR"};
-    for (i = 0; i < 8; i++) {
-        c[i].label = 0;
-        c[i].value[0] = 0;
-        c[i].frac = -1;
+    static const char *const closes[3] = {"BEAT", "1/2", "BAR"};
+    static const char *const clocks[3] = {"INT", "USB", "TRS"};
+    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i;
+    char b[12], right[20] = "LOUPE";
+    if (APP.load) {                               /* (the keyboard: the audio's CPU share) */
+        right[0] = 0;
+        scat(right, "CPU ");
+        fmt_int(right + 4, APP.load);
+        scat(right, "%");
     }
-    c[0].label = "BPM";
-    fmt_int(c[0].value, LP.bpm10 / 10);
-    c[1].label = "CLOS";
-    scat(c[1].value, cqs[LP.close_q]);
-    c[2].label = "CNT";
-    scat(c[2].value, LP.countin ? "ON" : "OFF");
-    c[3].label = "CLIK";
-    fmt_int(c[3].value, APP.met_level * 100 / 127);
-    c[3].frac = APP.met_level * 2;
-    c[4].label = "MOFF";
-    scat(c[4].value, LP.met_auto ? "ON" : "OFF");
-    c[5].label = "CLK";
-    scat(c[5].value, LP.clock_src == CLK_USB ? "USB" : LP.clock_src == CLK_TRS ? "TRS" : "INT");
-    c[6].label = "THME";
-    scat(c[6].value, THEME_NAME[APP.theme]);
-    c[7].label = "FINE";
-    fmt_int(c[7].value, LP.bpm10 / 10);
+    if (APP.usb_khz) {                            /* a computer is recording the USB audio */
+        char u[8];
+        fmt_int(u, APP.usb_khz);
+        if (!APP.load)
+            right[0] = 0;
+        scat(right, APP.load ? " USB" : "USB ");
+        scat(right, u);
+    }
+    header_bar("GLOBAL", right);
+
+    /* 1 + 8: the tempo, its beats and its tenths, each underlined while its knob is in hand */
+    on = k == 0 || k == 7;
+    y = gl_row(0, -1, looper_following() ? (LP.clock_src == CLK_USB ? "TEMPO (USB)" : "TEMPO (TRS)") : "TEMPO", on);
+    gl_badge(16, y, 1, k == 0);
+    gl_badge(33, y, 8, k == 7);
     {
         char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
-        scat(c[7].value, d);
+        int wd = gfx_text_w(&FONT_M, d), wb;
+        uint16_t c = looper_following() ? C_MUTED : C_INK;
+        fmt_int(b, LP.bpm10 / 10);
+        wb = gfx_text_w(&FONT_M, b);
+        gfx_text_r(232, y + 5, &FONT_M, d, k == 7 ? C_ACC : c);
+        gfx_text_r(231 - wd, y + 5, &FONT_M, b, k == 0 ? C_ACC : c);
+        if (k == 7)
+            gfx_fill(232 - wd, y + 25, wd, 2, C_ACC);
+        if (k == 0)
+            gfx_fill(231 - wd - wb, y + 25, wb, 2, C_ACC);
     }
-    k = APP.last_knob < 8 ? APP.last_knob : 0;
-    big[0] = 0;
-    if (k == 0 || k == 7) {
-        fmt_int(big, LP.bpm10 / 10);
-        {
-            char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
-            scat(big, d);
-        }
-    } else if (k == 1) {
-        scat(big, cq[LP.close_q]);
-    } else if (k == 4) {
-        scat(big, LP.met_auto ? "AS A LOOP CLOSES" : "OFF");
-    } else if (k == 5) {
-        scat(big, LP.clock_src == CLK_USB ? "FOLLOW USB" : LP.clock_src == CLK_TRS ? "FOLLOW TRS" : "LOUPE LEADS");
-    } else {
-        scat(big, c[k].value);
-        if (k == 3)
-            scat(big, "%");
-    }
-    {
-        char right[20] = "LOUPE";
-        if (APP.load) {                           /* (the keyboard: the audio's CPU share) */
-            right[0] = 0;
-            scat(right, "CPU ");
-            fmt_int(right + 4, APP.load);
-            scat(right, "%");
-        }
-        if (APP.usb_khz) {                        /* a computer is recording the USB audio */
-            char k[8];
-            fmt_int(k, APP.usb_khz);
-            if (!APP.load)
-                right[0] = 0;
-            scat(right, APP.load ? " USB" : "USB ");
-            scat(right, k);
-        }
-        knob_page("GLOBAL", right, c, names[k], big, c[k].frac, 0, 0, 0, 0);
+
+    y = gl_row(1, 1, "LOOP CLOSES ON", k == 1);
+    gl_choice(y, closes, 3, LP.close_q, k == 1);
+
+    y = gl_row(2, 2, "COUNT-IN", k == 2);
+    gl_switch(y, LP.countin, k == 2);
+
+    on = k == 3;
+    y = gl_row(3, 3, "METRONOME LEVEL", on);
+    fmt_int(b, APP.met_level * 100 / 127);
+    scat(b, "%");
+    gfx_text_r(232, y + 7, &FONT_S, b, on ? C_ACC : C_INK);
+    gfx_fill(126, y + 13, 72, 5, C_LANE);
+    gfx_fill(126, y + 13, 72 * APP.met_level / 127, 5, GL_LIT(on));
+
+    y = gl_row(4, 4, "METRONOME AUTO-OFF", k == 4);
+    gl_switch(y, LP.met_auto, k == 4);
+
+    y = gl_row(5, 5, "CLOCK", k == 5);
+    gl_choice(y, clocks, app_has_trs_in() ? 3 : 2, LP.clock_src == CLK_USB ? 1 : LP.clock_src == CLK_TRS ? 2 : 0, k == 5);
+
+    on = k == 6;
+    y = gl_row(6, 6, "THEME", on);
+    for (i = 0; i < LP_NTHEMES; i++) {           /* a swatch a theme, the chosen one framed */
+        int x = 232 - LP_NTHEMES * 9 - (LP_NTHEMES - 1) * 3 + i * 12;
+        if (i == APP.theme)
+            gfx_frame(x - 2, y + 6, 13, 18, 1, on ? C_INK : C_SOFT);
+        gfx_fill(x, y + 8, 9, 14, rgb565(THEME_RGB[i]));
     }
 }
 

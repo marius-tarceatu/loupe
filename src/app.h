@@ -64,5 +64,6 @@ void ui_draw(void);              /* the whole scene, clipped to the current band
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
 void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */
 void fmt_int(char *out, int v);
+int app_has_trs_in(void);        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
 
 #endif
