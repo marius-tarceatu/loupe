@@ -386,8 +386,8 @@ static void fm1_fault(const fm1_crash_t *c)
                 pt_hex1(126, 37u, "SSP", c->ssp);
                 pt_hex1(126, 48u, "UP MS", c->uptime_ms);
                 pt_hex1(126, 59u, "ICFG", c->icfg);
-                pt_hex1(126, 70u, "VEC11", FM1_VEC[11]);                /* the audio interrupt's entry */
-                pt_hex1(126, 81u, "VEC63", FM1_VEC[63]);                /* the key scan's */
+                pt_hex1(126, 70u, "VEC11", c->vec_audio);               /* the audio interrupt's entry */
+                pt_hex1(126, 81u, "VEC63", c->vec_t5);                  /* the key scan's */
                 pt_hex1(126, 92u, "C1 JOB", fm1_c1_mb.job);
                 pt_hex1(126, 103u, "C1 DONE", fm1_c1_mb.done);
                 pt_hex1(126, 114u, "C1 BAD", fm1_c1_mb.bad);

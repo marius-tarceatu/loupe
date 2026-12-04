@@ -48,6 +48,7 @@ typedef struct {
     uint32_t core;                           /* (Skiff 1.3) 1 = the second core's (its sp on its stacks, fm1_cpu1.h) */
 #endif
     uint32_t r[16], rete, retx, usp, ssp;    /* (Loupe) the registers as they were: a second page of the report */
+    uint32_t vec_audio, vec_t5;              /* (Loupe) vectors 11 (ALNK0) and 63 (TIMER5) as they were */
 } fm1_crash_t;
 /* Not static: .noinit holds whatever the last run (or power-on) left, and a
  * file-local object would let the compiler assume its zero initial value and
@@ -124,6 +125,8 @@ void fm1_fault_c(uint32_t *f)
         fm1_crash.retx = f[18];
         fm1_crash.usp = f[22];
         fm1_crash.ssp = f[23];
+        fm1_crash.vec_audio = FM1_VEC[FM1_IRQ_ALNK0];
+        fm1_crash.vec_t5 = FM1_VEC[FM1_IRQ_TIMER5];
         __asm__ volatile("csync" ::: "memory");
         for (;;)
             ;
@@ -154,6 +157,8 @@ void fm1_fault_c(uint32_t *f)
     fm1_crash.retx = f[18];
     fm1_crash.usp = f[22];
     fm1_crash.ssp = f[23];
+    fm1_crash.vec_audio = FM1_VEC[FM1_IRQ_ALNK0];
+    fm1_crash.vec_t5 = FM1_VEC[FM1_IRQ_TIMER5];
 #if FM1_CPU1_USED
     fm1_crash.core = 0;
 #endif
