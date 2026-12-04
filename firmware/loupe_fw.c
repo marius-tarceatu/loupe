@@ -268,6 +268,19 @@ static void hex8(char *b, uint32_t v)
     b[8] = 0;
 }
 
+static void pt_hex1(uint32_t x, uint32_t y, const char *label, uint32_t v)   /* the same, one dot a pixel */
+{
+    char b[24];
+    uint32_t i = 0;
+    while (label[i] && i < 8u) {
+        b[i] = label[i];
+        i++;
+    }
+    b[i++] = ' ';
+    hex8(b + i, v);
+    pt_text(x, y, 1, PT_INK, b);
+}
+
 static void pt_hex(uint32_t y, const char *label, uint32_t v)   /* "LABEL 0123ABCD", two dots a pixel */
 {
     char b[24];
@@ -342,24 +355,54 @@ static void fm1_fault(const fm1_crash_t *c)
         lcd_wake_now();
     }
     TRAIL(62u);
-    lcd_fill(0, 0, 240, 240, PT_CRASH_BG);
-    pt_text(6, 6, 2, PT_INK, "LOUPE CRASHED");
-    pt_text(186, 6, 2, PT_INK, c->core ? "C2" : "C1");     /* which core */
-    pt_hex(30, boot_c1 ? "STEP C2" : "STEP", diag_step);
-    pt_hex(48, "V", c->vec);
-    pt_hex(66, "PC", c->pc);
-    pt_hex(84, "RT", c->rets);
-    pt_hex(102, "SP", c->sp);
-    pt_hex(120, "EM", c->emu);
-    pt_hex(138, "DB", c->dbg);
-    for (i = 0; i < 4u; i++) {
-        char lab[3] = {'E', (char)('0' + i), 0};
-        pt_hex(156 + 18u * i, lab, c->etm[i]);
+    {   /* two pages, 4 s each, for 20 s (a photo of each): what it was doing, then its registers and the cores */
+        uint32_t page, k;
+        for (page = 0; page < 5u; page++) {
+            lcd_fill(0, 0, 240, 240, PT_CRASH_BG);
+            if (!(page & 1u)) {
+                pt_text(6, 6, 2, PT_INK, "LOUPE CRASHED");
+                pt_text(186, 6, 2, PT_INK, c->core ? "C2" : "C1");     /* which core */
+                pt_hex(30, boot_c1 ? "STEP C2" : "STEP", diag_step);
+                pt_hex(48, "V", c->vec);
+                pt_hex(66, "PC", c->pc);
+                pt_hex(84, "RT", c->rets);
+                pt_hex(102, "SP", c->sp);
+                pt_hex(120, "EM", c->emu);
+                pt_hex(138, "DB", c->dbg);
+                for (i = 0; i < 4u; i++) {
+                    char lab[3] = {'E', (char)('0' + i), 0};
+                    pt_hex(156 + 18u * i, lab, c->etm[i]);
+                }
+            } else {
+                static const char *const RN[16] = {"R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9",
+                                                   "R10", "R11", "R12", "R13", "R14", "R15"};
+                pt_text(6, 4, 2, PT_INK, "CRASH 2/2");
+                for (k = 0; k < 16u; k++)
+                    pt_hex1(6, 26u + 11u * k, RN[k], c->r[k]);
+                pt_hex1(6, 26u + 11u * 16u, "RETE", c->rete);
+                pt_hex1(6, 26u + 11u * 17u, "RETX", c->retx);
+                pt_hex1(6, 26u + 11u * 18u, "PSR", c->psr);
+                pt_hex1(126, 26u, "USP", c->usp);
+                pt_hex1(126, 37u, "SSP", c->ssp);
+                pt_hex1(126, 48u, "UP MS", c->uptime_ms);
+                pt_hex1(126, 59u, "ICFG", c->icfg);
+                pt_hex1(126, 70u, "VEC11", FM1_VEC[11]);                /* the audio interrupt's entry */
+                pt_hex1(126, 81u, "VEC63", FM1_VEC[63]);                /* the key scan's */
+                pt_hex1(126, 92u, "C1 JOB", fm1_c1_mb.job);
+                pt_hex1(126, 103u, "C1 DONE", fm1_c1_mb.done);
+                pt_hex1(126, 114u, "C1 BAD", fm1_c1_mb.bad);
+                pt_hex1(126, 125u, "C1 STK", fm1_cpu1_stack_used());
+                pt_hex1(126, 136u, "C1 GAVE", fm1_c1_gave_up);
+                pt_hex1(126, 147u, "IN AUD", in_audio);
+                pt_hex1(126, 158u, "T5 NEST", t5_nested_ticks);
+                pt_hex1(126, 169u, "COUNT", c->count);
+            }
+            lcd_sync();
+            t0 = fm1_ticks();
+            while ((uint32_t)(fm1_ticks() - t0) < (wait_ms / 5u) * 1000u * FM1_TICKS_PER_US)
+                fm1_wdt_feed();
+        }
     }
-    lcd_sync();
-    t0 = fm1_ticks();
-    while ((uint32_t)(fm1_ticks() - t0) < wait_ms * 1000u * FM1_TICKS_PER_US)
-        fm1_wdt_feed();
     fm1_reboot();
 }
 

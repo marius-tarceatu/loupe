@@ -614,14 +614,23 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
 /* the second core (the keyboard's platform: synth_set_second_core): it renders the parts in its mask into c1ctx while
  * core 0 renders the rest; core 0 waits for it, then adds its mix. Without one (the host, the browser, a unit that
  * misread a job: fm1_cpu1.h), core 0 renders every part */
-static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
+static int (*volatile c2_run)(void (*fn)(uint32_t), uint32_t arg);
+static int (*c2_keep)(void (*fn)(uint32_t), uint32_t arg);  /* (the platform's: c2_run when the second core is on) */
 static int (*c2_wait)(void);
 static mixctx_t c1ctx;
 
 void synth_set_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void))
 {
-    c2_run = run;
     c2_wait = wait;
+    c2_keep = run;
+    c2_run = run;
+}
+
+/* the second core off (one core renders every part) or on again (the CPU page's knob 1: a crash at 99 % with two cores,
+ * 4 Dec, compared with one); a held core stays off */
+void synth_second_core_on(int on)
+{
+    c2_run = on ? c2_keep : 0;
 }
 
 int synth_cores(void) { return c2_run ? 2 : 1; }
@@ -737,8 +746,9 @@ void synth_render(int16_t *lr, int frames)
         prof.t[PR_LOOP] += tp - tb;
         lp_memset(&m0, 0, sizeof m0);
         {   /* the parts: core 1 takes its share (split_parts), core 0 the rest, then waits and adds core 1's mix */
-            uint32_t m1 = c2_run ? split_parts() : 0, tw;
-            int on1 = m1 && c2_run(synth_c1_job, m1);
+            int (*run)(void (*fn)(uint32_t), uint32_t arg) = c2_run;   /* (once: the CPU page may switch it) */
+            uint32_t m1 = run ? split_parts() : 0, tw;
+            int on1 = m1 && run(synth_c1_job, m1);
             if (!on1)
                 m1 = 0;
             tp = PROF_NOW();
@@ -749,7 +759,7 @@ void synth_render(int16_t *lr, int frames)
             m0.t_parts = tq - tp;
             if (on1) {
                 if (c2_wait()) {                     /* it read a wrong job or stalled: it is held, its parts here */
-                    c2_run = 0;
+                    c2_run = c2_keep = 0;
                     for (p = 0; p < NPART; p++)
                         if ((m1 >> p) & 1u)
                             render_part(p, &m0);

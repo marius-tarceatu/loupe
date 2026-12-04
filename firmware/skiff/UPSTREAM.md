@@ -26,6 +26,8 @@ Local changes (marked "Loupe, local change" in the files):
 - `hal/fm1_sys.h`: `FM1_CPU1_HOLD`, the second core's hold (`fm1_cpu1_halt`, and `fm1_cpu1_enabled`) without the
   second core built in, so Loupe holds it at boot and before each reset as Skiff does.
 
+- `hal/fm1_irq.h`: `fm1_crash_t` also keeps the registers (r0..r15, rete, retx, usp, ssp), for the crash report's
+  second page (a crash under heavy load, 4 Dec).
 - `hal/smk_input.h`: the knobs give a step every half quadrature cycle (2 transitions), not on returning to the
   detent state: the SMK's knobs have no detents, and 12 turns took the master volume from 100 to 0 (2026-12-02).
 

@@ -87,7 +87,8 @@ typedef struct {
 void synth_prof_take(synth_prof_t *out);
 void synth_prof_scan(uint32_t ticks);                 /* (the audio interrupt) the key scan's time inside a render */
 void synth_set_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
-int synth_cores(void);                                /* 2 while the second core renders parts, else 1 */
+int synth_cores(void);
+void synth_second_core_on(int on);            /* off: one core renders every part (the CPU page, knob 1) */                                /* 2 while the second core renders parts, else 1 */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
 void synth_copy(int src, int dst);                     /* dst sounds as src: engine, preset, parameters, sends, level */

@@ -1146,6 +1146,10 @@ int main(void)
             CHECK(synth_cores() == 2 && sim_jobs > 100, "two cores: a job each block");
             CHECK(sim_masks && !(sim_masks & ~0x18u), "two cores: the second takes the busy tracks (keys, pad)");
             CHECK(pk2 > pk1 / 2 && pk2 < pk1 * 2, "two cores: the same sound");
+            synth_second_core_on(0);
+            CHECK(synth_cores() == 1, "the second core switched off (the CPU page's knob 1)");
+            synth_second_core_on(1);
+            CHECK(synth_cores() == 2, "and on again");
             sim_fail = 1;
             run_ms(20);
             CHECK(synth_cores() == 1, "a job that failed: one core from then on");

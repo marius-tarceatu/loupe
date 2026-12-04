@@ -1153,6 +1153,13 @@ void loupe_encoder(int k, int delta)
             APP.sess_pending = -1;
         }
         break;
+    case PG_CPU:                                 /* knob 1: the second core off / on (to compare, 4 Dec) */
+        if (k == 0 && (delta < 0) == (synth_cores() == 2)) {
+            synth_second_core_on(delta > 0);
+            toast(synth_cores() == 2 ? "2 CORES" : delta > 0 ? "CORE 2 NOT AVAILABLE" : "1 CORE");
+            APP.dirty = 1;
+        }
+        return;
     case PG_GLOBAL:
         if (k == 0 && looper_following()) {
             toast("THE TEMPO FOLLOWS THE CLOCK");

@@ -47,6 +47,7 @@ typedef struct {
 #if FM1_CPU1_USED
     uint32_t core;                           /* (Skiff 1.3) 1 = the second core's (its sp on its stacks, fm1_cpu1.h) */
 #endif
+    uint32_t r[16], rete, retx, usp, ssp;    /* (Loupe) the registers as they were: a second page of the report */
 } fm1_crash_t;
 /* Not static: .noinit holds whatever the last run (or power-on) left, and a
  * file-local object would let the compiler assume its zero initial value and
@@ -117,6 +118,12 @@ void fm1_fault_c(uint32_t *f)
         fm1_crash.psr = f[20];
         fm1_crash.icfg = f[21];
         fm1_crash.uptime_ms = *(volatile uint32_t *)0x10804u / 24000u;
+        for (i = 0; i < 16u; i++)
+            fm1_crash.r[i] = f[i];
+        fm1_crash.rete = f[17];
+        fm1_crash.retx = f[18];
+        fm1_crash.usp = f[22];
+        fm1_crash.ssp = f[23];
         __asm__ volatile("csync" ::: "memory");
         for (;;)
             ;
@@ -141,6 +148,12 @@ void fm1_fault_c(uint32_t *f)
     for (i = 0; i < 4u; i++)
         fm1_crash.etm[i] = FM1_ETM_PC(i);
     fm1_crash.early = fm1_crash.uptime_ms < 3000u ? early + 1u : 0u;
+    for (i = 0; i < 16u; i++)
+        fm1_crash.r[i] = f[i];
+    fm1_crash.rete = f[17];
+    fm1_crash.retx = f[18];
+    fm1_crash.usp = f[22];
+    fm1_crash.ssp = f[23];
 #if FM1_CPU1_USED
     fm1_crash.core = 0;
 #endif
