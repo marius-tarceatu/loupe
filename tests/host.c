@@ -2182,6 +2182,14 @@ int main(void)
         turn(6, 1, 3);                           /* THEME: PINK */
         shot("45_global_theme");
         CHECK(APP.theme == 3, "Global knob 7: the theme");
+        {   /* the tempo row: knob 1 one step up and back (its digits in even cells: the number stays in place) */
+            int b0 = LP.bpm10;
+            turn(0, 1, 1);
+            CHECK(LP.bpm10 == b0 + 10, "Global knob 1: the tempo a beat up");
+            shot("49_global_tempo");
+            turn(0, -1, 1);
+            CHECK(LP.bpm10 == b0, "Global knob 1: and back");
+        }
         btn(BTN_GLOBE);
         if (!LP.met_on) {                        /* the metronome on, by CHORD (only CHORD switches it on) */
             btn(BTN_CHORD);

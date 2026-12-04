@@ -614,6 +614,25 @@ static void gl_choice(int y, const char *const *names, int n, int cur, int on)
     }
 }
 
+/* text right-aligned at xr with each digit in a cell of the widest digit's width (the font's digits differ: a
+   1 is narrower than a 0), so a number that changes stays in place; returns the left edge */
+static int gl_tab(int xr, int y, const font_t *f, const char *s, uint16_t c)
+{
+    int n = 0, cw = 0, ch;
+    for (ch = '0'; ch <= '9'; ch++)
+        if (f->adv[ch - f->first] > cw)
+            cw = f->adv[ch - f->first];
+    while (s[n])
+        n++;
+    while (n--) {
+        char d[2] = {s[n], 0};
+        int w = s[n] >= '0' && s[n] <= '9' ? cw : gfx_text_w(f, d);
+        xr -= w;
+        gfx_text_c(xr + w / 2, y, f, d, c);
+    }
+    return xr;
+}
+
 /* an ON / OFF switch, right-aligned, its word to its left */
 static void gl_switch(int y, int v, int on)
 {
@@ -651,16 +670,14 @@ static void global_page(void)
     gl_badge(33, y, 8, k == 7);
     {
         char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
-        int wd = gfx_text_w(&FONT_M, d), wb;
         uint16_t c = looper_following() ? C_MUTED : C_INK;
+        int xd = gl_tab(232, y + 5, &FONT_M, d, k == 7 ? C_ACC : c), xb;
         fmt_int(b, LP.bpm10 / 10);
-        wb = gfx_text_w(&FONT_M, b);
-        gfx_text_r(232, y + 5, &FONT_M, d, k == 7 ? C_ACC : c);
-        gfx_text_r(231 - wd, y + 5, &FONT_M, b, k == 0 ? C_ACC : c);
+        xb = gl_tab(xd - 1, y + 5, &FONT_M, b, k == 0 ? C_ACC : c);
         if (k == 7)
-            gfx_fill(232 - wd, y + 25, wd, 2, C_ACC);
+            gfx_fill(xd, y + 25, 232 - xd, 2, C_ACC);
         if (k == 0)
-            gfx_fill(231 - wd - wb, y + 25, wb, 2, C_ACC);
+            gfx_fill(xb, y + 25, xd - 1 - xb, 2, C_ACC);
     }
 
     y = gl_row(1, 1, "LOOP CLOSES ON", k == 1);
@@ -673,7 +690,7 @@ static void global_page(void)
     y = gl_row(3, 3, "METRONOME LEVEL", on);
     fmt_int(b, APP.met_level * 100 / 127);
     scat(b, "%");
-    gfx_text_r(232, y + 7, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_tab(232, y + 7, &FONT_S, b, on ? C_ACC : C_INK);
     gfx_fill(126, y + 13, 72, 5, C_LANE);
     gfx_fill(126, y + 13, 72 * APP.met_level / 127, 5, GL_LIT(on));
 
