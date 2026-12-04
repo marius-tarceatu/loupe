@@ -588,12 +588,12 @@ static void synth_c1_job(uint32_t mask)            /* (core 1; in RAM: tools/bui
     c1ctx.t_parts = PROF_NOW() - t0;
 }
 
-/* which parts core 1 takes: the costliest first, each to the core with less so far; core 0 starts with its own work
- * (the looper, the effects, the key scan nesting in it: about three voices' worth). A voice costs about the same in
- * VA and KEYS (the CPU page, 4 Dec); an awake kit about one and a half */
+/* which parts core 1 takes: the costliest first, each to the core with less so far, from even: core 0's effects come
+ * after both have rendered, not beside (a head start for core 0 left it waiting 4-8 %, the CPU page, 4 Dec). Costs in
+ * tenths of a % of a block, as measured: a VA or KEYS voice ~4.3, a sounding part ~2 more, an awake kit ~5 */
 static uint32_t split_parts(void)
 {
-    int cost[NPART], p, k, load0 = 12, load1 = 0;
+    int cost[NPART], p, k, load0 = 0, load1 = 0;
     uint32_t mask = 0, done = 0;
     for (p = 0; p < NPART; p++) {
         part_t *pt = &part[p];
@@ -601,14 +601,14 @@ static uint32_t split_parts(void)
         if (pt->eng == ENG_VA) {
             const va_part_t *vp = va_of(p);
             for (k = 0; k < NVOICE; k++)
-                c += vp->v[k].active * 4;
+                c += vp->v[k].active * 43;
         } else if (pt->eng == ENG_KEYS) {
             const keys_part_t *kp = keys_of(p);
             for (k = 0; k < NVOICE; k++)
-                c += kp->live[k] * 4;
+                c += kp->live[k] * 43;
         } else if (pt->eng == ENG_DRUMS && (pt->quiet < PART_REST || part_has_voice(p)))
-            c = 6;
-        cost[p] = c;
+            c = 50;
+        cost[p] = c ? c + 20 : 0;
     }
     for (k = 0; k < NPART; k++) {
         int best = -1;
