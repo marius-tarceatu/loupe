@@ -13,6 +13,10 @@ enum { LP_CAP_NO_TRS_IN = 1 };                        /* no TRS MIDI IN (the SMK
 void loupe_set_caps(int caps);
 void loupe_set_load(int pct);                         /* the audio's share of the CPU (%), shown on the GLOBE page */
 void loupe_set_usb_audio(int khz);                    /* the computer reads the USB audio at 44 / 48 kHz; 0 not */
+/* the second core: run(fn, arg) hands it a job (1: taken), wait() returns 0 when it is done (else it is held, one core
+ * from then on); the synth renders part of the tracks on it (synth.c split_parts) */
+void loupe_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
+void loupe_scan_ticks(uint32_t ticks);                /* (the audio interrupt) the key scan's time inside a render */
 
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */

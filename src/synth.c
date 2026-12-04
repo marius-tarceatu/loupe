@@ -106,6 +106,10 @@ static int32_t time_ms(int32_t x)            /* 0..127 -> 1 ms .. ~4 s */
 static uint32_t hz_inc(int32_t hz) { return (uint32_t)hz * 97391u; }   /* 2^32 / 44100 */
 
 #include "va.inc"
+#ifndef FELUCCA_CPU2
+#define FELUCCA_CPU2 1           /* fm6_core.c: its two buses on the caller's stack, each core its own (two parts may
+                                  * render at once, one a core) */
+#endif
 #include "keys.inc"
 
 /* a part plays one engine at a time: the VA's and the keys' state share its memory */
@@ -467,6 +471,167 @@ static int part_has_voice(int p)
     return 0;
 }
 
+/* one part's block into a mix (its sends into the mix's buses): either core's, two parts never share anything here
+ * (each engine's state is its part's; fm6's buses on the stack) */
+typedef struct {
+    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], rev_in[LP_BLOCK], dly_in[LP_BLOCK];
+    uint32_t t_mix, t_parts;     /* (the CPU measure: this mix's mixing and its parts' rendering) */
+} mixctx_t;
+
+static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
+{
+    int32_t bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
+    int i;
+    uint32_t tp, tq;
+    part_t *pt = &part[p];
+    int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0;
+    if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
+        pt->peak = 0;
+        return;
+    }
+    if (pt->qeng != pt->eng) {
+        pt->qeng = pt->eng;
+        pt->quiet = 0;
+    }
+    if (!part_has_voice(p)) {
+        if (pt->quiet >= PART_REST) {        /* asleep */
+            pt->peak = 0;
+            return;
+        }
+    } else
+        pt->quiet = 0;
+    tp = PROF_NOW();
+    lp_memset(bl, 0, sizeof bl);
+    lp_memset(br, 0, sizeof br);
+    if (pt->eng == ENG_VA) {
+        const va_part_t *vp = va_of(p);
+        for (i = 0; i < NVOICE; i++)
+            prof.vox[p] += vp->v[i].active;
+        va_render(p, bl, br);
+    } else if (pt->eng == ENG_KEYS) {
+        const keys_part_t *kp = keys_of(p);
+        for (i = 0; i < NVOICE; i++)
+            prof.vox[p] += kp->live[i];
+        keys_render(p, bl, br);
+    } else {
+        lp_memset(rv, 0, sizeof rv);
+        dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
+    }
+    tq = PROF_NOW();
+    prof.t[PR_PART0 + p] += tq - tp;
+    g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
+    if (pt->mute_live)
+        g = 0;
+    {
+        int32_t any = 0;
+        for (i = 0; i < LP_BLOCK; i++)
+            any |= bl[i] | br[i] | (dr ? rv[i] : 0);
+        if (any)
+            pt->quiet = 0;
+        else if (pt->quiet < PART_REST)
+            pt->quiet++;
+        if (!any) {                          /* nothing to mix */
+            pt->peak = pt->peak - (pt->peak >> 4) - 1;
+            if (pt->peak < 0)
+                pt->peak = 0;
+            return;
+        }
+    }
+    for (i = 0; i < LP_BLOCK; i++) {
+        int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+        int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r, m = (l >> 1) + (r >> 1);
+        if (al > pk)
+            pk = al;
+        if (ar > pk)
+            pk = ar;
+        mx->mixl[i] += l;
+        mx->mixr[i] += r;
+        if (rs)                              /* the sends: after the fader, mono */
+            mx->rev_in[i] += ((m >> 1) * rs) >> 6;
+        if (ds)
+            mx->dly_in[i] += ((m >> 1) * ds) >> 6;
+        if (dr)
+            mx->rev_in[i] += (int32_t)(((int64_t)rv[i] * g) >> 14);
+    }
+    pk >>= 6;
+    if (pk > 255)
+        pk = 255;
+    pt->peak = pk > pt->peak ? pk : pt->peak - (pt->peak >> 4) - 1;
+    if (pt->peak < 0)
+        pt->peak = 0;
+    mx->t_mix += PROF_NOW() - tq;
+}
+
+/* the second core (the keyboard's platform: synth_set_second_core): it renders the parts in its mask into c1ctx while
+ * core 0 renders the rest; core 0 waits for it, then adds its mix. Without one (the host, the browser, a unit that
+ * misread a job: fm1_cpu1.h), core 0 renders every part */
+static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
+static int (*c2_wait)(void);
+static mixctx_t c1ctx;
+
+void synth_set_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void))
+{
+    c2_run = run;
+    c2_wait = wait;
+}
+
+int synth_cores(void) { return c2_run ? 2 : 1; }
+
+static void synth_c1_job(uint32_t mask)            /* (core 1; in RAM: tools/build_fw.py seeds it) */
+{
+    uint32_t t0 = PROF_NOW();
+    int p;
+    lp_memset(&c1ctx, 0, sizeof c1ctx);
+    for (p = 0; p < NPART; p++)
+        if ((mask >> p) & 1u)
+            render_part(p, &c1ctx);
+    c1ctx.t_parts = PROF_NOW() - t0;
+}
+
+/* which parts core 1 takes: the costliest first, each to the core with less so far; core 0 starts with its own work
+ * (the looper, the effects, the key scan nesting in it: about three voices' worth). A voice costs about the same in
+ * VA and KEYS (the CPU page, 4 Dec); an awake kit about one and a half */
+static uint32_t split_parts(void)
+{
+    int cost[NPART], p, k, load0 = 12, load1 = 0;
+    uint32_t mask = 0, done = 0;
+    for (p = 0; p < NPART; p++) {
+        part_t *pt = &part[p];
+        int c = 0;
+        if (pt->eng == ENG_VA) {
+            const va_part_t *vp = va_of(p);
+            for (k = 0; k < NVOICE; k++)
+                c += vp->v[k].active * 4;
+        } else if (pt->eng == ENG_KEYS) {
+            const keys_part_t *kp = keys_of(p);
+            for (k = 0; k < NVOICE; k++)
+                c += kp->live[k] * 4;
+        } else if (pt->eng == ENG_DRUMS && (pt->quiet < PART_REST || part_has_voice(p)))
+            c = 6;
+        cost[p] = c;
+    }
+    for (k = 0; k < NPART; k++) {
+        int best = -1;
+        for (p = 0; p < NPART; p++)
+            if (!((done >> p) & 1u) && cost[p] && (best < 0 || cost[p] > cost[best]))
+                best = p;
+        if (best < 0)
+            break;
+        done |= 1u << best;
+        if (load1 < load0) {
+            mask |= 1u << best;
+            load1 += cost[best];
+        } else
+            load0 += cost[best];
+    }
+    return mask;
+}
+
+void synth_prof_scan(uint32_t ticks)
+{
+    prof.t[PR_SCAN] += ticks;
+}
+
 void synth_prof_take(synth_prof_t *out)
 {
     *out = prof;                                     /* (a block may land between: a block's worth, no matter) */
@@ -475,8 +640,8 @@ void synth_prof_take(synth_prof_t *out)
 
 void synth_render(int16_t *lr, int frames)
 {
-    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
-    int32_t rev_in[LP_BLOCK], dly_in[LP_BLOCK], clk[LP_BLOCK];
+    mixctx_t m0;
+    int32_t *mixl = m0.mixl, *mixr = m0.mixr, *rev_in = m0.rev_in, *dly_in = m0.dly_in, clk[LP_BLOCK];
     int f, p, i;
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
@@ -489,88 +654,38 @@ void synth_render(int16_t *lr, int frames)
         looper_block_fn();                           /* the looper and the queued commands, once a block */
         tp = PROF_NOW();
         prof.t[PR_LOOP] += tp - tb;
-        lp_memset(mixl, 0, sizeof mixl);
-        lp_memset(mixr, 0, sizeof mixr);
-        lp_memset(rev_in, 0, sizeof rev_in);
-        lp_memset(dly_in, 0, sizeof dly_in);
-        for (p = 0; p < NPART; p++) {
-            part_t *pt = &part[p];
-            int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0;
-            if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
-                pt->peak = 0;
-                continue;
-            }
-            if (pt->qeng != pt->eng) {
-                pt->qeng = pt->eng;
-                pt->quiet = 0;
-            }
-            if (!part_has_voice(p)) {
-                if (pt->quiet >= PART_REST) {        /* asleep */
-                    pt->peak = 0;
-                    continue;
-                }
-            } else
-                pt->quiet = 0;
+        lp_memset(&m0, 0, sizeof m0);
+        {   /* the parts: core 1 takes its share (split_parts), core 0 the rest, then waits and adds core 1's mix */
+            uint32_t m1 = c2_run ? split_parts() : 0, tw;
+            int on1 = m1 && c2_run(synth_c1_job, m1);
+            if (!on1)
+                m1 = 0;
             tp = PROF_NOW();
-            lp_memset(bl, 0, sizeof bl);
-            lp_memset(br, 0, sizeof br);
-            if (pt->eng == ENG_VA) {
-                const va_part_t *vp = va_of(p);
-                for (i = 0; i < NVOICE; i++)
-                    prof.vox[p] += vp->v[i].active;
-                va_render(p, bl, br);
-            } else if (pt->eng == ENG_KEYS) {
-                const keys_part_t *kp = keys_of(p);
-                for (i = 0; i < NVOICE; i++)
-                    prof.vox[p] += kp->live[i];
-                keys_render(p, bl, br);
-            } else {
-                lp_memset(rv, 0, sizeof rv);
-                dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
-            }
+            for (p = 0; p < NPART; p++)
+                if (!((m1 >> p) & 1u))
+                    render_part(p, &m0);
             tq = PROF_NOW();
-            prof.t[PR_PART0 + p] += tq - tp;
-            g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
-            if (pt->mute_live)
-                g = 0;
-            {
-                int32_t any = 0;
-                for (i = 0; i < LP_BLOCK; i++)
-                    any |= bl[i] | br[i] | (dr ? rv[i] : 0);
-                if (any)
-                    pt->quiet = 0;
-                else if (pt->quiet < PART_REST)
-                    pt->quiet++;
-                if (!any) {                          /* nothing to mix */
-                    pt->peak = pt->peak - (pt->peak >> 4) - 1;
-                    if (pt->peak < 0)
-                        pt->peak = 0;
-                    continue;
+            m0.t_parts = tq - tp;
+            if (on1) {
+                if (c2_wait()) {                     /* it read a wrong job or stalled: it is held, its parts here */
+                    c2_run = 0;
+                    for (p = 0; p < NPART; p++)
+                        if ((m1 >> p) & 1u)
+                            render_part(p, &m0);
+                } else {
+                    for (i = 0; i < LP_BLOCK; i++) {
+                        m0.mixl[i] += c1ctx.mixl[i];
+                        m0.mixr[i] += c1ctx.mixr[i];
+                        m0.rev_in[i] += c1ctx.rev_in[i];
+                        m0.dly_in[i] += c1ctx.dly_in[i];
+                    }
+                    prof.t[PR_C1] += c1ctx.t_parts;
+                    prof.t[PR_MIX] += c1ctx.t_mix;
                 }
+                tw = PROF_NOW();
+                prof.t[PR_WAIT] += tw - tq;
             }
-            for (i = 0; i < LP_BLOCK; i++) {
-                int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
-                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r, m = (l >> 1) + (r >> 1);
-                if (al > pk)
-                    pk = al;
-                if (ar > pk)
-                    pk = ar;
-                mixl[i] += l;
-                mixr[i] += r;
-                if (rs)                              /* the sends: after the fader, mono */
-                    rev_in[i] += ((m >> 1) * rs) >> 6;
-                if (ds)
-                    dly_in[i] += ((m >> 1) * ds) >> 6;
-                if (dr)
-                    rev_in[i] += (int32_t)(((int64_t)rv[i] * g) >> 14);
-            }
-            pk >>= 6;
-            if (pk > 255)
-                pk = 255;
-            pt->peak = pk > pt->peak ? pk : pt->peak - (pt->peak >> 4) - 1;
-            if (pt->peak < 0)
-                pt->peak = 0;
-            prof.t[PR_MIX] += PROF_NOW() - tq;
+            prof.t[PR_MIX] += m0.t_mix;
         }
         fx_buses(rev_in, dly_in, mixl, mixr);
         tp = PROF_NOW();

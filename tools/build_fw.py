@@ -198,13 +198,14 @@ def hot_sections(mapfile, dis):
     allsec = {(n, o) for _, _, n, o in secs}
     synth = {(n, o) for n, o in allsec if o.endswith("synth.o")}
     render = (".text.synth_render", next((o for n, o in synth if n == ".text.synth_render"), ""))
-    if render not in synth or not calls:
-        raise SystemExit("hot_sections: synth_render's section, or the code's calls, not found")
-    hot = {render}
+    job = (".text.synth_c1_job", render[1])      # the second core's job: entered through a pointer too (fm1_cpu1.h)
+    if render not in synth or job not in synth or not calls:
+        raise SystemExit("hot_sections: synth_render's or synth_c1_job's section, or the code's calls, not found")
+    hot = {render, job}
     while True:                                   # what the render calls (any object), less what flash code calls
         grow = set().union(set(), *(calls.get(h, ()) for h in hot)) - hot
         hot |= grow
-        drop = set().union(set(), *(d for sct, d in calls.items() if sct not in hot)) & hot - {render}
+        drop = set().union(set(), *(d for sct, d in calls.items() if sct not in hot)) & hot - {render, job}
         hot -= drop
         if not grow - drop:
             break
@@ -233,10 +234,12 @@ def build_app(defs, product, version):
     inc = [f"-I{(SK / 'hal').relative_to(SRC)}", f"-I{(SK / 'src').relative_to(SRC)}", "-Isrc",
            f"-I{GEN.relative_to(SRC)}"]
     flags = [*CFLAGS, *defs, "-DLOUPE_FIRMWARE", *inc, f'-DFELUCCA_ID="{product}"', f'-DLOUPE_VERSION="{version}"']
-    objs = [OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o", OUT / "loupe_fw.o", *[OUT / f"{c}.o" for c in CORE]]
+    objs = [OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o", OUT / "fm1_cpu1.o", OUT / "loupe_fw.o",
+            *[OUT / f"{c}.o" for c in CORE]]
     tc_all(("cc", "-c", SK / "crt0.S", "-o", OUT / "crt0.o"),
            ("cc", "-c", SK / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
            ("cc", "-c", SK / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
+           ("cc", "-c", SK / "hal" / "fm1_cpu1.S", "-o", OUT / "fm1_cpu1.o"),   # the second core's entry, stacks
            ("cc", *flags, "-c", FW / "loupe_fw.c", "-o", OUT / "loupe_fw.o"),
            *[("cc", *flags, *(["-fno-optimize-sibling-calls"] if c in ("app", "synth") else []), "-c",
               SRC / "src" / f"{c}.c", "-o", OUT / f"{c}.o") for c in CORE])   # (a tail call is a jump: +-4 MiB, not

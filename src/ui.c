@@ -818,7 +818,7 @@ static void pct10_text(char *b, uint32_t v)       /* 123 -> "12.3%" */
 static void cpu_page(void)
 {
     static const char *const ENG_SHORT[4] = {"VA", "KIT", "DX", "EXT"};
-    static const char *const LBL[6] = {"LOOPER", "MIX", "DELAY", "REVERB", "MASTER", "OTHER"};
+    static const char *const LBL[6] = {"LOOPER", "MIX", "DELAY", "REVERB", "MASTER", "WAIT"};
     const synth_prof_t *pr = &APP.prof;
     uint32_t d = pr->blocks * SYNTH_PROF_BLOCK_TICKS / 1000u, v[6], sum = 0;
     char b[40], n[16];
@@ -836,7 +836,7 @@ static void cpu_page(void)
     fmt_int(n, (int)(pr->peak * 100u / SYNTH_PROF_BLOCK_TICKS));
     scat(b, n);
     scat(b, "%");
-    header_bar("CPU", b);
+    header_bar(synth_cores() == 2 ? "CPU  2 CORES" : "CPU  1 CORE", b);
     for (p = 0; p < LP_NTRK; p++) {               /* each track: its share, its voices, what one voice costs */
         int y = ROW_Y0 + p * 18, e = synth_engine(p);
         uint32_t c = pr->t[PR_PART0 + p] / d, vx = pr->vox[p] * 10u / pr->blocks;
@@ -861,11 +861,10 @@ static void cpu_page(void)
             }
         }
     }
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 5; i++)
         v[i] = pr->t[PR_LOOP + i];
-        sum += v[i];
-    }
-    v[5] = pr->t[PR_TOTAL] > sum ? pr->t[PR_TOTAL] - sum : 0;
+    v[5] = pr->t[PR_WAIT];                        /* core 0 waiting for core 2 */
+    (void)sum;
     gfx_fill(0, ROW_Y0 + 8 * 18 + 2, SCR_W, 1, C_LINE);
     for (i = 0; i < 6; i++) {
         int x = (i & 1) ? 124 : 6, y = ROW_Y0 + 8 * 18 + 6 + (i / 2) * 16;
@@ -876,8 +875,14 @@ static void cpu_page(void)
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
-    gfx_text(8, FOOT_Y + 2, &FONT_S, "% OF A BLOCK   v: VOICES", C_SOFT);
-    gfx_text_r(232, FOOT_Y + 2, &FONT_S, "SHIFT+FDR BANK", C_SOFT);
+    b[0] = 0;                                     /* core 2's tracks, and the key scan inside the render */
+    scat(b, "CORE 2 ");
+    pct10_text(b + 7, pr->t[PR_C1] / d);
+    gfx_text(8, FOOT_Y + 2, &FONT_S, b, C_SOFT);
+    b[0] = 0;
+    scat(b, "KEY SCAN ");
+    pct10_text(b + 9, pr->t[PR_SCAN] / d);
+    gfx_text_r(232, FOOT_Y + 2, &FONT_S, b, C_SOFT);
 }
 
 /* the platform's full-screen message (loupe_api.h): drawn instead of everything while set */

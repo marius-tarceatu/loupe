@@ -75,7 +75,9 @@ void synth_render(int16_t *lr, int frames);           /* interleaved stereo, fra
 
 /* the CPU measure (the keyboard: TIMER4 ticks, 24 MHz; elsewhere all 0): each stage of the render summed over the
  * blocks since the last take, the voices each part had summed the same way; the UI's CPU page takes it every second */
-enum { PR_PART0 = 0, PR_LOOP = 8, PR_MIX, PR_DLY, PR_REV, PR_MST, PR_TOTAL, PR_COUNT };
+enum { PR_PART0 = 0, PR_LOOP = 8, PR_MIX, PR_DLY, PR_REV, PR_MST, PR_TOTAL, PR_C1, PR_WAIT, PR_SCAN, PR_COUNT };
+/* (PR_TOTAL: core 0's whole render, the key scan nesting in it too; PR_C1: core 1 rendering its parts; PR_WAIT: core 0
+ * waiting for it; PR_SCAN: the key scan's interrupts inside the render (the platform: synth_prof_scan)) */
 typedef struct {
     uint32_t blocks, peak;       /* blocks measured; the most one block took */
     uint32_t t[PR_COUNT];
@@ -83,6 +85,9 @@ typedef struct {
 } synth_prof_t;
 #define SYNTH_PROF_BLOCK_TICKS 17415u   /* a block: 32 frames at 44.1 kHz = 725.6 us, in 24 MHz ticks */
 void synth_prof_take(synth_prof_t *out);
+void synth_prof_scan(uint32_t ticks);                 /* (the audio interrupt) the key scan's time inside a render */
+void synth_set_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
+int synth_cores(void);                                /* 2 while the second core renders parts, else 1 */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
 void synth_copy(int src, int dst);                     /* dst sounds as src: engine, preset, parameters, sends, level */

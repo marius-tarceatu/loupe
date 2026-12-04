@@ -368,6 +368,25 @@ static int snapshot(const track_lp_t *t, snap_ev *out)
     return n;
 }
 
+/* the second core, stood in for: the job runs at once (the order of the sums differs, integer sums do not care) */
+static int sim_jobs, sim_fail;
+static uint32_t sim_masks;
+static int sim_run(void (*fn)(uint32_t), uint32_t arg)
+{
+    sim_jobs++;
+    sim_masks |= arg;
+    fn(arg);
+    return 1;
+}
+static int sim_wait(void)
+{
+    if (sim_fail) {
+        sim_fail = 0;
+        return -1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     int i;
@@ -1071,6 +1090,37 @@ int main(void)
         }
         printf("   velocity 40 vs 120: %.1f dB, brightness x%.1f\n", 10 * log10(e[1] / e[0]), hf[1] / hf[0]);
         CHECK(e[1] > e[0] * 4 && hf[1] > hf[0] * 1.5, "keys: a harder note is louder and brighter");
+        {   /* two cores (stood in for): the tracks split by their voices, the mixes added; a failed wait: one core */
+            int j, pk1, pk2;
+            long t1;
+            for (j = 0; j < 6; j++)
+                synth_note(3, 48 + j * 3, 100, 1);       /* keys: six voices */
+            synth_note(4, 60, 100, 1);                   /* and the pad */
+            run_ms(100);
+            t1 = frame_pos;
+            run_ms(100);
+            pk1 = peak_in(t1, frame_pos);
+            loupe_second_core(sim_run, sim_wait);
+            sim_jobs = 0;
+            sim_masks = 0;
+            t1 = frame_pos;
+            run_ms(100);
+            pk2 = peak_in(t1, frame_pos);
+            printf("   two cores: %d jobs, core 2 took tracks 0x%02x; peak %d (one core %d)\n", sim_jobs, sim_masks, pk2, pk1);
+            CHECK(synth_cores() == 2 && sim_jobs > 100, "two cores: a job each block");
+            CHECK(sim_masks && !(sim_masks & ~0x18u), "two cores: the second takes the busy tracks (keys, pad)");
+            CHECK(pk2 > pk1 / 2 && pk2 < pk1 * 2, "two cores: the same sound");
+            sim_fail = 1;
+            run_ms(20);
+            CHECK(synth_cores() == 1, "a job that failed: one core from then on");
+            t1 = frame_pos;
+            run_ms(50);
+            CHECK(peak_in(t1, frame_pos) > pk1 / 2, "and the sound goes on");
+            for (j = 0; j < 6; j++)
+                synth_note(3, 48 + j * 3, 0, 0);
+            synth_note(4, 60, 0, 0);
+            run_ms(2000);
+        }
     }
     {   /* BRIGHTNESS and CUTOFF move the high end */
         double hf[3];

@@ -267,6 +267,16 @@ void loupe_set_load(int pct)
     APP.load = (uint8_t)lp_clamp(pct, 0, 100);
 }
 
+void loupe_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void))
+{
+    synth_set_second_core(run, wait);
+}
+
+void loupe_scan_ticks(uint32_t ticks)
+{
+    synth_prof_scan(ticks);
+}
+
 void loupe_set_usb_audio(int khz)
 {
     if (APP.usb_khz != (uint8_t)khz && APP.page == PG_GLOBAL)

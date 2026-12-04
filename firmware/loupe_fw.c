@@ -34,9 +34,10 @@
 #define FELUCCA_USB_PID 0x0003   /* (pid.codes test id, as Skiff's 0x0001) its own: a computer that met Skiff or Felucca
                                   * on 0x0001 kept their name ("Felucca") for the device; Loupe's comes up fresh */
 #define FELUCCA_UART 0           /* the SMK's TRS jack is MIDI OUT (smk_uart_tx.h): no MIDI IN */
-#define FELUCCA_CPU2 0           /* one core */
-#define FM1_CPU1_USED 0
-#define FM1_CPU1_HOLD 1          /* but held at boot and before each reset, as Skiff does (fm1_sys.h): a second core
+#define FELUCCA_CPU2 1           /* two cores: the second renders part of the tracks (4 Dec: voices were ~85 % of the
+                                  * load, about 20 voices filled one core) */
+#define FM1_CPU1_USED 1
+#define FM1_CPU1_HOLD 1          /* and held at boot and before each reset, as Skiff does (fm1_sys.h): a second core
                                   * left running would read the RAM being cleared, or take a vector meant for core 0 */
 #define FELUCCA_CAST 0
 #ifndef FELUCCA_ID
@@ -53,6 +54,7 @@
 #include "fm1_sys.h"
 #include "fm1_irq.h"
 #include "fm1_guard.h"
+#include "fm1_cpu1.h"
 #include "smk_input.h"
 #include "smk_compat.h"
 #include "smk_uart_tx.h"
@@ -447,6 +449,7 @@ void fm1_alnk0_irq(void)                                /* via isr_alnk0 (hal/fm
                 w[i] *= 128;                               /* Q15 -> 24 bit, Skiff's level */
         }
         fm1_audio_ack_half();
+        loupe_scan_ticks(t5_nested_ticks);                 /* (the CPU page: the key scan inside the render) */
         us = (fm1_ticks() - t0 - t5_nested_ticks) / FM1_TICKS_PER_US;
         audio_load_q8 = (audio_load_q8 * 31u + us * 256u / (HALF_FRAMES * 1000000u / 44100u)) / 32u;
     }
@@ -762,6 +765,23 @@ static void system_poll(void)
         enter_uboot("BOOT ROM (USB)");
 }
 
+/* the second core (hal/fm1_cpu1.h, from X0X, Melodee, Jangada, as Felucca 1.6.1 and Skiff 1.3): started once the
+ * guards are on, the PC limits open while it boots through the ROM, then on again. It renders a share of the tracks
+ * inside the audio interrupt (synth.c); a unit that misreads a job, or a job that stalls, holds it: one core */
+static int c1_run(void (*fn)(uint32_t), uint32_t arg) { return fm1_cpu1_run(fn, arg); }
+static int c1_wait(void) { return fm1_cpu1_wait(); }
+
+static void second_core_start(void)
+{
+    int ok;
+    fm1_guard_unlock_top();                             /* (its entry word, 0x01C7FFF8) */
+    fm1_guard_pc_open();
+    ok = fm1_cpu1_start() == 0;
+    fm1_guard_enable(FM1_GUARD_PC);
+    if (ok)
+        loupe_second_core(c1_run, c1_wait);
+}
+
 /* two boots in a row died early: no sound, no core, only what an update needs */
 static void safe_loop(void)
 {
@@ -816,6 +836,8 @@ static void loupe_main(void)
         for (i = 0; i < 2u * HALF_WORDS; i++)
             abuf[i] = 0;
     }
+    DIAG(11, "SECOND CORE");
+    second_core_start();
     DIAG(11, "AUDIO");
     fm1_audio_init(abuf, HALF_WORDS, isr_alnk0, 3);
     DIAG(12, "USB");
