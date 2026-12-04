@@ -4,8 +4,9 @@
 #define LOUPE_APP_H
 #include "loupe.h"
 #include "session.h"
+#include "synth.h"
 
-enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP };
+enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU };   /* PG_CPU: SHIFT + FADER BANK */
 enum { SM_SAVE, SM_LOAD, SM_DELETE };           /* the sessions page's action */
 
 typedef struct {
@@ -14,6 +15,8 @@ typedef struct {
     uint8_t shift_held, shift_used;
     uint32_t shift_until;        /* (a tapped SHIFT's end) */
     uint8_t knob_speed;          /* the step a knob turn makes now: 1 slow .. 8 fast (loupe_encoder) */
+    synth_prof_t prof;           /* the CPU page: the last second's measure (synth_prof_take) */
+    uint32_t prof_at;
     uint8_t page, sound_page;
     uint8_t padmode;             /* 0 loop, 1 drum */
     uint8_t fbank;               /* faders: 0 tracks 1-4, 1 tracks 5-8 */

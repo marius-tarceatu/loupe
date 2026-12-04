@@ -43,6 +43,15 @@ static inline __attribute__((always_inline)) void *sy_memcpy(void *d, const void
 
 static uint32_t voice_clock;     /* note-ons, all parts: a voice's age (VA and KEYS) */
 
+/* the CPU measure (synth.h): TIMER4 read straight (a call out of the RAM code would not reach the platform's) */
+#ifdef LOUPE_FIRMWARE
+#define PROF_NOW() (*(volatile uint32_t *)0x10804u)   /* TIMER4's count, 24 MHz (skiff/hal/fm1_time.h) */
+#else
+#define PROF_NOW() 0u
+#endif
+static synth_prof_t prof;
+static volatile uint8_t prof_clear;
+
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
     uint8_t eng, preset, level, mute_live;
@@ -458,6 +467,12 @@ static int part_has_voice(int p)
     return 0;
 }
 
+void synth_prof_take(synth_prof_t *out)
+{
+    *out = prof;                                     /* (a block may land between: a block's worth, no matter) */
+    prof_clear = 1;
+}
+
 void synth_render(int16_t *lr, int frames)
 {
     int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
@@ -466,7 +481,14 @@ void synth_render(int16_t *lr, int frames)
     for (f = 0; f + LP_BLOCK <= frames; f += LP_BLOCK) {
         extern void app_audio_block(void);
         void (*volatile looper_block_fn)(void) = app_audio_block;   /* (a pointer: from RAM to flash, see app.c) */
+        uint32_t tb = PROF_NOW(), tp, tq;
+        if (prof_clear) {
+            lp_memset(&prof, 0, sizeof prof);
+            prof_clear = 0;
+        }
         looper_block_fn();                           /* the looper and the queued commands, once a block */
+        tp = PROF_NOW();
+        prof.t[PR_LOOP] += tp - tb;
         lp_memset(mixl, 0, sizeof mixl);
         lp_memset(mixr, 0, sizeof mixr);
         lp_memset(rev_in, 0, sizeof rev_in);
@@ -489,16 +511,25 @@ void synth_render(int16_t *lr, int frames)
                 }
             } else
                 pt->quiet = 0;
+            tp = PROF_NOW();
             lp_memset(bl, 0, sizeof bl);
             lp_memset(br, 0, sizeof br);
-            if (pt->eng == ENG_VA)
+            if (pt->eng == ENG_VA) {
+                const va_part_t *vp = va_of(p);
+                for (i = 0; i < NVOICE; i++)
+                    prof.vox[p] += vp->v[i].active;
                 va_render(p, bl, br);
-            else if (pt->eng == ENG_KEYS)
+            } else if (pt->eng == ENG_KEYS) {
+                const keys_part_t *kp = keys_of(p);
+                for (i = 0; i < NVOICE; i++)
+                    prof.vox[p] += kp->live[i];
                 keys_render(p, bl, br);
-            else {
+            } else {
                 lp_memset(rv, 0, sizeof rv);
                 dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
             }
+            tq = PROF_NOW();
+            prof.t[PR_PART0 + p] += tq - tp;
             g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
             if (pt->mute_live)
                 g = 0;
@@ -539,8 +570,10 @@ void synth_render(int16_t *lr, int frames)
             pt->peak = pk > pt->peak ? pk : pt->peak - (pt->peak >> 4) - 1;
             if (pt->peak < 0)
                 pt->peak = 0;
+            prof.t[PR_MIX] += PROF_NOW() - tq;
         }
         fx_buses(rev_in, dly_in, mixl, mixr);
+        tp = PROF_NOW();
         lp_memset(clk, 0, sizeof clk);
         if (click_amp > 64) {                        /* the click: after the effects and the compressor */
             int32_t a0 = click_amp, a1;
@@ -553,5 +586,11 @@ void synth_render(int16_t *lr, int frames)
             }
         }
         fx_master(mixl, mixr, clk, lr + f * 2);
+        tq = PROF_NOW();
+        prof.t[PR_MST] += tq - tp;
+        prof.t[PR_TOTAL] += tq - tb;
+        if (tq - tb > prof.peak)
+            prof.peak = tq - tb;
+        prof.blocks++;
     }
 }

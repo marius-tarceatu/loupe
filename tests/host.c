@@ -2123,6 +2123,26 @@ int main(void)
         run_to_tick(LP_BAR + 50);
         CHECK(LP.t[2].state == TS_PLAY && !LP.met_on, "AUTO-OFF: the first take closed, the metronome off");
         shot("46_main_theme");
+        {   /* SHIFT + FADER BANK: the CPU page (measured on the keyboard; here: made-up numbers for the layout) */
+            int j;
+            shift_btn(BTN_FADERBANK);
+            run_ms(20);
+            CHECK(APP.page == PG_CPU, "SHIFT + FADER BANK: the CPU page");
+            APP.prof.blocks = 1378;
+            for (j = 0; j < PR_COUNT; j++)
+                APP.prof.t[j] = (uint32_t)(1378u * 17415u / 1000u * (j < 8 ? 40u + 30u * (uint32_t)j : 25u));
+            APP.prof.t[PR_TOTAL] = 1378u * 17415u / 1000u * 640u;
+            APP.prof.peak = 17415u * 81u / 100u;
+            for (j = 0; j < 8; j++)
+                APP.prof.vox[j] = 1378u * (uint32_t)j;
+            APP.prof_at = APP.now;
+            APP.dirty = 1;
+            run_ms(20);
+            shot("48_cpu_page");
+            shift_btn(BTN_FADERBANK);
+            run_ms(20);
+            CHECK(APP.page == PG_MAIN, "SHIFT + FADER BANK again: back");
+        }
         btn(BTN_PLAY);
         run_ms(2000);
         CHECK(store_len[LP_SETTINGS_SLOT] == 16, "the device settings saved once they rest");

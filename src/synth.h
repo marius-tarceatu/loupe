@@ -72,6 +72,17 @@ typedef struct {
 
 void synth_init(void);
 void synth_render(int16_t *lr, int frames);           /* interleaved stereo, frames a multiple of LP_BLOCK */
+
+/* the CPU measure (the keyboard: TIMER4 ticks, 24 MHz; elsewhere all 0): each stage of the render summed over the
+ * blocks since the last take, the voices each part had summed the same way; the UI's CPU page takes it every second */
+enum { PR_PART0 = 0, PR_LOOP = 8, PR_MIX, PR_DLY, PR_REV, PR_MST, PR_TOTAL, PR_COUNT };
+typedef struct {
+    uint32_t blocks, peak;       /* blocks measured; the most one block took */
+    uint32_t t[PR_COUNT];
+    uint32_t vox[8];
+} synth_prof_t;
+#define SYNTH_PROF_BLOCK_TICKS 17415u   /* a block: 32 frames at 44.1 kHz = 725.6 us, in 24 MHz ticks */
+void synth_prof_take(synth_prof_t *out);
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
 void synth_copy(int src, int dst);                     /* dst sounds as src: engine, preset, parameters, sends, level */

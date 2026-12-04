@@ -952,6 +952,14 @@ void loupe_button(int id, int down)
         toast(APP.padmode ? "PADS: PLAY" : "PADS: LOOPS");
         break;
     case BTN_FADERBANK:
+        if (s) {                                 /* SHIFT + FADER BANK: the CPU page (again: back) */
+            APP.page = (uint8_t)(APP.page == PG_CPU ? PG_MAIN : PG_CPU);
+            synth_prof_take(&APP.prof);          /* (starts a fresh second) */
+            APP.prof.blocks = 0;
+            APP.prof_at = APP.now;
+            APP.dirty = 1;
+            break;
+        }
         APP.fbank ^= 1u;
         lp_memset(APP.fader_pick, 0, sizeof APP.fader_pick);
         toast(APP.fbank ? "FADERS: TRACKS 5-8" : "FADERS: TRACKS 1-4");
@@ -1275,6 +1283,11 @@ void loupe_control(uint32_t now)
 {
     int i;
     APP.now = now;
+    if (APP.page == PG_CPU && now - APP.prof_at >= 1000u) {   /* the CPU page: a second's measure */
+        synth_prof_take(&APP.prof);
+        APP.prof_at = now;
+        APP.dirty = 1;
+    }
     if (APP.shift && !APP.shift_held && (int32_t)(now - APP.shift_until) >= 0) {
         APP.shift = 0;                           /* a tapped SHIFT ran out */
         APP.dirty = 1;

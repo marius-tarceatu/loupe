@@ -413,12 +413,15 @@ static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
             din |= dly_in[i];
             rin |= rev_in[i];
         }
+        uint32_t t0 = PROF_NOW(), t1;
         if (din || dly_quiet < DLY_REST) {
             if (fx_delay(dly_in, wet))
                 dly_quiet = 0;
             else
                 dly_quiet++;
         }
+        t1 = PROF_NOW();
+        prof.t[PR_DLY] += t1 - t0;
         if (rin || hl_quiet < HL_REST) {
             if (fx_reverb(rev_in, wet))
                 hl_quiet = 0;
@@ -426,6 +429,7 @@ static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
                 hl_quiet++;
         } else
             lp_memset(hl.sd, 0, sizeof hl.sd);
+        prof.t[PR_REV] += PROF_NOW() - t1;
     }
     for (i = 0; i < CTL; i++) {
         int32_t sd = hl.sd[i];

@@ -807,6 +807,79 @@ static void session_page(void)
     gfx_text_r(232, FOOT_Y + 2, &FONT_S, "KNOB 1: ACTION", C_SOFT);
 }
 
+/* the CPU page (SHIFT + FADER BANK): the last second, as a share of the time a block has (725.6 us) */
+static void pct10_text(char *b, uint32_t v)       /* 123 -> "12.3%" */
+{
+    char n[8] = {'.', (char)('0' + v % 10), '%', 0};
+    fmt_int(b, (int)(v / 10));
+    scat(b, n);
+}
+
+static void cpu_page(void)
+{
+    static const char *const ENG_SHORT[4] = {"VA", "KIT", "DX", "EXT"};
+    static const char *const LBL[6] = {"LOOPER", "MIX", "DELAY", "REVERB", "MASTER", "OTHER"};
+    const synth_prof_t *pr = &APP.prof;
+    uint32_t d = pr->blocks * SYNTH_PROF_BLOCK_TICKS / 1000u, v[6], sum = 0;
+    char b[40], n[16];
+    int p, i;
+    if (!d || !pr->t[PR_TOTAL]) {
+        header_bar("CPU", "");
+        gfx_text_c(SCR_W / 2, 100, &FONT_M, pr->blocks ? "MEASURED ON THE KEYBOARD" : "MEASURING...", C_SOFT);
+        gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+        gfx_text(8, FOOT_Y + 2, &FONT_S, "SHIFT + FADER BANK: BACK", C_SOFT);
+        return;
+    }
+    b[0] = 0;
+    pct10_text(b, pr->t[PR_TOTAL] / d);
+    scat(b, "  PEAK ");
+    fmt_int(n, (int)(pr->peak * 100u / SYNTH_PROF_BLOCK_TICKS));
+    scat(b, n);
+    scat(b, "%");
+    header_bar("CPU", b);
+    for (p = 0; p < LP_NTRK; p++) {               /* each track: its share, its voices, what one voice costs */
+        int y = ROW_Y0 + p * 18, e = synth_engine(p);
+        uint32_t c = pr->t[PR_PART0 + p] / d, vx = pr->vox[p] * 10u / pr->blocks;
+        sum += pr->t[PR_PART0 + p];
+        fmt_int(b, p + 1);
+        gfx_text(6, y, &FONT_S, b, C_DIM);
+        gfx_text(20, y, &FONT_S, TRACK_NAME[p], C_INK);
+        gfx_text(84, y, &FONT_S, ENG_SHORT[e & 3], C_SOFT);
+        b[0] = 0;
+        pct10_text(b, c);
+        gfx_text_r(150, y, &FONT_S, b, c >= 150 ? C_ACC : C_INK);
+        if (e == ENG_VA || e == ENG_KEYS) {
+            fmt_int(b, (int)(vx / 10));
+            n[0] = '.', n[1] = (char)('0' + vx % 10), n[2] = 'v', n[3] = 0;
+            scat(b, n);
+            gfx_text_r(192, y, &FONT_S, b, C_SOFT);
+            if (vx >= 5) {                        /* (half a voice on average at least) */
+                b[0] = 0;
+                pct10_text(b, c * 10u / vx);
+                scat(b, "/v");
+                gfx_text_r(236, y, &FONT_S, b, C_SOFT);
+            }
+        }
+    }
+    for (i = 0; i < 5; i++) {
+        v[i] = pr->t[PR_LOOP + i];
+        sum += v[i];
+    }
+    v[5] = pr->t[PR_TOTAL] > sum ? pr->t[PR_TOTAL] - sum : 0;
+    gfx_fill(0, ROW_Y0 + 8 * 18 + 2, SCR_W, 1, C_LINE);
+    for (i = 0; i < 6; i++) {
+        int x = (i & 1) ? 124 : 6, y = ROW_Y0 + 8 * 18 + 6 + (i / 2) * 16;
+        gfx_text(x, y, &FONT_S, LBL[i], C_SOFT);
+        b[0] = 0;
+        pct10_text(b, v[i] / d);
+        gfx_text_r(x + 110, y, &FONT_S, b, C_INK);
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    gfx_text(8, FOOT_Y + 2, &FONT_S, "% OF A BLOCK   v: VOICES", C_SOFT);
+    gfx_text_r(232, FOOT_Y + 2, &FONT_S, "SHIFT+FDR BANK", C_SOFT);
+}
+
 /* the platform's full-screen message (loupe_api.h): drawn instead of everything while set */
 static char msg_title[24], msg_line[40];
 
@@ -847,6 +920,7 @@ void ui_draw(void)
     case PG_FX: fx_page(); break;
     case PG_ARP: arp_page(); break;
     case PG_SESSION: session_page(); break;
+    case PG_CPU: cpu_page(); break;
     default:
         main_header();
         for (i = 0; i < LP_NTRK; i++)
