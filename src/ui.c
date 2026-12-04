@@ -575,15 +575,18 @@ static void loop_page(void)
 }
 
 /* ---- the GLOBE page: a settings list, one row a setting, its knob in a disc on the left (knobs 1 and 8 share
-   the tempo row: the beats and the tenths); the knob turned last lights its row. Rows 30 pixels from y = 25. */
+   the tempo row: the beats and the tenths; knob 5 has none since the metronome's auto-off went, 4 Dec); the knob
+   turned last lights its row. Six rows of 34 pixels from y = 25; GL_MID: a row's middle. */
 #define GL_Y0 25
-#define GL_ROW 30
+#define GL_ROW 34
+#define GL_ROWS 6
+#define GL_MID (GL_ROW / 2)
 
 static void gl_badge(int cx, int y, int n, int on)
 {
     char d[2] = {(char)('0' + n), 0};
-    gfx_disc(cx, y + 15, 8, on ? C_ACC : C_LANE);
-    gfx_text_c(cx, y + 7, &FONT_S, d, on ? C_ACC_INK : C_SOFT);
+    gfx_disc(cx, y + GL_MID, 8, on ? C_ACC : C_LANE);
+    gfx_text_c(cx, y + GL_MID - 8, &FONT_S, d, on ? C_ACC_INK : C_SOFT);
 }
 
 /* a row's frame: its ground, its line and its label beside the knob's disc */
@@ -592,11 +595,11 @@ static int gl_row(int r, int knob, const char *label, int on)
     int y = GL_Y0 + r * GL_ROW;
     if (on)
         gfx_fill(0, y, SCR_W, GL_ROW - 1, C_SEL);
-    if (r < 6)
+    if (r < GL_ROWS - 1)
         gfx_fill(0, y + GL_ROW - 1, SCR_W, 1, C_LINE);
     if (knob >= 0)
         gl_badge(16, y, knob + 1, on);
-    gfx_text(knob >= 0 ? 30 : 47, y + 7, &FONT_S, label, on ? C_ACC : C_INK);
+    gfx_text(knob >= 0 ? 30 : 47, y + GL_MID - 8, &FONT_S, label, on ? C_ACC : C_INK);
     return y;
 }
 
@@ -609,8 +612,8 @@ static void gl_choice(int y, const char *const *names, int n, int cur, int on)
     int i, x = 232 - n * 30 - (n - 1) * 2;
     for (i = 0; i < n; i++, x += 32) {
         int lit = i == cur;
-        gfx_round(x, y + 6, 30, 18, 3, lit ? GL_LIT(on) : C_LANE);
-        gfx_text_c(x + 15, y + 7, &FONT_S, names[i], lit ? (on ? C_ACC_INK : C_BG) : C_SOFT);
+        gfx_round(x, y + GL_MID - 9, 30, 18, 3, lit ? GL_LIT(on) : C_LANE);
+        gfx_text_c(x + 15, y + GL_MID - 8, &FONT_S, names[i], lit ? (on ? C_ACC_INK : C_BG) : C_SOFT);
     }
 }
 
@@ -636,9 +639,9 @@ static int gl_tab(int xr, int y, const font_t *f, const char *s, uint16_t c)
 /* an ON / OFF switch, right-aligned, its word to its left */
 static void gl_switch(int y, int v, int on)
 {
-    gfx_text_r(194, y + 7, &FONT_S, v ? "ON" : "OFF", on ? C_ACC : C_INK);
-    gfx_round(200, y + 7, 32, 16, 8, v ? (on ? C_ACC_DIM : RGB(74, 74, 80)) : C_LANE);
-    gfx_disc(v ? 224 : 208, y + 15, 6, v ? GL_LIT(on) : RGB(90, 90, 96));
+    gfx_text_r(194, y + GL_MID - 8, &FONT_S, v ? "ON" : "OFF", on ? C_ACC : C_INK);
+    gfx_round(200, y + GL_MID - 8, 32, 16, 8, v ? (on ? C_ACC_DIM : RGB(74, 74, 80)) : C_LANE);
+    gfx_disc(v ? 224 : 208, y + GL_MID, 6, v ? GL_LIT(on) : RGB(90, 90, 96));
 }
 
 static void global_page(void)
@@ -671,13 +674,13 @@ static void global_page(void)
     {
         char d[4] = {'.', (char)('0' + LP.bpm10 % 10), 0, 0};
         uint16_t c = looper_following() ? C_MUTED : C_INK;
-        int xd = gl_tab(232, y + 5, &FONT_M, d, k == 7 ? C_ACC : c), xb;
+        int xd = gl_tab(232, y + GL_MID - 10, &FONT_M, d, k == 7 ? C_ACC : c), xb;
         fmt_int(b, LP.bpm10 / 10);
-        xb = gl_tab(xd - 1, y + 5, &FONT_M, b, k == 0 ? C_ACC : c);
+        xb = gl_tab(xd - 1, y + GL_MID - 10, &FONT_M, b, k == 0 ? C_ACC : c);
         if (k == 7)
-            gfx_fill(xd, y + 25, 232 - xd, 2, C_ACC);
+            gfx_fill(xd, y + GL_MID + 10, 232 - xd, 2, C_ACC);
         if (k == 0)
-            gfx_fill(xb, y + 25, xd - 1 - xb, 2, C_ACC);
+            gfx_fill(xb, y + GL_MID + 10, xd - 1 - xb, 2, C_ACC);
     }
 
     y = gl_row(1, 1, "LOOP CLOSES ON", k == 1);
@@ -690,23 +693,20 @@ static void global_page(void)
     y = gl_row(3, 3, "METRONOME LEVEL", on);
     fmt_int(b, APP.met_level * 100 / 127);
     scat(b, "%");
-    gl_tab(232, y + 7, &FONT_S, b, on ? C_ACC : C_INK);
-    gfx_fill(126, y + 13, 72, 5, C_LANE);
-    gfx_fill(126, y + 13, 72 * APP.met_level / 127, 5, GL_LIT(on));
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gfx_fill(126, y + GL_MID - 2, 72, 5, C_LANE);
+    gfx_fill(126, y + GL_MID - 2, 72 * APP.met_level / 127, 5, GL_LIT(on));
 
-    y = gl_row(4, 4, "METRONOME AUTO-OFF", k == 4);
-    gl_switch(y, LP.met_auto, k == 4);
-
-    y = gl_row(5, 5, "CLOCK", k == 5);
+    y = gl_row(4, 5, "CLOCK", k == 5);
     gl_choice(y, clocks, app_has_trs_in() ? 3 : 2, LP.clock_src == CLK_USB ? 1 : LP.clock_src == CLK_TRS ? 2 : 0, k == 5);
 
     on = k == 6;
-    y = gl_row(6, 6, "THEME", on);
+    y = gl_row(5, 6, "THEME", on);
     for (i = 0; i < LP_NTHEMES; i++) {           /* a swatch a theme, the chosen one framed */
         int x = 232 - LP_NTHEMES * 9 - (LP_NTHEMES - 1) * 3 + i * 12;
         if (i == APP.theme)
-            gfx_frame(x - 2, y + 6, 13, 18, 1, on ? C_INK : C_SOFT);
-        gfx_fill(x, y + 8, 9, 14, rgb565(THEME_RGB[i]));
+            gfx_frame(x - 2, y + GL_MID - 9, 13, 18, 1, on ? C_INK : C_SOFT);
+        gfx_fill(x, y + GL_MID - 7, 9, 14, rgb565(THEME_RGB[i]));
     }
 }
 

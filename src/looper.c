@@ -384,8 +384,6 @@ static void finalize(int i)
     t->od = 0;
     t->close_at = OPEN;
     t->wraps = 1;
-    if (LP.met_auto)
-        LP.met_on = 0;                               /* the option: the loop keeps the time now */
     fresh_until[i] = 3;
     t->cursor = 0;
     cursor_dirty[i] = 1;

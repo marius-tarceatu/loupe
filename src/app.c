@@ -106,7 +106,7 @@ static void cat(char *d, const char *s, int max)
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
-    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY, OP_METAUTO
+    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -211,7 +211,6 @@ static void run(const cmd_t *c)
     case OP_ARP: arp_set(t, c->b, c->c); break;
     case OP_REPEAT: arp_repeat(c->a, c->b); break;
     case OP_TRANS: looper_set_transpose(t, c->b - 64); break;
-    case OP_METAUTO: LP.met_auto = c->a; break;
     case OP_COPY: {                          /* a: from, b: to */
         int d = c->b;
         arp_stop(d);
@@ -483,11 +482,10 @@ void loupe_init(void)
     APP.met_level = 90;
     APP.pop_frac = -1;
     APP.copy_pending = -1;
-    {                                            /* the device's settings (theme, metronome option, clock) */
+    {                                            /* the device's settings (theme, clock, master volume) */
         settings_t st;
         if (settings_load(&st)) {
             APP.theme = (uint8_t)(st.theme % LP_NTHEMES);
-            LP.met_auto = st.met_auto;
             looper_set_clock(st.clock_src == CLK_TRS && (caps & LP_CAP_NO_TRS_IN) ? CLK_INT : st.clock_src);
             if (st.master <= 127)
                 synth_set_fx(FXG_MASTER, st.master);
@@ -1157,10 +1155,7 @@ void loupe_encoder(int k, int delta)
         } else if (k == 3) {
             APP.met_level = (uint8_t)lp_clamp(APP.met_level + delta * 4, 0, 127);
             push(OP_CLICK, APP.met_level, 0, 0);
-        } else if (k == 4) {
-            push(OP_METAUTO, delta > 0, 0, 0);
-            settings_changed();
-        } else if (k == 5) {
+        } else if (k == 5) {                     /* (knob 5: nothing; the metronome is CHORD's alone, 4 Dec) */
             int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, caps & LP_CAP_NO_TRS_IN ? CLK_USB : CLK_TRS);
             if (src != LP.clock_src) {
                 push(OP_CLKSRC, src, 0, 0);
@@ -1333,7 +1328,7 @@ void loupe_control(uint32_t now)
          * a master volume turned during a loop is saved when it stops) */
         settings_t st;
         st.theme = APP.theme;
-        st.met_auto = LP.met_auto;
+        st.met_auto = 0;                         /* (the metronome's auto-off, gone: CHORD alone switches it) */
         st.clock_src = LP.clock_src;
         st.master = (uint8_t)synth_fx(FXG_MASTER);
         settings_save(&st);

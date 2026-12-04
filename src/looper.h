@@ -83,7 +83,6 @@ typedef struct {
     uint8_t close_q;             /* CQ_* */
     uint8_t countin;             /* count-in before recording from stop: 1 bar */
     uint8_t met_on;              /* metronome clicks */
-    uint8_t met_auto;            /* the metronome goes off as a first take closes (GLOBE: METRONOME AUTO-OFF) */
     int32_t stop_at;             /* stop at this global tick (end of bar), INT32_MIN = none */
     int32_t last_beat;           /* the last beat the metronome clicked */
     uint8_t clock_src;           /* CLK_INT: Loupe's own tempo, sent as MIDI clock; CLK_USB / CLK_TRS: followed */

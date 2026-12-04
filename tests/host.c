@@ -1861,7 +1861,7 @@ int main(void)
     }
 
     /* 12. step 7: the effects (sends, reverb, delay, compressor, bypass, the FX page), the arpeggiator, note repeat,
-     * copy track, transpose, the metronome's auto-off, the theme and the device settings, sessions v2 (and v1) */
+     * copy track, transpose, the theme and the device settings, sessions v2 (and v1) */
     if (LP.xport != XP_STOPPED)
         btn(BTN_PLAY);
     looper_set_tempo(1200);
@@ -2174,11 +2174,14 @@ int main(void)
         btn(BTN_PLAY);
         run_ms(50);
 
-        /* the metronome's auto-off (Global): it goes off as a first take closes */
+        /* the GLOBE page; knob 5 has nothing (the metronome's auto-off went: CHORD alone switches it, 4 Dec) */
         btn(BTN_GLOBE);
-        loupe_encoder(4, 1);
-        run_ms(10);
-        CHECK(LP.met_auto, "Global knob 5: METRONOME AUTO-OFF on");
+        {
+            int m = LP.met_on;
+            loupe_encoder(4, 1);
+            run_ms(10);
+            CHECK(LP.met_on == m, "Global knob 5: nothing (the metronome is CHORD's)");
+        }
         turn(6, 1, 3);                           /* THEME: PINK */
         shot("45_global_theme");
         CHECK(APP.theme == 3, "Global knob 7: the theme");
@@ -2215,7 +2218,10 @@ int main(void)
         run_to_tick(LP_BAR - 200);
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         run_to_tick(LP_BAR + 50);
-        CHECK(LP.t[2].state == TS_PLAY && !LP.met_on, "AUTO-OFF: the first take closed, the metronome off");
+        CHECK(LP.t[2].state == TS_PLAY && LP.met_on, "the first take closed, the metronome still on (CHORD's alone)");
+        btn(BTN_CHORD);                          /* and CHORD switches it off */
+        run_ms(10);
+        CHECK(!LP.met_on, "CHORD: the metronome off");
         shot("46_main_theme");
         {   /* SHIFT + FADER BANK: the CPU page (measured on the keyboard; here: made-up numbers for the layout) */
             int j;
@@ -2315,7 +2321,7 @@ int main(void)
         /* the device settings come back at power-up */
         loupe_init();
         run_ms(50);
-        CHECK(APP.theme == 3 && LP.met_auto, "power-up: the theme and the metronome option from the settings");
+        CHECK(APP.theme == 3, "power-up: the theme from the settings");
         {   /* SHIFT + knob 1: the master volume, any page, kept by the keyboard; SHIFT + knob 2: the track's volume */
             int m0 = synth_fx(FXG_MASTER), v0, pg = APP.page;
             APP.sel = 2;
