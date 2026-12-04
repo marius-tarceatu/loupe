@@ -400,8 +400,8 @@ static inline int32_t va_tap(const tsvf_t *c, int32_t k, int32_t in, int32_t *ic
     return ft == 1u ? v1 : in - ((k * v1) >> 12) - v2;
 }
 
-static void va_voice_run(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *R)
-{
+static __attribute__((noinline)) void va_voice_run(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *R)
+{   /* (its own function: one call a voice a block; its machine code readable in the build log) */
     uint32_t ph1 = v->ph1, ph2 = v->ph2, skip = v->skip, i;
     int32_t ic1 = v->ic1, ic2 = v->ic2, ic3 = v->ic3, ic4 = v->ic4, nst = v->nst, pend = v->pend;
     for (i = 0; i < LP_BLOCK; i++) {

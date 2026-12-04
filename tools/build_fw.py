@@ -283,6 +283,20 @@ def build_app(defs, product, version):
     return bytes(img), syms, dis, rt
 
 
+def print_fn(dis, syms, name):
+    """one function's disassembly, from the symbol table's address and size"""
+    m = re.search(r"^([0-9a-f]{8}) .{6}F (\S+)\s+([0-9a-f]+) " + re.escape(name) + r"$", syms, re.M)
+    if not m:
+        print(f"== {name}: not found")
+        return
+    lo, n = int(m.group(1), 16), int(m.group(3), 16)
+    print(f"== {name} {lo:#x} {n} B")
+    for ln in dis.splitlines():
+        mm = LINE.match(ln)
+        if mm and lo <= int(mm.group(1), 16) < lo + n:
+            print("   " + mm.group(1) + "  " + mm.group(3))
+
+
 def symv_or0(syms, name):
     m = re.search(r"^([0-9a-f]+) .*\s" + re.escape(name) + r"$", syms, re.M)
     return int(m.group(1), 16) if m else 0
@@ -404,6 +418,9 @@ def main():
     write_smk_ldr(ota)
     img, syms, dis, rt = build_app(defs, product, version)
     errors, notes = check(img, syms, dis, rt)
+    if os.environ.get("LOUPE_DISASM"):            # (CI log) the machine code of the sound's inner loops, to read
+        for fn in os.environ["LOUPE_DISASM"].split(","):
+            print_fn(dis, syms, fn)
     hal_err = mmio_check()
     errors += hal_err
     if not hal_err:

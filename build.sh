@@ -17,7 +17,11 @@ cd "$(dirname "$0")"
 mkdir -p build
 rm -f build/loupe-*
 for model in elite pro mke; do
-    python3 tools/build_fw.py --model "$model" "$@"
+    if [ "$model" = elite ]; then                 # (the log: the sound's inner loops' machine code, to read)
+        LOUPE_DISASM="${LOUPE_DISASM:-va_voice_run,fm6_op_run,fm6_op_fb,keys_render}" python3 tools/build_fw.py --model "$model" "$@"
+    else
+        python3 tools/build_fw.py --model "$model" "$@"
+    fi
 done
 if [ "$#" -eq 0 ]; then
     python3 tools/build_fw.py --model elite --diag

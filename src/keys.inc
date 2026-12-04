@@ -171,7 +171,7 @@ static int keys_voices(int p)
     return n;
 }
 
-static void keys_render(int p, int32_t *L, int32_t *R)
+static __attribute__((noinline)) void keys_render(int p, int32_t *L, int32_t *R)   /* (its own: readable in the build log) */
 {
     keys_part_t *kp = keys_of(p);
     const int16_t *m = trk[p].p;
