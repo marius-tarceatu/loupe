@@ -485,12 +485,15 @@ static __attribute__((noinline)) void va_voice_fast(va_voice_t *v, const va_blk_
     }
     v->ic1 = ic1;
     v->ic2 = ic2;
-    {
-        int32_t a0 = b->a0, da = b->a1 - b->a0, gl = b->gl, gr = b->gr;
+    {   /* the level and the pan in one gain a side, ramped over the block: two products a sample, not four (the
+         * roundings differ by a part in 2^15 of the level: below hearing, not bit for bit) */
+        int32_t kl = (VOICE_FS * 2 * b->gl) >> 13, kr = (VOICE_FS * 2 * b->gr) >> 13;   /* Q15, up to ~2.1 */
+        int32_t l0 = (b->a0 * kl) >> 15, r0 = (b->a0 * kr) >> 15;
+        int32_t dl = ((b->a1 * kl) >> 15) - l0, dr = ((b->a1 * kr) >> 15) - r0;
         for (i = 0; i < LP_BLOCK; i++) {
-            int32_t o = mulq15(mulq15(s[i], a0 + ((da * i) >> 5)), VOICE_FS) * 2;
-            L[i] += (o * gl) >> 13;
-            R[i] += (o * gr) >> 13;
+            int32_t gl = l0 + ((dl * i) >> 5), gr = r0 + ((dr * i) >> 5);
+            L[i] += (int32_t)(((int64_t)s[i] * gl) >> 15);
+            R[i] += (int32_t)(((int64_t)s[i] * gr) >> 15);
         }
     }
 }
