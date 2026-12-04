@@ -117,6 +117,7 @@ typedef struct {
     dv_metal_t mb;
     int16_t dk[2];               /* the re-strike declick (as Felucca's drum_declick) */
     int32_t velg;                /* the hit's level from its velocity, Q15 */
+    int8_t vtone, vdec, vsiz;    /* the hats: the hit's velocity on TONE, DECAY and SIZZLE (drum_hit) */
 } dlane_t;
 
 typedef struct {
@@ -168,6 +169,16 @@ static void drum_hit(int p, int s, int vel)
         L->key.type = 0xFF;
     }
     L->velg = 9000 + vel * 186;                   /* 0.27 .. 1.0 */
+    if (run == DVT_HATC || run == DVT_HATO) {     /* the hats (and the shaker, the tambourine: hats too): a harder
+                                                   * hit brighter, longer, more sizzle; a soft one darker, shorter,
+                                                   * duller, as a stick lands (from velocity 90: 127 about +2.5
+                                                   * semitones and +15 %, 30 about -4 semitones and -25 %) */
+        int u = lp_clamp(vel, 1, 127) - 90;
+        L->vtone = (int8_t)(u * 24 / 64);
+        L->vdec = (int8_t)(u * 12 / 64);
+        L->vsiz = (int8_t)(u * 30 / 64);
+    } else
+        L->vtone = L->vdec = L->vsiz = 0;
     dv_trigger(&L->v);
     if (run == DVT_HATC)
         for (k = 0; k < NSLOT; k++)
@@ -193,9 +204,9 @@ static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
             continue;
         def = kit_slot(kp[SP_E0], s);
         dv_default(&k, def.type);
-        k.decay = (uint8_t)lp_clamp(k.decay + def.dec + sp[DS_DECAY] - 64 + kp[SP_E2] - 64, 0, 127);
-        k.tone = (uint8_t)lp_clamp(k.tone + def.tone + sp[DS_TONE] - 64, 0, 127);
-        k.extra = (uint8_t)lp_clamp(k.extra + def.extra + sp[DS_EXTRA] - 64, 0, 127);
+        k.decay = (uint8_t)lp_clamp(k.decay + def.dec + sp[DS_DECAY] - 64 + kp[SP_E2] - 64 + L->vdec, 0, 127);
+        k.tone = (uint8_t)lp_clamp(k.tone + def.tone + sp[DS_TONE] - 64 + L->vtone, 0, 127);
+        k.extra = (uint8_t)lp_clamp(k.extra + def.extra + sp[DS_EXTRA] - 64 + L->vsiz, 0, 127);
         k.level = sp[DS_LEVEL];
         k.tune = (int16_t)(def.semis * 16 + (sp[DS_TUNE] - 64) * 3 + (kp[SP_E1] - 64) * 3);
         if (k.type != L->key.type || k.decay != L->key.decay || k.tone != L->key.tone || k.extra != L->key.extra

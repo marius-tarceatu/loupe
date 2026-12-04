@@ -604,6 +604,42 @@ int main(void)
         CHECK(!hot, "no drum hit near full scale");
         CHECK(APP.toast_until || 1, "kit browse");
     }
+    {   /* the hats follow the stick: a harder hit brighter (closed hat) and longer (open hat) */
+        double hf[2];
+        long len[2];
+        int v, pk0;
+        synth_load_preset(0, 0);                 /* BASIC */
+        run_ms(500);
+        for (v = 0; v < 2; v++) {
+            long t1, i;
+            double e = 0, d = 0;
+            synth_note(0, 39, v ? 127 : 30, 1);   /* CL HAT */
+            t1 = frame_pos;
+            run_ms(120);
+            for (i = t1 + 1; i < frame_pos; i++) {
+                double a = wav[i * 2], b = a - wav[(i - 1) * 2];
+                e += a * a;
+                d += b * b;
+            }
+            hf[v] = d / (e + 1);
+            run_ms(300);
+        }
+        for (v = 0; v < 2; v++) {
+            long t1, i;
+            synth_note(0, 40, v ? 127 : 30, 1);   /* OP HAT */
+            t1 = frame_pos;
+            run_ms(1500);
+            pk0 = peak_in(t1, t1 + LP_SR / 50);
+            for (i = t1 + LP_SR / 50; i < frame_pos && peak_in(i, i + LP_SR / 100) > pk0 / 10; i += LP_SR / 100)
+                ;
+            len[v] = (i - t1) * 1000 / LP_SR;
+            run_ms(300);
+        }
+        printf("   hats: closed brightness soft %.2f hard %.2f; open length soft %ld ms hard %ld ms\n", hf[0], hf[1],
+               len[0], len[1]);
+        CHECK(hf[1] > hf[0] * 1.1, "a harder hat hit is brighter");
+        CHECK(len[1] > len[0], "a harder open hat rings longer");
+    }
     {                                            /* pan: a sound hard left is (nearly) silent on the right */
         long t1;
         int l = 0, r = 0, k;
