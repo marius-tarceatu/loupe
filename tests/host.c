@@ -2239,6 +2239,12 @@ int main(void)
             APP.dirty = 1;
             run_ms(20);
             shot("48_cpu_page");
+            loupe_set_fault(1, 0x0A, 0x01C01234u, 0x01C05678u);   /* a crash before this boot: where, in the footer */
+            APP.dirty = 1;
+            run_ms(20);
+            shot("50_cpu_crash");
+            CHECK(APP.fault_pc == 0x01C01234u, "a crash since power-on: shown on the CPU page");
+            APP.fault_pc = 0;
             shift_btn(BTN_FADERBANK);
             run_ms(20);
             CHECK(APP.page == PG_MAIN, "SHIFT + FADER BANK again: back");

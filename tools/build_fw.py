@@ -457,6 +457,10 @@ def main():
                    if 0x01C00000 <= int(m.group(1), 16) < 0x02100000})
     (SRC / "build" / f"{stem}-symbols.txt").write_text(
         f"# {stem}: the app's symbols by address (objdump -t)\n" + "".join(f"{a:08x} {n}\n" for a, n in rows))
+    if os.environ.get("LOUPE_SYMBOLS_LOG"):          # (the log: a crash's PC looked up without the download)
+        print(f"::group::{stem} symbols by address")
+        print("".join(f"{a:08x} {n}\n" for a, n in rows), end="")
+        print("::endgroup::")
     print(f"app      {OUT / 'loupe.bin'}  {len(img)} B")
     print(f"package  {out}  {len(pkg)} B, identity {product}, sha256 {hashlib.sha256(pkg).hexdigest()[:16]}")
     print(f"app area {stem}-app-area.bin  {len(area)} B, sha256 {hashlib.sha256(area).hexdigest()[:16]}")

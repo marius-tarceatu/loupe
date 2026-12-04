@@ -937,6 +937,28 @@ static void cpu_page(void)
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    if (APP.fault_pc) {                           /* a crash since power-on: where, to look up in the symbols */
+        static const char hx[] = "0123456789ABCDEF";
+        char f[40] = "CRASH C1 V00 PC ";
+        uint32_t w[2] = {APP.fault_pc, APP.fault_rets};
+        int n = 16, j, s;
+        f[7] = (char)('1' + (APP.fault_core != 0));
+        f[10] = hx[(APP.fault_vec >> 4) & 15];
+        f[11] = hx[APP.fault_vec & 15];
+        for (j = 0; j < 2; j++) {
+            if (j) {
+                f[n++] = ' ';
+                f[n++] = 'R';
+                f[n++] = 'T';
+                f[n++] = ' ';
+            }
+            for (s = 28; s >= 0; s -= 4)
+                f[n++] = hx[(w[j] >> s) & 15];
+        }
+        f[n] = 0;
+        gfx_text(8, FOOT_Y + 2, &FONT_S, f, C_REC_SOFT);
+        return;
+    }
     b[0] = 0;                                     /* core 2's tracks, and the key scan inside the render */
     scat(b, "CORE 2 ");
     pct10_text(b + 7, pr->t[PR_C1] / d);

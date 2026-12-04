@@ -75,7 +75,7 @@ static uint8_t safe_mode;
 /* the boot trail, in RAM the boot ROM's mode keeps (read with jl-uboot-tool's memread 0x1c7c000 0x4000): how far each
  * start got, from the first line of fm1_cstart on. Not static, and volatile: nothing may fold or reorder it */
 #define TRAIL_MAGIC 0x3152544Cu                        /* "LTR1" */
-volatile struct { uint32_t magic, boots, step, max_step, mask_lo, mask_hi, fault_pc, fault_vec; }
+volatile struct { uint32_t magic, boots, step, max_step, mask_lo, mask_hi, fault_pc, fault_vec, fault_rets, fault_core; }
     loupe_trail __attribute__((section(".noinit")));
 #define TRAIL(n) do {                                                                       \
         uint32_t trail_n_ = (n);                                                            \
@@ -327,9 +327,11 @@ static void diag_begin(uint32_t p3, uint32_t src)
  * and after a few the chip's boot mode follows (the way to put a firmware back) */
 static void fm1_fault(const fm1_crash_t *c)
 {
-    uint32_t t0, i, wait_ms = LOUPE_DIAG ? 20000u : 5000u;
+    uint32_t t0, i, wait_ms = 20000u;                   /* (time for a photo; 5 s was too short, 4 Dec) */
     loupe_trail.fault_pc = c->pc;
     loupe_trail.fault_vec = c->vec;
+    loupe_trail.fault_rets = c->rets;
+    loupe_trail.fault_core = c->core;
     TRAIL(60u);
     fm1_audio_stop();
     TRAIL(61u);
@@ -342,6 +344,7 @@ static void fm1_fault(const fm1_crash_t *c)
     TRAIL(62u);
     lcd_fill(0, 0, 240, 240, PT_CRASH_BG);
     pt_text(6, 6, 2, PT_INK, "LOUPE CRASHED");
+    pt_text(186, 6, 2, PT_INK, c->core ? "C2" : "C1");     /* which core */
     pt_hex(30, boot_c1 ? "STEP C2" : "STEP", diag_step);
     pt_hex(48, "V", c->vec);
     pt_hex(66, "PC", c->pc);
@@ -831,6 +834,8 @@ static void loupe_main(void)
     loupe_set_caps(LP_CAP_NO_TRS_IN);
     loupe_init();                                       /* (reads the settings from the flash) */
     loupe_set_caps(LP_CAP_NO_TRS_IN);
+    if (loupe_trail.fault_pc)                           /* a crash since power-on: the CPU page shows where */
+        loupe_set_fault((int)loupe_trail.fault_core, loupe_trail.fault_vec, loupe_trail.fault_pc, loupe_trail.fault_rets);
     {
         uint32_t i;
         for (i = 0; i < 2u * HALF_WORDS; i++)
@@ -894,7 +899,7 @@ void fm1_cstart(void)
     if (loupe_trail.magic != TRAIL_MAGIC) {             /* (a power-on: a new trail) */
         loupe_trail.magic = TRAIL_MAGIC;
         loupe_trail.boots = loupe_trail.max_step = loupe_trail.mask_lo = loupe_trail.mask_hi = 0;
-        loupe_trail.fault_pc = loupe_trail.fault_vec = 0;
+        loupe_trail.fault_pc = loupe_trail.fault_vec = loupe_trail.fault_rets = loupe_trail.fault_core = 0;
     }
     loupe_trail.boots++;
     TRAIL(1u);

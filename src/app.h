@@ -47,6 +47,8 @@ typedef struct {
     uint32_t copy_until;
     uint32_t settings_at;        /* the device settings changed: saved once they rest (0 none) */
     uint8_t load;                /* the audio's CPU share (%) the platform measured, 0 unknown */
+    uint32_t fault_pc, fault_rets;   /* the last crash since power-on (loupe_set_fault): 0 none */
+    uint8_t fault_core, fault_vec;
     uint8_t usb_khz;             /* the USB audio the computer is reading: 44 or 48 (kHz), 0 none */
 } app_t;
 

@@ -278,6 +278,17 @@ void loupe_scan_ticks(uint32_t ticks)
     synth_prof_scan(ticks);
 }
 
+static void toast(const char *s);
+
+void loupe_set_fault(int core, uint32_t vec, uint32_t pc, uint32_t rets)
+{
+    APP.fault_core = (uint8_t)core;
+    APP.fault_vec = (uint8_t)vec;
+    APP.fault_pc = pc;
+    APP.fault_rets = rets;
+    toast("CRASHED: SEE THE CPU PAGE");
+}
+
 void loupe_set_usb_audio(int khz)
 {
     if (APP.usb_khz != (uint8_t)khz && APP.page == PG_GLOBAL)

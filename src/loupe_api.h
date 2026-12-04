@@ -17,6 +17,9 @@ void loupe_set_usb_audio(int khz);                    /* the computer reads the 
  * from then on); the synth renders part of the tracks on it (synth.c split_parts) */
 void loupe_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 void loupe_scan_ticks(uint32_t ticks);                /* (the audio interrupt) the key scan's time inside a render */
+/* the last crash since power-on (after the restart it caused): its core (0 / 1), vector, PC and return address; the
+ * CPU page shows them, to look up in the build's symbols */
+void loupe_set_fault(int core, uint32_t vec, uint32_t pc, uint32_t rets);
 
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */
