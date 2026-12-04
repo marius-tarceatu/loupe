@@ -537,21 +537,36 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
             return;
         }
     }
-    for (i = 0; i < LP_BLOCK; i++) {
-        int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
-        int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r, m = (l >> 1) + (r >> 1);
-        if (al > pk)
-            pk = al;
-        if (ar > pk)
-            pk = ar;
-        mx->mixl[i] += l;
-        mx->mixr[i] += r;
-        if (rs)                              /* the sends: after the fader, mono */
-            mx->rev_in[i] += ((m >> 1) * rs) >> 6;
-        if (ds)
-            mx->dly_in[i] += ((m >> 1) * ds) >> 6;
-        if (dr)
-            mx->rev_in[i] += (int32_t)(((int64_t)rv[i] * g) >> 14);
+    {   /* the fader into the mix; the sends after, each its own loop only when on (the same sums: no choice made a
+         * sample; a part's block reused for the sends: bl/br hold the faded signal) */
+        int32_t *ml = mx->mixl, *mr = mx->mixr;
+        for (i = 0; i < LP_BLOCK; i++) {
+            int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+            int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+            if (al > pk)
+                pk = al;
+            if (ar > pk)
+                pk = ar;
+            ml[i] += l;
+            mr[i] += r;
+            bl[i] = l;
+            br[i] = r;
+        }
+        if (rs || ds) {                      /* the sends: after the fader, mono */
+            int32_t *ri = mx->rev_in, *di = mx->dly_in;
+            for (i = 0; i < LP_BLOCK; i++) {
+                int32_t m = ((bl[i] >> 1) + (br[i] >> 1)) >> 1;
+                if (rs)
+                    ri[i] += (m * rs) >> 6;
+                if (ds)
+                    di[i] += (m * ds) >> 6;
+            }
+        }
+        if (dr) {
+            int32_t *ri = mx->rev_in;
+            for (i = 0; i < LP_BLOCK; i++)
+                ri[i] += (int32_t)(((int64_t)rv[i] * g) >> 14);
+        }
     }
     pk >>= 6;
     if (pk > 255)
