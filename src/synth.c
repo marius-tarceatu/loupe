@@ -46,8 +46,10 @@ static uint32_t voice_clock;     /* note-ons, all parts: a voice's age (VA and K
 /* the CPU measure (synth.h): TIMER4 read straight (a call out of the RAM code would not reach the platform's) */
 #ifdef LOUPE_FIRMWARE
 #define PROF_NOW() (*(volatile uint32_t *)0x10804u)   /* TIMER4's count, 24 MHz (skiff/hal/fm1_time.h) */
+#define PROF_LIVE 1
 #else
 #define PROF_NOW() 0u
+#define PROF_LIVE 0                                     /* (no clock: the parts' costs stay at their seeds) */
 #endif
 static synth_prof_t prof;
 static volatile uint8_t prof_clear;
@@ -471,6 +473,25 @@ static int part_has_voice(int p)
     return 0;
 }
 
+/* what each part has cost of late, in the timer's ticks, smoothed over 8 blocks (written by the core that rendered it,
+ * read by split_parts): its engine's work a voice (a kit: the whole kit) and its mixing. Seeded when a part's engine
+ * starts from the CPU page (build 15, 4 Dec): a VA voice ~2.7 % of a block, a KEYS voice ~4.2 %, an awake kit ~3.7 %,
+ * a part's mixing ~1 % */
+static int32_t cost_voice[NPART], cost_mix[NPART];
+static uint8_t cost_eng[NPART];                         /* the engine they are of, + 1 (0: not yet seeded) */
+typedef char cost_q12_covers_nvoice[NVOICE <= 8 ? 1 : -1];   /* (render_part's table: 4096 / n up to 8 voices) */
+#define COST_TICKS(tenths) ((int32_t)((tenths) * SYNTH_PROF_BLOCK_TICKS / 1000u))
+
+static void cost_seed(int p)
+{
+    int e = part[p].eng;
+    if (cost_eng[p] == e + 1)
+        return;
+    cost_eng[p] = (uint8_t)(e + 1);
+    cost_voice[p] = e == ENG_VA ? COST_TICKS(27) : e == ENG_KEYS ? COST_TICKS(42) : COST_TICKS(37);
+    cost_mix[p] = COST_TICKS(10);
+}
+
 /* one part's block into a mix (its sends into the mix's buses): either core's, two parts never share anything here
  * (each engine's state is its part's; fm6's buses on the stack) */
 typedef struct {
@@ -484,7 +505,7 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     int i;
     uint32_t tp, tq;
     part_t *pt = &part[p];
-    int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0;
+    int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0, nv = 1;
     if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
         pt->peak = 0;
         return;
@@ -505,13 +526,15 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     lp_memset(br, 0, sizeof br);
     if (pt->eng == ENG_VA) {
         const va_part_t *vp = va_of(p);
-        for (i = 0; i < NVOICE; i++)
-            prof.vox[p] += vp->v[i].active;
+        for (nv = 0, i = 0; i < NVOICE; i++)
+            nv += vp->v[i].active;
+        prof.vox[p] += nv;
         va_render(p, bl, br);
     } else if (pt->eng == ENG_KEYS) {
         const keys_part_t *kp = keys_of(p);
-        for (i = 0; i < NVOICE; i++)
-            prof.vox[p] += kp->live[i];
+        for (nv = 0, i = 0; i < NVOICE; i++)
+            nv += kp->live[i];
+        prof.vox[p] += nv;
         keys_render(p, bl, br);
     } else {
         lp_memset(rv, 0, sizeof rv);
@@ -519,6 +542,12 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     }
     tq = PROF_NOW();
     prof.t[PR_PART0 + p] += tq - tp;
+    cost_seed(p);
+    if (PROF_LIVE && nv > 0 && nv <= NVOICE) {   /* a voice's share: 4096 / n, no divide (a call into flash) */
+        static const uint16_t q12[9] = {0, 4096, 2048, 1365, 1024, 819, 683, 585, 512};
+        int32_t per = (int32_t)(((tq - tp) * (uint32_t)q12[nv]) >> 12);
+        cost_voice[p] += (per - cost_voice[p]) >> 3;
+    }
     g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
     if (pt->mute_live)
         g = 0;
@@ -574,7 +603,12 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     pt->peak = pk > pt->peak ? pk : pt->peak - (pt->peak >> 4) - 1;
     if (pt->peak < 0)
         pt->peak = 0;
-    mx->t_mix += PROF_NOW() - tq;
+    {
+        uint32_t tm = PROF_NOW() - tq;
+        mx->t_mix += tm;
+        if (PROF_LIVE)
+            cost_mix[p] += ((int32_t)tm - cost_mix[p]) >> 3;
+    }
 }
 
 /* the second core (the keyboard's platform: synth_set_second_core): it renders the parts in its mask into c1ctx while
@@ -603,42 +637,74 @@ static void synth_c1_job(uint32_t mask)            /* (core 1; in RAM: tools/bui
     c1ctx.t_parts = PROF_NOW() - t0;
 }
 
-/* which parts core 1 takes: the costliest first, each to the core with less so far, from even: core 0's effects come
- * after both have rendered, not beside (a head start for core 0 left it waiting 4-8 %, the CPU page, 4 Dec). Costs in
- * tenths of a % of a block, as measured: a VA or KEYS voice ~4.3, a sounding part ~2 more, an awake kit ~5 */
+/* which parts core 1 takes, so the two finish together: core 0's effects come after both have rendered, not beside
+ * (a head start for core 0 left it waiting 4-8 %, the CPU page, 4 Dec). Each part weighed by what it has cost of late
+ * (cost_voice: a voice, cost_mix: its mixing) times the voices it has now; the costliest first, each to the core with
+ * less so far, then the one move or swap that narrows the gap most (one cost for every voice left core 0 waiting
+ * 8.6 % once VA voices got cheaper than KEYS voices, build 15) */
 static uint32_t split_parts(void)
 {
-    int cost[NPART], p, k, load0 = 0, load1 = 0;
+    int32_t cost[NPART], load0 = 0, load1 = 0, gap, best;
+    int p, q, k, bp = -1, bq = -1;
     uint32_t mask = 0, done = 0;
     for (p = 0; p < NPART; p++) {
         part_t *pt = &part[p];
-        int c = 0;
+        int n = 0;
         if (pt->eng == ENG_VA) {
             const va_part_t *vp = va_of(p);
             for (k = 0; k < NVOICE; k++)
-                c += vp->v[k].active * 43;
+                n += vp->v[k].active;
         } else if (pt->eng == ENG_KEYS) {
             const keys_part_t *kp = keys_of(p);
             for (k = 0; k < NVOICE; k++)
-                c += kp->live[k] * 43;
+                n += kp->live[k];
         } else if (pt->eng == ENG_DRUMS && (pt->quiet < PART_REST || part_has_voice(p)))
-            c = 50;
-        cost[p] = c ? c + 20 : 0;
+            n = 1;
+        cost_seed(p);
+        cost[p] = n ? n * cost_voice[p] + cost_mix[p] + 1 : 0;
     }
     for (k = 0; k < NPART; k++) {
-        int best = -1;
+        int top = -1;
         for (p = 0; p < NPART; p++)
-            if (!((done >> p) & 1u) && cost[p] && (best < 0 || cost[p] > cost[best]))
-                best = p;
-        if (best < 0)
+            if (!((done >> p) & 1u) && cost[p] && (top < 0 || cost[p] > cost[top]))
+                top = p;
+        if (top < 0)
             break;
-        done |= 1u << best;
+        done |= 1u << top;
         if (load1 < load0) {
-            mask |= 1u << best;
-            load1 += cost[best];
+            mask |= 1u << top;
+            load1 += cost[top];
         } else
-            load0 += cost[best];
+            load0 += cost[top];
     }
+    gap = load0 - load1;
+    best = gap < 0 ? -gap : gap;
+    for (p = 0; p < NPART; p++) {
+        int32_t dp, g;
+        if (!cost[p])
+            continue;
+        dp = (mask >> p) & 1u ? 2 * cost[p] : -2 * cost[p];      /* p to the other core: the gap moves by this */
+        g = gap + dp;
+        if ((g < 0 ? -g : g) < best) {
+            best = g < 0 ? -g : g;
+            bp = p;
+            bq = -1;
+        }
+        for (q = p + 1; q < NPART; q++) {
+            if (!cost[q] || ((mask >> q) & 1u) == ((mask >> p) & 1u))
+                continue;
+            g = gap + dp + ((mask >> q) & 1u ? 2 * cost[q] : -2 * cost[q]);
+            if ((g < 0 ? -g : g) < best) {
+                best = g < 0 ? -g : g;
+                bp = p;
+                bq = q;
+            }
+        }
+    }
+    if (bp >= 0)
+        mask ^= 1u << bp;
+    if (bq >= 0)
+        mask ^= 1u << bq;
     return mask;
 }
 
