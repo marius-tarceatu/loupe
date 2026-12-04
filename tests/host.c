@@ -2316,6 +2316,13 @@ int main(void)
     }
 
     write_wav("build/session.wav");
+    {   /* every sample the tests made, hashed: a change meant to keep the sound must keep this (FNV-1a) */
+        uint32_t h = 2166136261u;
+        long n;
+        for (n = 0; n < wav_frames * 2; n++)
+            h = (h ^ (uint16_t)wav[n]) * 16777619u;
+        printf("audio checksum %08x\n", h);
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

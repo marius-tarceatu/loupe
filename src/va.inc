@@ -400,8 +400,107 @@ static inline int32_t va_tap(const tsvf_t *c, int32_t k, int32_t in, int32_t *ic
     return ft == 1u ? v1 : in - ((k * v1) >> 12) - v2;
 }
 
+/* the fast path, in three passes over the block (the oscillators, the filter, the level and pan), each with its
+ * choices made once and only a few values live, so they stay in registers: the single loop decided the waves, the
+ * filter, noise and drive again each sample and reloaded the block's settings around each output store (its machine
+ * code, 4 Dec). Bit for bit the single loop's sound; sync (and the sample after it) keeps the single loop */
+static __attribute__((noinline)) void va_osc_pass(uint32_t w, uint32_t *php, uint32_t inc, uint32_t pw, int32_t g, int32_t *s,
+                                                  int add)   /* (one copy for both oscillators)*/
+{
+    uint32_t ph = *php, i;
+    switch (w) {
+    case VW_SQR:
+        for (i = 0; i < LP_BLOCK; i++, ph += inc) {
+            int32_t x = mulq15((osc_saw(ph, inc) - osc_saw(ph + pw, inc)) >> 1, g);
+            s[i] = add ? s[i] + x : x;
+        }
+        break;
+    case VW_TRI:
+        for (i = 0; i < LP_BLOCK; i++, ph += inc) {
+            int32_t x = mulq15(osc_tri(ph), g);
+            s[i] = add ? s[i] + x : x;
+        }
+        break;
+    case VW_SIN:
+        for (i = 0; i < LP_BLOCK; i++, ph += inc) {
+            int32_t x = mulq15(osc_sine(ph), g);
+            s[i] = add ? s[i] + x : x;
+        }
+        break;
+    default:
+        for (i = 0; i < LP_BLOCK; i++, ph += inc) {
+            int32_t x = mulq15(osc_saw(ph, inc), g);
+            s[i] = add ? s[i] + x : x;
+        }
+        break;
+    }
+    *php = ph;
+}
+
+static __attribute__((noinline)) void va_voice_fast(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *R)
+{
+    int32_t s[LP_BLOCK], ic1 = v->ic1, ic2 = v->ic2, i;
+    va_osc_pass(b->w1, &v->ph1, b->inc1, b->pw, b->m1, s, 0);
+    va_osc_pass(b->w2, &v->ph2, b->inc2, b->pw, b->m2, s, 1);
+    if (b->nz) {
+        int32_t nst = v->nst, nz = b->nz;
+        for (i = 0; i < LP_BLOCK; i++)
+            s[i] += mulq15((int32_t)(noise32(&nst) >> 17) - 16384, nz);
+        v->nst = nst;
+    }
+    if (b->drv) {
+        int32_t k = (32768 + b->drv * 512) >> 2;
+        for (i = 0; i < LP_BLOCK; i++)
+            s[i] = softclip(((s[i] >> 2) * k) >> 11);
+    }
+    {
+        const tsvf_t c2 = b->c2;
+        switch (b->ft) {
+        case VF_LP24: {
+            const tsvf_t c1 = b->c1;
+            int32_t ic3 = v->ic3, ic4 = v->ic4;
+            for (i = 0; i < LP_BLOCK; i++)
+                s[i] = soft_knee(tsvf_lp(&c2, tsvf_lp(&c1, s[i] >> 1, &ic3, &ic4), &ic1, &ic2), 16000) * 2;
+            v->ic3 = ic3;
+            v->ic4 = ic4;
+            break;
+        }
+        case VF_BP: {
+            int32_t fk = b->fk;
+            for (i = 0; i < LP_BLOCK; i++)
+                s[i] = soft_knee(va_tap(&c2, fk, s[i] >> 1, &ic1, &ic2, 1), 16000) * 2;
+            break;
+        }
+        case VF_HP: {
+            int32_t fk = b->fk;
+            for (i = 0; i < LP_BLOCK; i++)
+                s[i] = soft_knee(va_tap(&c2, fk, s[i] >> 1, &ic1, &ic2, 2), 16000) * 2;
+            break;
+        }
+        default:
+            for (i = 0; i < LP_BLOCK; i++)
+                s[i] = soft_knee(tsvf_lp(&c2, s[i] >> 1, &ic1, &ic2), 16000) * 2;
+            break;
+        }
+    }
+    v->ic1 = ic1;
+    v->ic2 = ic2;
+    {
+        int32_t a0 = b->a0, da = b->a1 - b->a0, gl = b->gl, gr = b->gr;
+        for (i = 0; i < LP_BLOCK; i++) {
+            int32_t o = mulq15(mulq15(s[i], a0 + ((da * i) >> 5)), VOICE_FS) * 2;
+            L[i] += (o * gl) >> 13;
+            R[i] += (o * gr) >> 13;
+        }
+    }
+}
+
 static __attribute__((noinline)) void va_voice_run(va_voice_t *v, const va_blk_t *b, int32_t *L, int32_t *R)
 {   /* (its own function: one call a voice a block; its machine code readable in the build log) */
+    if (!b->sync && !v->skip && !v->pend) {
+        va_voice_fast(v, b, L, R);
+        return;
+    }
     uint32_t ph1 = v->ph1, ph2 = v->ph2, skip = v->skip, i;
     int32_t ic1 = v->ic1, ic2 = v->ic2, ic3 = v->ic3, ic4 = v->ic4, nst = v->nst, pend = v->pend;
     for (i = 0; i < LP_BLOCK; i++) {

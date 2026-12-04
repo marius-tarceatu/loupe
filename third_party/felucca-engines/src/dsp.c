@@ -1,8 +1,13 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Shared DSP building blocks for the Felucca engines (all fixed point).
+ * Modified for Loupe (2026-12-04): the per-sample helpers marked FE_HOT (always inlined): at -Os a helper used in
+ * several loops was left a call, once a sample (Loupe's three-pass VA voice).
  * Voice output convention: add sample * amp to out[], where a full-scale
  * oscillator at amp = 1.0 (Q15 32767) contributes VOICE_FS. */
+#ifndef FE_HOT
+#define FE_HOT __attribute__((always_inline))
+#endif
 #define VOICE_FS 24000           /* per-voice level: one voice peaks near -6 dBFS before the master */
 
 /* ---------------------------------------------------------- the rate --- */
@@ -59,13 +64,13 @@ static inline int32_t fe_pole(int32_t a)                /* a: 0..32767 */
 }
 #endif
 
-static inline int32_t mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
+static inline FE_HOT int32_t mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
 /* a * k / 65536 without 64-bit: a up to 2^31, k Q16 */
 static inline int32_t mulq16(int32_t a, uint32_t k)
 {
     return (int32_t)(((a >> 16) * (int32_t)k) + (int32_t)(((uint32_t)(a & 0xFFFF) * k) >> 16));
 }
-static inline int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+static inline FE_HOT int32_t clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 /* a * b and x << n wrapped to 32 bits in unsigned arithmetic (defined in C; a signed overflow or a left shift
  * of a negative value is not), back to int32_t modulo 2^32 (GCC, Clang): the bits a two's-complement multiply
  * or shift gives */
@@ -73,16 +78,16 @@ static inline int32_t mul_wrap(int32_t a, int32_t b) { return (int32_t)((uint32_
 static inline int32_t shl(int32_t x, uint32_t n) { return (int32_t)((uint32_t)x << n); }
 
 /* sine, linearly interpolated between the 1024 table points (plain lookup: THD -55 dB) */
-static inline int32_t sine_i(uint32_t ph)
+static inline FE_HOT int32_t sine_i(uint32_t ph)
 {
     uint32_t i = ph >> 22;
     int32_t a = SINE[i], b = SINE[(i + 1u) & 1023u];
     return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
 }
-static inline int32_t osc_sine(uint32_t ph) { return sine_i(ph); }
+static inline FE_HOT int32_t osc_sine(uint32_t ph) { return sine_i(ph); }
 
 /* polyBLEP residual (Q15) around a wrap of a phase accumulator */
-static inline int32_t blep(uint32_t ph, uint32_t inc)
+static inline FE_HOT int32_t blep(uint32_t ph, uint32_t inc)
 {
     uint32_t d = inc >> 15;
     int32_t x;
@@ -99,7 +104,7 @@ static inline int32_t blep(uint32_t ph, uint32_t inc)
     return 0;
 }
 
-static inline int32_t osc_saw(uint32_t ph, uint32_t inc)
+static inline FE_HOT int32_t osc_saw(uint32_t ph, uint32_t inc)
 {
     return ((int32_t)(ph >> 16) - 32768) - blep(ph, inc);
 }
@@ -109,7 +114,7 @@ static inline int32_t osc_pulse(uint32_t ph, uint32_t inc, uint32_t pw)
     return (osc_saw(ph, inc) - osc_saw(ph + pw, inc)) >> 1;
 }
 
-static inline int32_t osc_tri(uint32_t ph)
+static inline FE_HOT int32_t osc_tri(uint32_t ph)
 {
     int32_t s = (int32_t)(ph >> 15);                 /* 0..131071 */
     return s < 65536 ? s - 32768 : 98303 - s;
@@ -117,7 +122,7 @@ static inline int32_t osc_tri(uint32_t ph)
 
 /* tanh(x / 32768) * 32767, linearly interpolated (a plain lookup gives
  * 256-unit steps, audible on quiet signals) */
-static inline int32_t softclip(int32_t x)
+static inline FE_HOT int32_t softclip(int32_t x)
 {
     int32_t a = x < 0 ? -x : x, i = a >> 8, y;
     if (i >= 256)
@@ -128,7 +133,7 @@ static inline int32_t softclip(int32_t x)
 }
 
 /* xorshift32 */
-static inline uint32_t noise32(int32_t *st)
+static inline FE_HOT uint32_t noise32(int32_t *st)
 {
     uint32_t s = (uint32_t)*st;
     s ^= s << 13;
@@ -159,7 +164,7 @@ static inline void tsvf_coef(tsvf_t *c, int32_t cut, int32_t reso)   /* reso 0..
     tsvf_coef_k(c, cut, 8192 - reso * 7600 / 127);
 }
 
-static inline int32_t tsvf_lp(const tsvf_t *c, int32_t in, int32_t *ic1, int32_t *ic2)
+static inline FE_HOT int32_t tsvf_lp(const tsvf_t *c, int32_t in, int32_t *ic1, int32_t *ic2)
 {
     int32_t v3 = in - *ic2;
     int32_t v1 = (c->a1 * *ic1 + c->a2 * v3) >> 13;
@@ -190,7 +195,7 @@ static inline int32_t voice_amp(int32_t s, const vmod_t *m, uint32_t i)
 }
 
 /* linear up to k, then a soft knee: only the peaks above k saturate (|y| - k must stay < 2^30) */
-static inline int32_t soft_knee(int32_t y, int32_t k)
+static inline FE_HOT int32_t soft_knee(int32_t y, int32_t k)
 {
     int32_t a = y < 0 ? -y : y;
     if (a <= k)
