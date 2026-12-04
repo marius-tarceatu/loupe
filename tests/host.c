@@ -1071,32 +1071,6 @@ int main(void)
         }
         printf("   velocity 40 vs 120: %.1f dB, brightness x%.1f\n", 10 * log10(e[1] / e[0]), hf[1] / hf[0]);
         CHECK(e[1] > e[0] * 4 && hf[1] > hf[0] * 1.5, "keys: a harder note is louder and brighter");
-        {   /* the voice governor: past 88 % of the audio period a voice fades out, a released one first */
-            int j, n0, n1, n2;
-            for (j = 0; j < 8; j++)
-                synth_note(3, 48 + j * 3, 100, 1);
-            run_ms(100);
-            n0 = synth_voices(3);
-            synth_note(3, 48, 0, 0);
-            run_ms(5);
-            loupe_audio_load(90);
-            run_ms(20);
-            n1 = synth_voices(3);
-            CHECK(n0 == 8 && n1 == 7, "governor: at 90 % one voice fades out");
-            for (j = 0; j < 2; j++) {
-                loupe_audio_load(99);
-                run_ms(10);
-            }
-            n2 = synth_voices(3);
-            printf("   governor: %d -> %d -> %d voices\n", n0, n1, n2);
-            CHECK(n2 == n1 - 4, "governor: past 97 %, two a period");
-            loupe_audio_load(60);
-            run_ms(50);
-            CHECK(synth_voices(3) == n2, "governor: under 88 %, none taken");
-            for (j = 0; j < 8; j++)
-                synth_note(3, 48 + j * 3, 0, 0);
-            run_ms(2000);
-        }
     }
     {   /* BRIGHTNESS and CUTOFF move the high end */
         double hf[3];

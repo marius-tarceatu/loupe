@@ -44,7 +44,6 @@ typedef struct {
     fm6_note_t n[NVOICE];
     uint8_t note[NVOICE], vel[NVOICE], gate[NVOICE], live[NVOICE];
     uint32_t age[NVOICE];
-    uint8_t kill[NVOICE];        /* the voice governor fades it out: blocks left (synth.c gov_steal) */
     int32_t fenv[NVOICE];        /* the filter envelope: 1.0 at the strike, falling (Q15) */
     int32_t ic1[NVOICE], ic2[NVOICE];
     uint8_t p[FP_SIZE];          /* the preset's patch through the macros */
@@ -149,7 +148,6 @@ static void keys_note(int p, int note, int vel, int on)
     kp->gate[k] = 1;
     kp->live[k] = 1;
     kp->age[k] = ++voice_clock;
-    kp->kill[k] = 0;
     kp->fenv[k] = 32767;
 }
 
@@ -198,18 +196,8 @@ static void keys_render(int p, int32_t *L, int32_t *R)
         }
         lf = fm6_note_logfreq(kp->note[k] * 16 + pt->bend16 + (kp->p[FP_TRNSP] - 24) * 16, 0);
         kp->fenv[k] = (int32_t)(((int64_t)kp->fenv[k] * fk) >> 16);
-        if (!fm6_note_compute(n, kp->p, bus, lv, ld, lf, kp->alg, kp->fb, kp->dt, modlvl)) {
-            if (kp->kill[k] && !--kp->kill[k])
-                kp->live[k] = 0;
+        if (!fm6_note_compute(n, kp->p, bus, lv, ld, lf, kp->alg, kp->fb, kp->dt, modlvl))
             continue;                            /* every carrier below the threshold this block */
-        }
-        if (kp->kill[k]) {                       /* the governor's fade: down a step of KILL_BLOCKS a block */
-            int32_t g0 = kp->kill[k] * 32768 / KILL_BLOCKS, g1 = (kp->kill[k] - 1) * 32768 / KILL_BLOCKS;
-            for (i = 0; i < LP_BLOCK; i++)
-                bus[i] = (int32_t)(((int64_t)bus[i] * (g0 + (((g1 - g0) * i) >> 5))) >> 15);
-            if (!--kp->kill[k])
-                kp->live[k] = 0;
-        }
         cut = (m[KY_CUT] << 8) + (((m[KY_FENV] - 64) * kp->fenv[k]) >> 15) * 512
             + (kp->note[k] * 16 - 60 * 16) * m[KY_KTRK] * 187 / 1270 + (kp->vel[k] - 64) * m[KY_VELF] * 113 / 128;
         filt = cut < (127 << 8) || m[KY_RES];    /* open and without resonance: no filter */

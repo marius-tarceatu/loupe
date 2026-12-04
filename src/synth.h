@@ -72,7 +72,6 @@ typedef struct {
 
 void synth_init(void);
 void synth_render(int16_t *lr, int frames);           /* interleaved stereo, frames a multiple of LP_BLOCK */
-void synth_govern(int load_pct);                      /* the last audio period's load: past 88 % voices fade out */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
 void synth_copy(int src, int dst);                     /* dst sounds as src: engine, preset, parameters, sends, level */
