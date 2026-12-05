@@ -115,7 +115,7 @@ static const va_preset_t VA_PRESETS[] = {
                     1,   0,  0,  0,  0, 64, 127, 20,  93,  0, 0, 0, 0,  0, 0, 100}},
 };
 enum { VA_NPRESET = (int)(sizeof VA_PRESETS / sizeof VA_PRESETS[0]) };
-enum { VP_FAT_BASS = 0, VP_SAW_LEAD = 5, VP_SOFT_PAD = 8, VP_STRINGS = 10, VP_SOFT_KEYS = 11, VP_PLUCK = 12 };
+enum { VP_FAT_BASS = 0, VP_WOBBLE = 4 /* (the basses: 0 to here) */, VP_SAW_LEAD = 5, VP_SOFT_PAD = 8, VP_STRINGS = 10, VP_SOFT_KEYS = 11, VP_PLUCK = 12 };
 
 /* ------------------------------------------------------------------ state --- */
 typedef struct {

@@ -147,6 +147,13 @@ static void push(int op, int a, int b, int c)
     Q_PUBLISH(q_head, n);
 }
 
+/* the octave follows the sound (5 Dec): b0 the track was a bass before its sound changed; a bass takes the keys an
+ * octave down, another sound brings them back, and what OCT did on top of that stays */
+static void oct_follow(int t, int b0)
+{
+    APP.oct[t] = (int8_t)lp_clamp(APP.oct[t] + b0 - synth_bass(t), -3, 3);
+}
+
 static void run(const cmd_t *c)
 {
     int t = c->a;
@@ -191,17 +198,28 @@ static void run(const cmd_t *c)
     case OP_QUANT: looper_set_quant(t, c->b & 1, c->b >> 1, c->c); break;
     case OP_TEMPO: looper_set_tempo(c->a | c->b << 8); break;
     case OP_LEVEL: synth_set_level(t, c->b); break;
-    case OP_ENGINE:
+    case OP_ENGINE: {
+        int b0 = synth_bass(t);
         arp_stop(t);
         synth_set_engine(t, c->b);
         if (c->b == ENG_DRUMS)
             looper_set_transpose(t, 0);          /* a drum loop's notes are its sounds */
+        oct_follow(t, b0);
         break;
-    case OP_PRESET: synth_load_preset(t, c->b); break;
+    }
+    case OP_PRESET: {
+        int b0 = synth_bass(t);
+        synth_load_preset(t, c->b);
+        oct_follow(t, b0);
+        break;
+    }
     case OP_UPATCH: {                            /* a user patch (b: its slot), from the bank as loaded */
         const upatch_t *u = &UPATCH[c->b % UP_N];
-        if (u->used)
+        if (u->used) {
+            int b0 = synth_bass(t);
             synth_load_user(t, u->eng, u->base, u->p, c->b % UP_N);
+            oct_follow(t, b0);
+        }
         break;
     }
     case OP_MET: LP.met_on = c->a; break;   /* (only CHORD switches it on; recording leaves it as it is) */
@@ -224,6 +242,7 @@ static void run(const cmd_t *c)
         synth_copy(t, d);
         looper_copy(t, d);
         ARP.s[d] = ARP.s[t];
+        APP.oct[d] = APP.oct[t];
         break;
     }
     case OP_SWING:                           /* the loop page's swing; a drum track's KIT page shows it too */
@@ -518,6 +537,11 @@ void loupe_init(void)
         }
     }
     upatch_load();                               /* the user patch bank (none yet: all empty) */
+    {
+        int t;
+        for (t = 0; t < LP_NTRK; t++)            /* the BASS track's bass (or a bass anywhere) an octave down */
+            APP.oct[t] = (int8_t)-synth_bass(t);
+    }
     APP.dirty = 1;
     APP.sel = 0;
     APP.sess_pending = APP.load_slot = APP.cur_slot = -1;
@@ -528,8 +552,6 @@ void loupe_init(void)
 static uint8_t key_track[128];
 static uint8_t ext_held[128];        /* outside note -> the note it played + 1 (a track change between on and off) */
 
-/* drums on the keys: a General MIDI-like layout, the same in every octave (C kick, D snare, F# closed hat ...);
- * kit slots (synth.c KIT_DRUM): 0 kick 1 snare 2 clap 3 cl hat 4 op hat 5-7 toms 8 rim 11 shaker 12 crash 14 snare 2 */
 /* the keys over a kit (5 Dec: every one of the 16 sounds on the keys). Two layouts, octave about (the lowest A, the
  * next B, then A again; OCT moves them), each a sound per key of the octave, C first:
  * a kit (the sounds' roles, drums.inc): A as it was: C kick, C# rim, D snare, D# clap, E snare 2, F low tom, F# closed
@@ -549,8 +571,8 @@ static int drum_key(int t, int pc, int layout)
 static int key_note(int index)
 {
     if (synth_engine(APP.sel) == ENG_DRUMS)
-        return drum_key(APP.sel, index % 12, index / 12 + APP.oct);
-    return lp_clamp(LP_KEY_LOW + APP.oct * 12 + index, 0, 127);
+        return drum_key(APP.sel, index % 12, index / 12 + APP.oct[APP.sel]);
+    return lp_clamp(LP_KEY_LOW + APP.oct[APP.sel] * 12 + index, 0, 127);
 }
 
 static void play_note(int note, int vel, int down)
@@ -600,7 +622,7 @@ void loupe_pad(int i, int vel, int down)
     if (APP.padmode) {                           /* play mode: the pads play the selected track; as on drum pads,
                                                   * the bottom row first (sound 1, the kick, bottom left) */
         int n = i < 8 ? i + 8 : i - 8;
-        int note = synth_engine(APP.sel) == ENG_DRUMS ? 36 + n : LP_KEY_LOW + APP.oct * 12 + n;
+        int note = synth_engine(APP.sel) == ENG_DRUMS ? 36 + n : LP_KEY_LOW + APP.oct[APP.sel] * 12 + n;
         play_note(note, vel, down);
         return;
     }
@@ -1124,8 +1146,8 @@ void loupe_button(int id, int down)
             transpose(t, id == BTN_OCTUP ? 1 : -1);
             break;
         }
-        APP.oct = (int8_t)lp_clamp(APP.oct + (id == BTN_OCTUP ? 1 : -1), -3, 3);
-        fmt_int(b, APP.oct);
+        APP.oct[t] = (int8_t)lp_clamp(APP.oct[t] + (id == BTN_OCTUP ? 1 : -1), -3, 3);   /* the selected track's */
+        fmt_int(b, APP.oct[t]);
         pop("OCTAVE", b, -1);
         break;
     }
@@ -1584,6 +1606,27 @@ static int blink(uint32_t period)
     return (APP.now / (period / 2u)) & 1u;
 }
 
+/* on for the first half of each beat (n 2: of each half beat): with the loops while they play, at the tempo while not */
+static int beat_blink(int n)
+{
+    if (LP.xport == XP_PLAYING || LP.xport == XP_COUNTIN) {
+        int32_t sub = LP_PPQN / n, ph = LP.gtick % sub;
+        return (ph < 0 ? ph + sub : ph) < sub / 2;
+    } else {
+        uint32_t per = 600000u / (uint32_t)(LP.bpm10 ? LP.bpm10 : 1200) / (uint32_t)n;
+        return APP.now % per < per / 2u;
+    }
+}
+
+/* OCT- / OCT+ (5 Dec): the selected track's octave: one away lit, two blinking with the beat, three twice a beat */
+static int oct_led(int up)
+{
+    int o = APP.oct[APP.sel], a = o < 0 ? -o : o;
+    if (!o || (o > 0) != up)
+        return 0;
+    return a == 1 ? 1 : beat_blink(a == 2 ? 1 : 2);
+}
+
 uint32_t loupe_pad_rgb(int i)
 {
     const track_lp_t *t;
@@ -1656,6 +1699,8 @@ int loupe_led(int b)
     case BTN_REPEAT: return ARP.rep_on;
     case BTN_PADBANK: return APP.padmode;
     case BTN_FADERBANK: return APP.fbank;
+    case BTN_OCTDN: return oct_led(0);
+    case BTN_OCTUP: return oct_led(1);
     default: return 0;
     }
 }

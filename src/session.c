@@ -12,7 +12,8 @@
  *   a track (12 + 32 + 129 [+ 16] + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing,
  *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
- *                0 x 7; the events, each tick (2), kind, d1, d2
+ *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), 0 x 5; the events, each
+ *                tick (2), kind, d1, d2
  *   the FNV-1a hash of everything before it (4)
  * Version 1 (step 6) is read too: no effects (the defaults; sends 0), no transpose, no arp.
  * A slot that doesn't match (magic, version, sizes, hash) is not loaded, and nothing changes.
@@ -190,7 +191,9 @@ int session_save(int slot)
             w_u8(as->oct);
             w_u8(as->gate);
             w_u8(as->latch);
-            for (k = 0; k < 7; k++)
+            w_u8((uint8_t)APP.oct[i]);           /* (5 Dec: the track's octave on the keys, and a 1 saying it's there) */
+            w_u8(1);
+            for (k = 0; k < 5; k++)
                 w_u8(0);
         }
         if (loop)
@@ -296,6 +299,8 @@ static int parse(int slot, int apply)
             arp_set(i, AS_GATE, tx[7]);
             arp_set(i, AS_LATCH, tx[8]);
             ARP.s[i].on = (uint8_t)(tx[3] != 0);
+            APP.oct[i] = (int8_t)(tx[10] ? lp_clamp((int8_t)tx[9], -3, 3) : -synth_bass(i));   /* (before 5 Dec: none
+                                                  * kept; a bass an octave down, as a new one starts) */
             looper_load_begin(i, len);
         }
         for (k = 0; ok && k < n; k++) {

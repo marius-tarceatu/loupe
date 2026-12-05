@@ -50,6 +50,10 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
 - **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that
   has a loop wants a second press)
+- **octave** (OCT- / OCT+): each track keeps its own, saved with the song. A bass sound starts an octave down
+  wherever it is (the BASS track from power-up); picking a bass patch takes the track down one, another sound brings
+  it back, and what you set on top stays. The buttons show it: lit one octave away, blinking with the beat at two,
+  twice a beat at three
 - **transpose** (SHIFT + OCT, or the loop page's knob 8): the selected loop moves by semitones (up to two octaves
   either way) without losing anything; what you play into it while transposed lands where it sounds
 - **GLOBE**: the metronome's auto-off (it goes off as a first take closes) and the **theme** (yellow, white, teal,

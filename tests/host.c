@@ -791,6 +791,8 @@ int main(int argc, char **argv)
     loupe_init();
     run_ms(50);
     shot("01_idle");
+    CHECK(APP.oct[2] == -1 && APP.oct[3] == 0 && APP.oct[5] == 0,
+          "power-up: the BASS track's keys an octave down (its bass sound), the others where they were");
 
     /* 1. record a one-bar drum loop from stop: count-in, kicks on 1 and 3, snares on 2 and 4 */
     loupe_pad(0, 100, 1);                        /* track 1 already selected: its pad records */
@@ -2045,8 +2047,8 @@ int main(int argc, char **argv)
         run_ms(10);
         printf("   after undoing the cycle: %d note-ons, %d note-offs\n", count_ev(b, EV_NOTEON, -1, 0), count_ev(b, EV_NOTEOFF, -1, 0));
         CHECK(count_ev(b, EV_NOTEON, -1, 0) == count_ev(b, EV_NOTEOFF, -1, 0)
-              && count_ev(b, EV_NOTEON, LP_KEY_LOW + APP.oct * 12 + 20, 0) == 1
-              && count_ev(b, EV_NOTEOFF, LP_KEY_LOW + APP.oct * 12 + 20, 0) == 1,
+              && count_ev(b, EV_NOTEON, LP_KEY_LOW + APP.oct[APP.sel] * 12 + 20, 0) == 1
+              && count_ev(b, EV_NOTEOFF, LP_KEY_LOW + APP.oct[APP.sel] * 12 + 20, 0) == 1,
               "a note across a cycle's end belongs to its start: undoing the next cycle leaves it whole");
         /* 32 steps: 40 length edits, then count the undos */
         loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
@@ -2170,8 +2172,8 @@ int main(int argc, char **argv)
         CHECK(synth_peak(7) == 0, "an External track makes no sound here");
         loupe_key(12, 99, 0);
         run_ms(10);
-        k = mo_find(m0, 0x94, LP_KEY_LOW + APP.oct * 12 + 12);
-        CHECK(k >= 0 && mo_log[k + 2] == 99 && mo_find(m0, 0x84, LP_KEY_LOW + APP.oct * 12 + 12) > k,
+        k = mo_find(m0, 0x94, LP_KEY_LOW + APP.oct[APP.sel] * 12 + 12);
+        CHECK(k >= 0 && mo_log[k + 2] == 99 && mo_find(m0, 0x84, LP_KEY_LOW + APP.oct[APP.sel] * 12 + 12) > k,
               "its notes go out on channel 5, with their velocity");
         m0 = mo_n;
         loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
@@ -3083,10 +3085,10 @@ int main(int argc, char **argv)
         printf("   PERC: %d voices left after 12 s\n", synth_voices(T));
         CHECK(synth_voices(T) == 0, "PERC: every voice stops once it has rung out (no CPU left running)");
         {   /* the keys over a kit (5 Dec): two layouts an octave about, every sound on the keys; OCT swaps them */
-            int sel0 = APP.sel, oct0 = APP.oct, kit, k, seen, ok_all = 1;
+            int sel0 = APP.sel, oct0 = APP.oct[T], kit, k, seen, ok_all = 1;
             static const uint8_t m[2][3] = {{0x99, 69, 100}, {0x89, 69, 0}};
             APP.sel = T;
-            APP.oct = 0;
+            APP.oct[T] = 0;
             for (kit = 1; kit >= 0; kit--) {
                 synth_set_param(T, SP_E0, kit);
                 for (seen = 0, k = 0; k < 24; k++) {
@@ -3108,7 +3110,7 @@ int main(int argc, char **argv)
             loupe_key(21, 60, 1); loupe_key(21, 0, 0);
             CHECK(k == 9 && synth_edit_slot(T) == 11, "PERC keys: A is the shaker, the next octave's A the triangle");
             loupe_key(9, 60, 1);
-            APP.oct = 1;                                       /* OCT while it's held ... */
+            APP.oct[T] = 1;                                    /* OCT while it's held ... */
             loupe_key(9, 0, 0);                                /* ... the release still ends the shaker */
             CHECK(synth_edit_slot(T) == 9, "drum keys: a key's release ends the note it started");
             loupe_key(9, 60, 1); loupe_key(9, 0, 0);
@@ -3117,7 +3119,7 @@ int main(int argc, char **argv)
             CHECK(synth_edit_slot(T) == 9, "PERC from an outside keyboard: GM's A (note 69) is the shaker too");
             run_ms(20);
             APP.sel = sel0;
-            APP.oct = (int8_t)oct0;
+            APP.oct[T] = (int8_t)oct0;
         }
         synth_set_engine(T, ENG_VA);
     }
@@ -3142,6 +3144,92 @@ int main(int argc, char **argv)
         if (LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC)
             looper_clear(T);
         run_ms(20);
+    }
+    {   /* each track's own octave (5 Dec): a bass sound takes the keys an octave down, another sound brings them back,
+         * what OCT did on top stays; OCT- / OCT+ lit at one away, blinking with the beat at two, twice a beat at three;
+         * a song keeps it, and an older song gets its basses an octave down */
+        int T = 6, sel0 = APP.sel, i, o_lead, o_bass, on = 0, edges[2] = {0, 0}, last, a3;
+        static uint8_t cp[sizeof store_data[0]];
+        APP.sel = T;
+        APP.page = PG_MAIN;
+        btn(BTN_PATCH);
+        while (synth_engine(T) != ENG_VA) {      /* (the synth: its first sound is FAT BASS) */
+            loupe_encoder(1, 1);
+            run_ms(5);
+        }
+        for (i = 0; i < 40; i++) {               /* the list's top: INIT, */
+            loupe_encoder(0, -1);
+            run_ms(5);
+        }
+        loupe_encoder(0, 1);                     /* then FAT BASS */
+        run_ms(5);
+        APP.oct[T] = -1;                         /* (where a bass starts) */
+        for (i = 0; i < 5; i++) {                /* SUB BASS, ACID, PLUCK BASS, WOBBLE, SAW LEAD */
+            loupe_encoder(0, 1);
+            run_ms(5);
+        }
+        o_lead = APP.oct[T];
+        btn(BTN_OCTUP);                          /* the lead an octave up */
+        run_ms(5);
+        CHECK(synth_preset(T) == 5 && o_lead == 0 && APP.oct[T] == 1 && APP.oct[2] == -1,
+              "octave: a lead after a bass brings the keys back up; OCT moves only the selected track");
+        CHECK(loupe_led(BTN_OCTUP) && !loupe_led(BTN_OCTDN), "octave: +1 lights OCT+");
+        for (i = 0; i < 5; i++) {                /* back to FAT BASS */
+            loupe_encoder(0, -1);
+            run_ms(5);
+        }
+        o_bass = APP.oct[T];
+        CHECK(synth_preset(T) == 0 && o_bass == 0, "octave: a bass after it takes them down one, the +1 kept");
+        btn(BTN_PATCH);
+        run_ms(5);
+        for (a3 = 0; a3 < 2; a3++) {             /* +2, then +3, over a second at 120 BPM (two beats) */
+            APP.oct[T] = (int8_t)(2 + a3);
+            last = loupe_led(BTN_OCTUP);
+            for (i = 0; i < 100; i++) {
+                int l;
+                run_ms(10);
+                l = loupe_led(BTN_OCTUP);
+                on += l;
+                edges[a3] += l != last;
+                last = l;
+            }
+        }
+        printf("   OCT+ at +2: %d changes a second, at +3: %d (120 BPM)\n", edges[0], edges[1]);
+        CHECK(LP.bpm10 == 1200 && edges[0] >= 3 && edges[0] <= 5 && edges[1] >= 7 && edges[1] <= 9 && !loupe_led(BTN_OCTDN),
+              "octave: +2 blinks OCT+ with the beat, +3 twice a beat");
+        APP.oct[T] = -1;
+        CHECK(loupe_led(BTN_OCTDN) && !loupe_led(BTN_OCTUP), "octave: -1 lights OCT-");
+        APP.oct[T] = 2;
+        CHECK(session_save(7), "(a song saved, track 7 at +2)");
+        APP.oct[T] = 0;
+        APP.oct[2] = 0;
+        CHECK(session_load(7) && APP.oct[T] == 2 && APP.oct[2] == -1, "octave: a song keeps each track's octave");
+        {                                        /* the same song as it was before 5 Dec: no octaves in it */
+            int r = 32, tr, len = store_len[7] - 4;
+            uint32_t h;
+            memcpy(cp, store_data[7], (size_t)store_len[7]);
+            for (tr = 0; tr < LP_NTRK; tr++) {
+                int ne;
+                r += 12 + 32 + 129;
+                cp[r + 9] = 0;
+                cp[r + 10] = 0;
+                r += 16;
+                ne = cp[r] | cp[r + 1] << 8;
+                r += 2 + 5 * ne;
+            }
+            CHECK(r == len, "(the layout walked to its end)");
+            h = fnv(cp, len, 2166136261u);
+            cp[len] = (uint8_t)h, cp[len + 1] = (uint8_t)(h >> 8), cp[len + 2] = (uint8_t)(h >> 16), cp[len + 3] = (uint8_t)(h >> 24);
+            memcpy(store_data[7], cp, (size_t)store_len[7]);
+            i = session_load(7);
+            printf("   older song: loaded %d, track 7 %d (preset %d), track 3 %d, track 4 %d\n", i, APP.oct[T], synth_preset(T), APP.oct[2], APP.oct[3]);
+            CHECK(i && APP.oct[T] == -1 && APP.oct[2] == -1 && APP.oct[3] == 0,
+                  "octave: an older song gets its basses an octave down, the rest at 0");
+        }
+        store_len[7] = 0;
+        APP.oct[T] = 0;
+        APP.sel = (uint8_t)sel0;
+        (void)on;
     }
     {   /* the LOOP page in the GLOBE page's style (5 Dec; after the checksum, so it keeps) */
         int q0, g, x, y, sw0, tr0, T = -1, i;

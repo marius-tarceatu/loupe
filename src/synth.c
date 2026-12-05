@@ -216,6 +216,8 @@ int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
 int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : part[p].eng == ENG_EXT ? 1 : 2; }
+int synth_bass(int p) { return part[p].eng == ENG_VA && part[p].preset <= VP_WOBBLE; }
+
 int synth_kit_hand(int p) { return part[p].eng == ENG_DRUMS && trk[p].p[SP_E0] == KIT_PERC; }
 
 int synth_voices(int p)
