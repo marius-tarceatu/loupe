@@ -557,12 +557,188 @@ static int remote_sim(void)
     return 0;
 }
 
+/* the percussion lab (5 Dec): every PERC sound at two velocities (and BASIC's like ones for comparison): its peak, its
+   loudness over 200 ms, when it falls 20 and 40 dB, its brightness (the spectrum's centroid over the first 100 ms);
+   build/perc_kit.wav holds them all, a second apart. tools: build/host --perc */
+static void perc_measure(const char *name, int vel, long a, long b)
+{
+    long i, n = b - a, k;
+    double pk = 0, rms = 0, t20 = -1, t40 = -1, num = 0, den = 0;
+    int N = 4096;
+    for (i = 0; i < n; i++) {
+        double v = fabs((double)wav[(a + i) * 2]) > fabs((double)wav[(a + i) * 2 + 1]) ? fabs((double)wav[(a + i) * 2]) : fabs((double)wav[(a + i) * 2 + 1]);
+        if (v > pk)
+            pk = v;
+    }
+    for (i = 0; i < n && i < LP_SR / 5; i++)
+        rms += (double)wav[(a + i) * 2] * wav[(a + i) * 2];
+    rms = sqrt(rms / (n < LP_SR / 5 ? n : LP_SR / 5));
+    for (i = 0; i + 441 < n; i += 441) {      /* 10 ms windows */
+        double w = 0;
+        for (k = 0; k < 441; k++)
+            w = fmax(w, fabs((double)wav[(a + i + k) * 2]));
+        if (t20 < 0 && w < pk * 0.1)
+            t20 = i * 1000.0 / LP_SR;
+        if (t40 < 0 && w < pk * 0.01)
+            t40 = i * 1000.0 / LP_SR;
+    }
+    for (k = 1; k < N / 2; k += 2) {           /* the centroid of the first 4096 samples (odd bins: enough) */
+        double re = 0, im = 0, mag;
+        for (i = 0; i < N && i < n; i++) {
+            double w = 0.5 - 0.5 * cos(2 * M_PI * i / N), x = wav[(a + i) * 2] * w;
+            re += x * cos(2 * M_PI * k * i / N);
+            im -= x * sin(2 * M_PI * k * i / N);
+        }
+        mag = sqrt(re * re + im * im);
+        num += mag * k * (double)LP_SR / N;
+        den += mag;
+    }
+    {
+        double fl = 0;
+        for (i = n - 4410 > 0 ? n - 4410 : 0; i < n; i++)
+            fl = fmax(fl, fabs((double)wav[(a + i) * 2]));
+        printf("   %-11s v%3d  peak %6.0f (%5.1f dBFS)  rms200 %6.0f  -20dB %5.0f ms  -40dB %5.0f ms  centroid %5.0f Hz  end %4.0f\n",
+               name, vel, pk, 20 * log10(pk / 32768 + 1e-9), rms, t20, t40, den > 0 ? num / den : 0, fl);
+    }
+}
+
+static int perc_lab(void)
+{
+    int s, vi, kit;
+    static const int VEL[2] = {110, 45};
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    for (kit = 1; kit >= 0; kit--) {
+        synth_set_param(0, SP_E0, kit);
+        for (s = 0; s < 16 && getenv("DRY"); s++)
+            synth_set_param(0, SP_SLOT0 + s * 8 + 7, 0);      /* (DRY=1: no reverb, the sounds' own decays) */
+        printf("%s kit\n", kit ? "PERC" : "BASIC");
+        for (s = 0; s < 16; s++) {
+            if (!kit && !(s == 6 || s == 7 || s == 9 || s == 10 || s == 11 || s == 15))
+                continue;
+            for (vi = 0; vi < 2; vi++) {
+                long a = frame_pos;
+                int len = s == 11 || s == 12 ? 3000 : s == 13 || s == 14 ? 1500 : 1000;
+                if (vi && kit == 0)
+                    break;
+                synth_note(0, 36 + s, VEL[vi], 1);
+                run_ms(40);
+                synth_note(0, 36 + s, 0, 0);
+                run_ms(len);
+                perc_measure(synth_drum_name(0, s), VEL[vi], a, frame_pos);
+            }
+        }
+    }
+    write_wav("build/perc_kit.wav");
+    return 0;
+}
+
+/* the PERC kit in a groove (5 Dec): four bars of son at 100 BPM (conga tumbao, bongo martillo, 3-2 son clave,
+   cowbell, shaker, tambourine), into build/perc_groove.wav. tools: build/host --perc-groove */
+static int perc_groove(void)
+{
+    /* per 16th of a 2-bar phrase: slot, velocity (0 none); up to 6 sounds a step */
+    static const struct { int8_t step, slot; uint8_t vel; } P[] = {
+        /* the shaker: every 16th, the beats a little stronger */
+        {0, 9, 95}, {1, 9, 45}, {2, 9, 70}, {3, 9, 45}, {4, 9, 95}, {5, 9, 45}, {6, 9, 70}, {7, 9, 45},
+        {8, 9, 95}, {9, 9, 45}, {10, 9, 70}, {11, 9, 45}, {12, 9, 95}, {13, 9, 45}, {14, 9, 70}, {15, 9, 45},
+        {16, 9, 95}, {17, 9, 45}, {18, 9, 70}, {19, 9, 45}, {20, 9, 95}, {21, 9, 45}, {22, 9, 70}, {23, 9, 45},
+        {24, 9, 95}, {25, 9, 45}, {26, 9, 70}, {27, 9, 45}, {28, 9, 95}, {29, 9, 45}, {30, 9, 70}, {31, 9, 45},
+        /* 3-2 son clave */
+        {0, 7, 105}, {6, 7, 100}, {12, 7, 105}, {20, 7, 100}, {24, 7, 105},
+        /* conga tumbao: ghost heel-toes, the slap on 2, open tones on 4 and 4-and */
+        {0, 1, 28}, {2, 1, 22}, {4, 1, 118}, {6, 1, 26}, {8, 1, 28}, {10, 1, 22}, {12, 0, 100}, {14, 0, 108},
+        {16, 1, 28}, {18, 1, 22}, {20, 1, 118}, {22, 1, 26}, {24, 1, 28}, {26, 1, 22}, {28, 0, 100}, {30, 0, 108},
+        /* bongo martillo: eighths, the open low tone on 4-and */
+        {0, 3, 95}, {2, 3, 40}, {4, 3, 70}, {6, 3, 40}, {8, 3, 90}, {10, 3, 40}, {12, 3, 70}, {14, 2, 100},
+        {16, 3, 95}, {18, 3, 40}, {20, 3, 70}, {22, 3, 40}, {24, 3, 90}, {26, 3, 40}, {28, 3, 70}, {30, 2, 100},
+        /* cowbell on the beats (bar 2 only), tambourine on 2 and 4 */
+        {16, 6, 100}, {20, 6, 80}, {24, 6, 100}, {28, 6, 80},
+        {4, 10, 85}, {12, 10, 85}, {20, 10, 85}, {28, 10, 85},
+    };
+    int rep, step, k;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    synth_set_param(0, SP_E0, 1);                 /* PERC */
+    run_ms(20);
+    wav_frames = 0;
+    for (rep = 0; rep < 2; rep++)
+        for (step = 0; step < 32; step++) {
+            for (k = 0; k < (int)(sizeof P / sizeof P[0]); k++)
+                if (P[k].step == step)
+                    synth_note(0, 36 + P[k].slot, P[k].vel, 1);
+            run_ms(5);
+            for (k = 0; k < (int)(sizeof P / sizeof P[0]); k++)
+                if (P[k].step == step)
+                    synth_note(0, 36 + P[k].slot, 0, 0);
+            run_ms(145);                          /* 100 BPM: a 16th is 150 ms */
+        }
+    synth_note(0, 36 + 12, 90, 1);                /* a splash and a triangle to end */
+    synth_note(0, 36 + 11, 70, 1);
+    synth_note(0, 36 + 0, 105, 1);
+    run_ms(5);
+    synth_note(0, 36 + 12, 0, 0);
+    synth_note(0, 36 + 11, 0, 0);
+    synth_note(0, 36 + 0, 0, 0);
+    run_ms(2500);
+    write_wav("build/perc_groove.wav");
+    return 0;
+}
+
+static int perc_stop(void)        /* each PERC sound alone: how long until its voice stops (build/host --perc-stop) */
+{
+    int sl, ms;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    synth_set_param(0, SP_E0, 1);
+    run_ms(20);
+    for (sl = 0; sl < 16; sl++) {
+        synth_note(0, 36 + sl, 120, 1);
+        synth_note(0, 36 + sl, 0, 0);
+        for (ms = 0; ms < 30000 && synth_voices(0); ms += 10)
+            run_ms(10);
+        printf("   %-11s stops after %5d ms\n", synth_drum_name(0, sl), ms);
+    }
+    return 0;
+}
+
+static int perc_hits(void)        /* the PERC kit's 16 sounds in pad order, each twice (hard, soft): build/perc_hits.wav */
+{
+    int sl, k;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    synth_set_param(0, SP_E0, 1);
+    run_ms(20);
+    wav_frames = 0;
+    for (sl = 0; sl < 16; sl++)
+        for (k = 0; k < 2; k++) {
+            synth_note(0, 36 + sl, k ? 55 : 115, 1);
+            run_ms(5);
+            synth_note(0, 36 + sl, 0, 0);
+            run_ms(sl == 11 || sl == 12 || (sl >= 13 && sl <= 14) ? (k ? 1400 : 700) : (k ? 750 : 400));
+        }
+    write_wav("build/perc_hits.wav");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int i;
     long t0;
     if (argc > 1 && !strcmp(argv[1], "--remote-sim"))
         return remote_sim();
+    if (argc > 1 && !strcmp(argv[1], "--perc"))
+        return perc_lab();
+    if (argc > 1 && !strcmp(argv[1], "--perc-hits"))
+        return perc_hits();
+    if (argc > 1 && !strcmp(argv[1], "--perc-stop"))
+        return perc_stop();
+    if (argc > 1 && !strcmp(argv[1], "--perc-groove"))
+        return perc_groove();
     if (system("mkdir -p build/shots") != 0)
         return 2;
     loupe_init();
@@ -2803,6 +2979,47 @@ int main(int argc, char **argv)
             run_ms(300);
             CHECK(APP.cur_slot == 6, "Library: and the keyboard loads it");
         }
+    }
+    {   /* the PERC kit's hand percussion (5 Dec): every sound sounds, under full scale, varies with velocity, and stops */
+        int T = 7, sl, all = 1, under = 1, ok_v = 1;
+        long a;
+        synth_set_engine(T, ENG_DRUMS);
+        synth_set_param(T, SP_E0, 1);
+        for (sl = 0; sl < 16; sl++)
+            synth_set_param(T, SP_SLOT0 + sl * 8 + 7, 0);           /* (dry) */
+        run_ms(20);
+        for (sl = 0; sl < 16; sl++) {
+            int pk[2], vi;
+            for (vi = 0; vi < 2; vi++) {
+                long i;
+                run_ms(sl == 11 || sl == 12 ? 4000 : 1500);         /* (the last one rung out) */
+                a = frame_pos;
+                synth_note(T, 36 + sl, vi ? 40 : 120, 1);
+                run_ms(30);
+                synth_note(T, 36 + sl, 0, 0);
+                run_ms(300);
+                pk[vi] = 0;
+                for (i = a; i < frame_pos; i++) {
+                    int v = abs(wav[i * 2]) > abs(wav[i * 2 + 1]) ? abs(wav[i * 2]) : abs(wav[i * 2 + 1]);
+                    pk[vi] = v > pk[vi] ? v : pk[vi];
+                }
+            }
+            all &= pk[0] > 300;
+            under &= pk[0] < 30000;
+            ok_v &= pk[1] < pk[0] * 3 / 4;
+            if (pk[0] <= 300 || pk[0] >= 30000 || pk[1] >= pk[0] * 3 / 4)
+                printf("   PERC %s: peak %d at 120, %d at 40\n", synth_drum_name(T, sl), pk[0], pk[1]);
+        }
+        CHECK(all && under, "PERC: all 16 hand percussion sounds sound, under full scale");
+        CHECK(ok_v, "PERC: a soft hit is softer");
+        for (sl = 0; sl < 16; sl++)
+            synth_note(T, 36 + sl, 100, 1), synth_note(T, 36 + sl, 0, 0);
+        run_ms(20);
+        CHECK(synth_voices(T) == 16, "PERC: sixteen voices sound at once");
+        run_ms(12000);                            /* (the triangle rings longest: ~11 s to -65 dB) */
+        printf("   PERC: %d voices left after 12 s\n", synth_voices(T));
+        CHECK(synth_voices(T) == 0, "PERC: every voice stops once it has rung out (no CPU left running)");
+        synth_set_engine(T, ENG_VA);
     }
     {   /* a pad press that bounces (5 Dec): it selects, it doesn't record */
         int T = APP.sel == 5 ? 6 : 5;

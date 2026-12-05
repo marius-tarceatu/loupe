@@ -8,6 +8,7 @@
  * type's extra DRIVE LEVEL PAN REVERB), and the kit's (KIT page: KIT TUNE DECAY CRUSH COMP SWING LEVEL DELAY).
  * The kit renders in stereo (PAN), then its bus: crush, then a compressor. */
 #include "../third_party/felucca-drums/drum_voice.c"
+#include "hand.inc"                               /* the PERC kit's hand percussion (5 Dec) */
 
 #define NSLOT 16
 enum { DS_TUNE, DS_DECAY, DS_TONE, DS_EXTRA, DS_DRIVE, DS_LEVEL, DS_PAN, DS_REVERB, DS_COUNT };
@@ -46,23 +47,23 @@ static const dslot_t KIT_OWN[NSLOT] = {
     {DVT_SNARE, 4, -20, 20, 30, 66, "SNARE 2"},
     {DVT_CONGA, 0, 0, 0, 0, 72, "CONGA"},
 };
-static const dslot_t KIT_HAND[NSLOT] = {
-    {DVT_CONGA, -3, 0, 0, 0, 52, "CONGA LO"},
-    {DVT_CONGA, 4, 0, 0, 0, 76, "CONGA HI"},
-    {DVT_CONGA, 9, -10, 10, 0, 58, "BONGO LO"},
-    {DVT_CONGA, 14, -15, 15, 0, 70, "BONGO HI"},
-    {DVT_TOM, 12, -20, 20, -20, 48, "TIMBAL LO"},
-    {DVT_TOM, 17, -20, 25, -20, 80, "TIMBAL HI"},
-    {DVT_BELL, 0, 0, 0, 0, 66, "COWBELL"},
-    {DVT_CLAVE, 0, 0, 0, 0, 60, "CLAVE"},
-    {DVT_RIM, 7, 10, -30, -20, 68, "WOODBLOCK"},
-    {DVT_HATC, 7, 30, 40, -30, 84, "SHAKER"},
-    {DVT_HATO, 5, -10, 30, 20, 44, "TAMBOURINE"},
-    {DVT_BELL, 19, 40, -40, -30, 90, "TRIANGLE"},
-    {DVT_CYM, 5, -40, 10, 0, 40, "SPLASH"},
-    {DVT_BELL, 7, 0, 10, 0, 56, "AGOGO LO"},
-    {DVT_BELL, 12, 0, 10, 0, 72, "AGOGO HI"},
-    {DVT_CLAP, 0, 0, 0, 40, 64, "CLAP"},
+static const dslot_t KIT_HAND[NSLOT] = {      /* (5 Dec: hand.inc's acoustic models; the same sounds, in the same places) */
+    {HT_CONGA, -2, 0, 0, 0, 52, "CONGA LO"},
+    {HT_CONGA, 3, -6, 4, 0, 76, "CONGA HI"},
+    {HT_BONGO, -3, 0, 0, 0, 58, "BONGO LO"},
+    {HT_BONGO, 3, -4, 4, 0, 70, "BONGO HI"},
+    {HT_TIMBAL, 0, 0, 0, 0, 48, "TIMBAL LO"},
+    {HT_TIMBAL, 5, -4, 4, 0, 80, "TIMBAL HI"},
+    {HT_COWBELL, 0, 0, 0, 0, 66, "COWBELL"},
+    {HT_CLAVE, 0, 0, 0, 0, 60, "CLAVE"},
+    {HT_WOOD, 0, 0, 0, 0, 68, "WOODBLOCK"},
+    {HT_SHAKER, 0, 0, 0, 0, 84, "SHAKER"},
+    {HT_TAMB, 0, 0, 0, 0, 44, "TAMBOURINE"},
+    {HT_TRIANGLE, 0, 0, 0, 0, 90, "TRIANGLE"},
+    {HT_SPLASH, 0, 0, 0, 0, 40, "SPLASH"},
+    {HT_AGOGO, 0, 0, 0, 0, 56, "AGOGO LO"},
+    {HT_AGOGO, 5, 0, 0, 0, 72, "AGOGO HI"},
+    {HT_CLAP, 0, 0, 0, 0, 64, "CLAP"},
 };
 
 static inline __attribute__((always_inline)) dslot_t kit_slot(int kit, int s)   /* (inlined: the RAM set) */
@@ -96,7 +97,12 @@ static inline __attribute__((always_inline)) dslot_t kit_slot(int kit, int s)   
     return d;
 }
 
-/* the extra parameter's name, by what the sound plays */
+/* the extra parameter's name, by what the sound plays (a hand type: its own) */
+static const char *slot_extra(int run, int full);
+static const char *slot_extra_of(uint32_t type, int full)
+{
+    return HAND_TYPE(type) ? hand_extra(type, full) : slot_extra((int)dv_run_type(type), full);
+}
 static const char *slot_extra(int run, int full)
 {
     switch (run) {
@@ -112,9 +118,15 @@ static const char *slot_extra(int run, int full)
 
 typedef struct {
     dv_param_t key;              /* what the coefficients were set up with (type 0xFF: none yet) */
-    dv_coef_t c;
-    dv_voice_t v;
-    dv_metal_t mb;
+    union {
+        struct {                 /* a drum machine voice */
+            dv_coef_t c;
+            dv_voice_t v;
+            dv_metal_t mb;
+        };
+        hand_t h;                /* a hand percussion one (the PERC kit) */
+    };
+    uint8_t ut;                  /* what the union holds: 0 the drum machine's voice, else the hand type */
     int16_t dk[2];               /* the re-strike declick (as Felucca's drum_declick) */
     int32_t velg;                /* the hit's level from its velocity, Q15 */
     int8_t vtone, vdec, vsiz;    /* the hats: the hit's velocity on TONE, DECAY and SIZZLE (drum_hit) */
@@ -144,7 +156,8 @@ static void drum_reset_sounds(int p)
         d->sp[s][DS_DRIVE] = 0;
         d->sp[s][DS_LEVEL] = 100;
         d->sp[s][DS_PAN] = def.pan;
-        d->sp[s][DS_REVERB] = (uint8_t)(s == 1 || s == 2 || s == 14 ? 22 : s >= 5 && s <= 7 ? 12 : 0);   /* snares, clap, toms */
+        d->sp[s][DS_REVERB] = (uint8_t)(HAND_TYPE(def.type) ? 12                   /* hand percussion: a room */
+                                        : s == 1 || s == 2 || s == 14 ? 22 : s >= 5 && s <= 7 ? 12 : 0);   /* snares, clap, toms */
         d->L[s].key.type = 0xFF;
     }
 }
@@ -164,6 +177,22 @@ static void drum_hit(int p, int s, int vel)
     uint32_t run = dv_run_type(def.type);
     dlane_t *L = &d->L[s & (NSLOT - 1)];
     int k;
+    if (HAND_TYPE(def.type)) {                    /* a hand percussion sound: it rings on, struck again */
+        if (L->ut != def.type) {
+            lp_memset(&L->h, 0, sizeof L->h);
+            L->ut = def.type;
+            L->key.type = 0xFF;
+        }
+        L->velg = 9000 + vel * 186;
+        L->vtone = L->vdec = L->vsiz = 0;
+        hand_hit(&L->h, vel);
+        return;
+    }
+    if (L->ut) {                                  /* (it held a hand voice: the kit changed) */
+        L->ut = 0;
+        dv_init(&L->v, run);
+        L->key.type = 0xFF;
+    }
     if (L->v.type != run) {
         dv_init(&L->v, run);
         L->key.type = 0xFF;
@@ -182,8 +211,18 @@ static void drum_hit(int p, int s, int vel)
     dv_trigger(&L->v);
     if (run == DVT_HATC)
         for (k = 0; k < NSLOT; k++)
-            if (k != s && d->L[k].v.live && d->L[k].v.type == DVT_HATO)
+            if (k != s && !d->L[k].ut && d->L[k].v.live && d->L[k].v.type == DVT_HATO)
                 dv_choke(&d->L[k].v);
+}
+
+/* the kit's sounds still sounding (a hand voice or a drum machine's) */
+static int drum_voices(int p)
+{
+    const dpart_t *d = &dpart[p];
+    int k, n = 0;
+    for (k = 0; k < NSLOT; k++)
+        n += d->L[k].ut ? d->L[k].h.live || d->L[k].h.trig : d->L[k].v.live || d->L[k].v.trig;
+    return n;
 }
 
 static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
@@ -200,9 +239,34 @@ static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
         int32_t gl, gr, drv;
         int again;
         uint32_t ph;
+        def = kit_slot(kp[SP_E0], s);
+        if (HAND_TYPE(def.type)) {               /* a hand percussion sound (hand.inc) */
+            if (L->ut != def.type || (!L->h.live && !L->h.trig))
+                continue;
+            k.type = def.type;
+            k.decay = (uint8_t)lp_clamp(64 + def.dec + sp[DS_DECAY] - 64 + kp[SP_E2] - 64, 0, 127);
+            k.tone = (uint8_t)lp_clamp(64 + def.tone + sp[DS_TONE] - 64, 0, 127);
+            k.extra = (uint8_t)lp_clamp(64 + def.extra + sp[DS_EXTRA] - 64, 0, 127);
+            k.level = sp[DS_LEVEL];
+            k.accent = 0;
+            k.tune = (int16_t)(def.semis * 16 + (sp[DS_TUNE] - 64) * 3 + (kp[SP_E1] - 64) * 3);
+            if (k.type != L->key.type || k.decay != L->key.decay || k.tone != L->key.tone || k.extra != L->key.extra
+                || k.level != L->key.level || k.tune != L->key.tune) {
+                hand_setup(&L->h, &k);
+                L->key = k;
+            }
+            hand_run(&L->h, y, CTL);
+            L->dk[0] = L->dk[1] = 0;
+            goto out;
+        }
+        if (L->ut) {                             /* (it held a hand voice: the kit changed) */
+            L->ut = 0;
+            dv_init(&L->v, dv_run_type(def.type));
+            L->key.type = 0xFF;
+            continue;
+        }
         if (!L->v.live && !L->v.trig)
             continue;
-        def = kit_slot(kp[SP_E0], s);
         dv_default(&k, def.type);
         k.decay = (uint8_t)lp_clamp(k.decay + def.dec + sp[DS_DECAY] - 64 + kp[SP_E2] - 64 + L->vdec, 0, 127);
         k.tone = (uint8_t)lp_clamp(k.tone + def.tone + sp[DS_TONE] - 64 + L->vtone, 0, 127);
@@ -229,6 +293,7 @@ static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
             L->dk[0] = (int16_t)lp_clamp(y[CTL - 1] >> 1, -32768, 32767);
             L->dk[1] = (int16_t)lp_clamp(dc >> 1, -32768, 32767);
         }
+    out:
         drv = sp[DS_DRIVE];
         ph = (uint32_t)sp[DS_PAN] * (0x40000000u / 127u);   /* constant power: 0 .. 90 degrees */
         gr = (sine_i(ph) * 46341) >> 15;                    /* x sqrt 2: the centre at unity */

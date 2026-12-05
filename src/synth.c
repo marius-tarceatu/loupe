@@ -216,7 +216,11 @@ int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
 int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : part[p].eng == ENG_EXT ? 1 : 2; }
-int synth_voices(int p) { return part[p].eng == ENG_VA ? va_voices(p) : part[p].eng == ENG_KEYS ? keys_voices(p) : 0; }
+int synth_voices(int p)
+{
+    return part[p].eng == ENG_VA ? va_voices(p) : part[p].eng == ENG_KEYS ? keys_voices(p)
+         : part[p].eng == ENG_DRUMS ? drum_voices(p) : 0;
+}
 int synth_voice_state(int p, int k, int *note, int *gate, int *stage, int *pitch16)
 {
     const va_voice_t *v = &va_of(p)->v[k % NVOICE];
@@ -234,12 +238,13 @@ static const ppage_t *drum_sound_page(int p)
     static const char *const NAME[DS_COUNT] = {"TUNE", "DECAY", "TONE", 0, "DRIVE", "LEVEL", "PAN", "REVERB SEND"};
     static const uint8_t FMT[DS_COUNT] = {PF_SEMI, PF_BIP, PF_BIP, PF_BIP, PF_PCT, PF_PCT, PF_PAN, PF_PCT};
     ppage_t *pg = &page_sound[p];
-    int s = dpart[p].edit, k, run = (int)dv_run_type(kit_slot(trk[p].p[SP_E0], s).type);
+    int s = dpart[p].edit, k;
+    uint32_t ty = kit_slot(trk[p].p[SP_E0], s).type;
     pg->title = "SOUND";
     for (k = 0; k < DS_COUNT; k++) {
         pdesc_t *d = &pg->p[k];
-        d->label = LBL[k] ? LBL[k] : slot_extra(run, 0);
-        d->name = NAME[k] ? NAME[k] : slot_extra(run, 1);
+        d->label = LBL[k] ? LBL[k] : slot_extra_of(ty, 0);
+        d->name = NAME[k] ? NAME[k] : slot_extra_of(ty, 1);
         d->id = (uint8_t)DSLOT_ID(s, k);
         d->min = 0;
         d->max = 127;
@@ -488,7 +493,7 @@ static int part_has_voice(int p)
     } else {
         const dpart_t *d = &dpart[p];
         for (k = 0; k < NSLOT; k++)
-            if (d->L[k].v.live || d->L[k].v.trig)
+            if (d->L[k].ut ? d->L[k].h.live || d->L[k].h.trig : d->L[k].v.live || d->L[k].v.trig)
                 return 1;
     }
     return 0;

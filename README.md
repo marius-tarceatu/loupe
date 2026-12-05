@@ -68,6 +68,10 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
   loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
   tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the
   browser; on the keyboard they go to flash
+- **the Library** (the site's library.html, Chrome or Edge, or Chrome on Android; the keyboard on USB): any of the 8
+  sessions saved as a .loupe file on the computer and put back into any slot, a slot loaded from there, the 32 user
+  patches saved and loaded as a bank or one at a time, a full backup in one file. Over USB MIDI SysEx (src/remote.c):
+  what is written is checked whole before the flash is touched
 - **USB audio** comes with the hardware stage
 
 ## Quantize and knob recording (step 5)
@@ -85,7 +89,11 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
 ## Drums (step 2)
 
 - Felucca's drum voices (kick, snare, clap, six-square hats, toms, congas, rims, claves, bells, cymbals), in
-  9 kits of 16 sounds: BASIC (Felucca's own), PERC (hand percussion), and the model kits 80, 77, 66, 55, 10, DEEP, TIGHT
+  9 kits of 16 sounds: BASIC (Felucca's own), PERC, and the model kits 80, 77, 66, 55, 10, DEEP, TIGHT
+- PERC: acoustic hand percussion of Loupe's own (src/hand.inc): congas, bongos, timbales, cowbell, agogos, clave,
+  woodblock and triangle as their partials ringing from a strike (a soft hand darker, a stick or a hard hit brighter;
+  the skins' pitch settling after the hit, the slap), the shaker and tambourine as beads and jingles colliding (PhISEM),
+  a splash, a clap of three pairs of hands; each hit a little different, as a player's
 - each sound its own voice and 8 parameters (SOUND page): tune, decay, tone, its extra (snap, spread, sizzle, bend,
   crack, strike), drive, level, pan, reverb send
 - the kit (KIT page): kit, tune, decay, crush, compressor, swing (the track's off-beats), level, delay send
@@ -132,7 +140,7 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
