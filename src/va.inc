@@ -586,8 +586,13 @@ static void va_render(int p, int32_t *L, int32_t *R)
     va_lfo(p);
     depth = lp_clamp(pp[VA_LDEPTH] + pt->mod * 32 / 127, 0, 127);   /* the mod wheel brings in more of the LFO */
     dest = pp[VA_LDEST];
-    if (dest == VD_PITCH || dest == VD_OSC2)
-        lpitch = (vp->lfo * (depth * depth * 192 / 16129)) >> 15;  /* up to an octave, 1/16 semitone */
+    /* lpitch in cents (it used to be in 1/16 semitone: a 6-cent staircase, rounded down, and the squared curve
+     * put +-1.2 semitones at DPTH 40). PITCH: a cubic curve, the vibrato range (5 .. 50 cents) across DPTH 20 .. 47,
+     * still an octave at 127. OSC 2 keeps its squared curve (sync sweeps), only finer. Rounded to nearest: even */
+    if (dest == VD_PITCH)
+        lpitch = (vp->lfo * (depth * depth * depth / 1707) + 16384) >> 15;
+    else if (dest == VD_OSC2)
+        lpitch = (vp->lfo * (depth * depth * 1200 / 16129) + 16384) >> 15;
     else if (dest == VD_FILTER)
         lcut = (vp->lfo * depth * 113) >> 15;                      /* up to 4 octaves of cutoff */
     else if (dest == VD_AMP)
@@ -633,8 +638,8 @@ static void va_render(int p, int32_t *L, int32_t *R)
         p16 = (v->pcur >> 8) + pt->bend16;
         pos = UPOS[(v->nuni - 1) & 3][v->uni & 3];
         uct = (pos * maxct) >> 12;
-        b.inc1 = cents_inc(p16 + (dest == VD_PITCH ? lpitch : 0), uct, 0);
-        b.inc2 = cents_inc(p16 + lpitch + (pp[VA_TUNE] - VA_TUNE0) * 16, uct + dct, 0);   /* lpitch: PITCH or OSC 2 */
+        b.inc1 = cents_inc(p16, uct + (dest == VD_PITCH ? lpitch : 0), 0);
+        b.inc2 = cents_inc(p16 + (pp[VA_TUNE] - VA_TUNE0) * 16, uct + dct + lpitch, 0);   /* lpitch: PITCH or OSC 2 */
         cut = cut0 + (((pp[VA_FENV] - 64) * fe) >> 15) * 512                  /* the filter envelope: +- 9 octaves */
             + ((v->pcur >> 8) - 60 * 16) * pp[VA_KTRK] * 187 / 1270             /* key track: 100 % follows the note */
             + (v->vel - 64) * pp[VA_VELF] * 113 / 128;                          /* velocity: +- 2 octaves */

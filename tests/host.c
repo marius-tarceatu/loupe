@@ -822,6 +822,40 @@ int main(void)
             cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
         printf("   OSC 2 +12: %ld Hz\n", cross);
         CHECK(cross >= 876 && cross <= 884, "OSC 2 tuned +12 plays 880 Hz");
+
+        /* vibrato (5 Dec): the LFO on PITCH swings evenly around the note, and DPTH 30 is a vibrato (+-15 cents),
+         * not the +-62 cents (and 3 cents flat on average) of the old 1/16-semitone steps */
+        {
+            double last = -1, lo = 0, hi = 0, sum = 0;
+            long n = 0;
+            synth_set_param(2, VA_MIX, 0);
+            synth_set_param(2, VA_TUNE, VA_TUNE0);
+            synth_set_param(2, VA_LSHAPE, VL_SIN);
+            synth_set_param(2, VA_LRATE, 93);
+            synth_set_param(2, VA_LDEST, VD_PITCH);
+            synth_set_param(2, VA_LDEPTH, 30);
+            run_ms(100);
+            t1 = frame_pos;
+            run_ms(3000);
+            for (i = t1 + 1; i < frame_pos; i++) {
+                double a = wav[(i - 1) * 2], b2 = wav[i * 2], t, ct;
+                if (!(a < 0 && b2 >= 0))
+                    continue;
+                t = (double)(i - 1) + a / (a - b2);  /* where it crossed, between the samples */
+                if (last >= 0) {
+                    ct = 1200.0 * log2(44100.0 / (t - last) / 440.0);
+                    lo = ct < lo ? ct : lo;
+                    hi = ct > hi ? ct : hi;
+                    sum += ct;
+                    n++;
+                }
+                last = t;
+            }
+            printf("   vibrato DPTH 30: %+.1f .. %+.1f cents, average %+.2f\n", lo, hi, sum / (n ? n : 1));
+            CHECK(hi > 12 && hi < 19 && lo < -12 && lo > -19, "the pitch LFO at DPTH 30 swings about +-15 cents");
+            CHECK(fabs(sum / (n ? n : 1)) < 1.5, "the pitch LFO swings evenly around the note");
+            synth_set_param(2, VA_LDEPTH, 0);
+        }
         synth_note(2, 69, 0, 0);
         run_ms(100);
 
@@ -834,6 +868,7 @@ int main(void)
                 long lag = 401;                  /* 44100 / 110 Hz */
                 synth_set_param(2, VA_W1, VW_SAW);
                 synth_set_param(2, VA_W2, VW_SAW);
+                synth_set_param(2, VA_MIX, 127);
                 synth_set_param(2, VA_TUNE, VA_TUNE0 + 7);
                 synth_set_param(2, VA_SYNC, sy);
                 synth_note(2, 45, 100, 1);
