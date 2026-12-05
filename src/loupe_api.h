@@ -20,6 +20,8 @@ void loupe_scan_ticks(uint32_t ticks);                /* (the audio interrupt) t
 /* the last crash since power-on (after the restart it caused): its core (0 / 1), vector, PC and return address; the
  * CPU page shows them, to look up in the build's symbols */
 void loupe_set_fault(int core, uint32_t vec, uint32_t pc, uint32_t rets);
+/* the cores' supply (SYSVDD) in mV, as raised at boot and as the boot loader left it: the CPU page shows it */
+void loupe_set_rails(uint32_t mv, uint32_t mv_found);
 
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */

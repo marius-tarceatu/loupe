@@ -28,6 +28,10 @@ Local changes (marked "Loupe, local change" in the files):
 
 - `hal/fm1_irq.h`: `fm1_crash_t` also keeps the registers (r0..r15, rete, retx, usp, ssp), for the crash report's
   second page (a crash under heavy load, 4 Dec).
+- `hal/fm1_sys.h`: `fm1_rails_boot()`, the core supplies raised to M-VAVE's own levels (VDC14 1.60 V, SYSVDD 1.38 V) at
+  boot, after fm1-base and JIANT-BYTE 0.9.9-stab; `fm1_enter_uboot` also drops the second core's write limits.
+- `hal/fm1_guard.h`: `fm1_guard_c1_walls()`, core 0's stacks and the RAM code closed to the second core's writes
+  (after JIANT-BYTE 0.9.9-stab). Both for a crash at 99 % with two cores (5 Dec).
 - `hal/smk_input.h`: the knobs give a step every half quadrature cycle (2 transitions), not on returning to the
   detent state: the SMK's knobs have no detents, and 12 turns took the master volume from 100 to 0 (2026-12-02).
 

@@ -26,6 +26,7 @@
 #define FM1_WR_LIMIT_H(n) FM1_X2(0x280u + 4u * (n))
 #define FM1_WR_LIMIT_L(n) FM1_X2(0x2C0u + 4u * (n))
 #define FM1_C0_WR_LIMIT_EN FM1_X2(0x348u)
+#define FM1_C1_WR_LIMIT_EN FM1_X2(0x34Cu)   /* (Loupe) the second core's, over the same windows (the SDK's COREX2) */
 #define FM1_PC_LIMIT0_H FM1_X2(0x380u)
 #define FM1_PC_LIMIT0_L FM1_X2(0x384u)
 #define FM1_PC_LIMIT1_H FM1_X2(0x388u)
@@ -111,6 +112,24 @@ static void fm1_guard_lock_top(void)
     FM1_C0_WR_LIMIT_EN |= 4u;
     fm1__dbg_lock();
 }
+
+/* (Loupe, local change, 5 Dec; after JIANT-BYTE 0.9.9-stab, GPL-3.0) the second core never writes core 0's stacks
+ * (with their guard bands) or the RAM code: windows 3 and 4 closed to it (and the guard bands, 0 and 1). A misread
+ * pointer of core 1 landing in core 0's stack was seen only as the corrupted word afterwards (JIANT's, and Loupe's
+ * crash of 4 Dec); walled, the write is refused and the debug unit reports it (DBG_MSG bit 11) with nothing corrupted.
+ * After the second core has started (its start runs in the chip's ROM) */
+#if FM1_CPU1_USED
+static void fm1_guard_c1_walls(void)
+{
+    fm1__dbg_unlock();
+    FM1_WR_LIMIT_L(3) = (uint32_t)(uintptr_t)_guard0;
+    FM1_WR_LIMIT_H(3) = (uint32_t)(uintptr_t)_sstack_top - 1u;
+    FM1_WR_LIMIT_L(4) = (uint32_t)(uintptr_t)_rt_start;
+    FM1_WR_LIMIT_H(4) = (uint32_t)(uintptr_t)_rt_end - 1u;
+    FM1_C1_WR_LIMIT_EN |= 0x1Bu;                  /* windows 0, 1, 3, 4 */
+    fm1__dbg_lock();
+}
+#endif
 
 /* reopen the reserved top of RAM (mailbox write before a UBOOT reset) */
 static void fm1_guard_unlock_top(void)

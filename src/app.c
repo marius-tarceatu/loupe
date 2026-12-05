@@ -280,6 +280,12 @@ void loupe_scan_ticks(uint32_t ticks)
 
 static void toast(const char *s);
 
+void loupe_set_rails(uint32_t mv, uint32_t mv_found)
+{
+    (void)mv_found;
+    APP.vdd_mv = (uint16_t)mv;
+}
+
 void loupe_set_fault(int core, uint32_t vec, uint32_t pc, uint32_t rets)
 {
     APP.fault_core = (uint8_t)core;

@@ -21,6 +21,7 @@
 #pragma once
 #include <stdint.h>
 #include "fm1_cc.h"
+#include "fm1_time.h"                 /* (Loupe: fm1_rails_boot's delay) */
 
 #define FM1_P33_CON (*(volatile uint32_t *)0x13E08u)
 #define FM1_P33_DAT (*(volatile uint32_t *)0x13E0Cu)
@@ -132,6 +133,42 @@ static void fm1_p33_write(uint32_t a, uint8_t d) { fm1__p33_op(0, a, d); }
 static void fm1_p33_or(uint32_t a, uint8_t d) { fm1__p33_op(1, a, d); }
 static void fm1_p33_and(uint32_t a, uint8_t d) { fm1__p33_op(2, a, d); }
 
+/* ------------------------------------------------------- VDC14, SYSVDD --- */
+/* (Loupe, local change, 5 Dec) the core supplies at M-VAVE's own levels. The registers and levels as fm1-base
+ * (github.com/fc79/fm1-base) and JIANT-BYTE 0.9.9-stab (github.com/juanjiant-bit/JIANT-BYTE, GPL-3.0) found them:
+ * VDC14 (P3_ANA_CON6 [2:0]) is 1.25 V + 50 mV a level, SYSVDD (P3_ANA_CON9 [3:0], the cores and the SRAM) 0.93 V +
+ * 30 mV a level. The boot loader leaves 3 (1.40 V) and 11 (1.26 V); M-VAVE's own firmware (V15) raises them to 7 (1.60 V)
+ * and 15 (1.38 V) as it starts, at the same 360 MHz. On the boot loader's, under load with both cores, some units read
+ * SRAM wrong: Loupe's build 19 crashed at 99 % with both cores (a sample-like word in core 0's saved return address),
+ * never with one core at 150 %. Up only, a level each 100 us, VDC14 first (SYSVDD is regulated from it); interrupts
+ * off, before the second core and the audio. fm1_rails: as found, then as reached */
+#define FM1_P3_ANA_CON6 0x06u
+#define FM1_P3_ANA_CON9 0x09u
+static uint8_t fm1_rails[4];
+static void fm1_rail_raise(uint32_t reg, uint32_t mask, uint32_t level)
+{
+    uint32_t v = fm1_p33_read(reg) & mask;
+    while (v < level) {
+        v++;
+        fm1_p33_write(reg, (uint8_t)((fm1_p33_read(reg) & ~mask) | v));
+        fm1_delay_us(100);
+    }
+}
+static void fm1_rails_boot(void)
+{
+    uint32_t tries;
+    fm1_rails[0] = (uint8_t)(fm1_p33_read(FM1_P3_ANA_CON6) & 7u);
+    fm1_rails[1] = (uint8_t)(fm1_p33_read(FM1_P3_ANA_CON9) & 15u);
+    for (tries = 0; tries < 3u; tries++) {        /* read back; a raise that did not take tried again */
+        fm1_rail_raise(FM1_P3_ANA_CON6, 7u, 7u);
+        fm1_rail_raise(FM1_P3_ANA_CON9, 15u, 15u);
+        fm1_rails[2] = (uint8_t)(fm1_p33_read(FM1_P3_ANA_CON6) & 7u);
+        fm1_rails[3] = (uint8_t)(fm1_p33_read(FM1_P3_ANA_CON9) & 15u);
+        if (fm1_rails[2] == 7u && fm1_rails[3] == 15u)
+            break;
+    }
+}
+
 /* ------------------------------------------------------------ watchdog --- */
 #define FM1_P3_WDT_CON 0x80u
 #define FM1_P3_VLD_KEEP 0x17u
@@ -177,10 +214,11 @@ static void fm1_enter_uboot(void)
     uint32_t i;
     __asm__ volatile("cli");
     FM1_RESET_PREP();
-    /* CPU0 write limits (fm1_guard.h) may cover the mailbox: drop them all */
+    /* CPU0 write limits (fm1_guard.h) may cover the mailbox: drop them all (Loupe: and the second core's) */
     if (!(*(volatile uint32_t *)0x1EEE240u & 1u))
         *(volatile uint32_t *)0x1EEE240u = 0xE7u;
     *(volatile uint32_t *)0x1EEE348u = 0;
+    *(volatile uint32_t *)0x1EEE34Cu = 0;
     for (i = 0; i < 16u; i++)
         FM1_BOOT_STATE[i] = (uint8_t)k[i];
     fm1_p33_or(FM1_P3_PR_PWR, 0x10);

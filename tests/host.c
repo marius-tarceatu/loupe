@@ -2242,6 +2242,9 @@ int main(void)
             APP.prof_at = APP.now;
             APP.dirty = 1;
             run_ms(20);
+            loupe_set_rails(1380u, 1260u);
+            APP.dirty = 1;
+            run_ms(10);
             shot("48_cpu_page");
             loupe_set_fault(1, 0x0A, 0x01C01234u, 0x01C05678u);   /* a crash before this boot: where, in the footer */
             APP.dirty = 1;

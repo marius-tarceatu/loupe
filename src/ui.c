@@ -963,6 +963,16 @@ static void cpu_page(void)
     scat(b, "CORE 2 ");
     pct10_text(b + 7, pr->t[PR_C1] / d);
     gfx_text(8, FOOT_Y + 2, &FONT_S, b, C_SOFT);
+    if (APP.vdd_mv) {                             /* the cores' supply, as raised at boot (1.38 V: M-VAVE's level) */
+        char v[8];
+        v[0] = (char)('0' + APP.vdd_mv / 1000u);
+        v[1] = '.';
+        v[2] = (char)('0' + APP.vdd_mv / 100u % 10u);
+        v[3] = (char)('0' + APP.vdd_mv / 10u % 10u);
+        v[4] = 'V';
+        v[5] = 0;
+        gfx_text_c(124, FOOT_Y + 2, &FONT_S, v, C_SOFT);
+    }
     b[0] = 0;
     scat(b, "KEY SCAN ");
     pct10_text(b + 9, pr->t[PR_SCAN] / d);

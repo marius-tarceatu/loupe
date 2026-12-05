@@ -824,6 +824,7 @@ static void second_core_start(void)
     fm1_guard_pc_open();
     ok = fm1_cpu1_start() == 0;
     fm1_guard_enable(FM1_GUARD_PC);
+    fm1_guard_c1_walls();                               /* core 0's stacks and the RAM code: not the second core's */
     if (ok)
         loupe_second_core(c1_run, c1_wait);
 }
@@ -877,6 +878,7 @@ static void loupe_main(void)
     loupe_set_caps(LP_CAP_NO_TRS_IN);
     loupe_init();                                       /* (reads the settings from the flash) */
     loupe_set_caps(LP_CAP_NO_TRS_IN);
+    loupe_set_rails(930u + 30u * fm1_rails[3], 930u + 30u * fm1_rails[1]);   /* the core supply, now and as found */
     if (loupe_trail.fault_pc)                           /* a crash since power-on: the CPU page shows where */
         loupe_set_fault((int)loupe_trail.fault_core, loupe_trail.fault_vec, loupe_trail.fault_pc, loupe_trail.fault_rets);
     {
@@ -959,6 +961,7 @@ void fm1_cstart(void)
     wdt = fm1_boot.wdt_con;
     fm1_wdt_arm(0x0D);                                  /* 8 s */
     TRAIL(6u);
+    fm1_rails_boot();                                   /* the core supplies at M-VAVE's levels (fm1_sys.h, 5 Dec) */
     if (bootguard.magic != BOOTGUARD_MAGIC) {
         bootguard.magic = BOOTGUARD_MAGIC;
         bootguard.failed = bootguard.pending = bootguard.safe = 0;
