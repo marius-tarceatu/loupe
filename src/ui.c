@@ -1085,7 +1085,7 @@ static void loop_page(void)
 
     on = k == 5;
     y = gl_row(5, 5, "LOOP LENGTH", on);
-    {   /* a cell a bar, up to 8 (a loop under a bar: part of one) */
+    {   /* a cell a bar, two rows of 8 (bars 1-8 over 9-16; a loop under a bar: part of one) */
         int i, bars = has ? tr->len / LP_BAR : 0, part = has ? tr->len % LP_BAR : 0;
         if (has)
             len_text(b, tr->len, 1);
@@ -1095,12 +1095,12 @@ static void loop_page(void)
         }
         gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : has ? C_INK : C_MUTED);
         for (i = 0; i < LP_MAXBARS; i++) {
-            int cx = 104 + i * 11;
-            gfx_fill(cx, y + GL_MID - 5, 9, 11, C_LANE);
+            int cx = 104 + (i % 8) * 11, cy = y + GL_MID - 6 + (i / 8) * 7;
+            gfx_fill(cx, cy, 9, 5, C_LANE);
             if (i < bars)
-                gfx_fill(cx, y + GL_MID - 5, 9, 11, GL_LIT(on));
+                gfx_fill(cx, cy, 9, 5, GL_LIT(on));
             else if (i == bars && part)
-                gfx_fill(cx, y + GL_MID - 5, 9 * part / LP_BAR > 1 ? 9 * part / LP_BAR : 2, 11, GL_LIT(on));
+                gfx_fill(cx, cy, 9 * part / LP_BAR > 1 ? 9 * part / LP_BAR : 2, 5, GL_LIT(on));
         }
     }
 
@@ -1917,8 +1917,8 @@ static void big_roll(void)
             for (k = 1; k < rl_nrow; k++)
                 gfx_fill(bx, top + k * h / rl_nrow, bw, 1, C_BG);
         }
-        if (nsub > 1 && bw * grid / a->unit < 4)  /* too dense: the beats only */
-            nsub = a->unit == LP_BAR ? 4 : 1;
+        if (nsub > 1 && bw * grid / a->unit < 4)  /* too dense: the beats only (16 bars: the bars only) */
+            nsub = a->unit == LP_BAR && bw >= 16 ? 4 : 1;
         for (s = 1; s < nsub; s++) {
             int32_t tk = (int32_t)s * a->unit / nsub;
             gfx_fill(bx + (int)(tk * (bw + 1) / a->unit), top, 1, h, tk % LP_BEAT ? C_GRID : C_BEAT);

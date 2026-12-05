@@ -9,7 +9,7 @@
 #define LP_PPQN 480              /* looper ticks a quarter note: 1/16 = 120, 1/16T = 80, MIDI clock = 20 */
 #define LP_BEAT LP_PPQN
 #define LP_BAR (4 * LP_PPQN)     /* 4/4 */
-#define LP_MAXBARS 8
+#define LP_MAXBARS 16           /* (5 Dec: was 8; ticks are 16-bit: 16 bars = 30720) */
 #define LP_MAXLEN (LP_MAXBARS * LP_BAR)
 #define LP_NTRK 8
 #define LP_MAXEV 1024            /* events a track */

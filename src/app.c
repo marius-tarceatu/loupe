@@ -1165,7 +1165,7 @@ static void loop_length(int t, int delta)
     if (!looper_has_loop(tr) || tr->state != TS_PLAY) {
         toast("RECORD A LOOP FIRST");
     } else if (delta > 0 && 2 * tr->len > LP_MAXLEN) {
-        toast("8 BARS IS THE LONGEST");
+        toast("16 BARS IS THE LONGEST");
     } else if (delta < 0 && ((tr->len & 1u) || tr->len / 2 < LP_BEAT)) {
         toast("1 BEAT IS THE SHORTEST");
     } else {

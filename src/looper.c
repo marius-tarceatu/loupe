@@ -1311,7 +1311,7 @@ void looper_block(void)
             break;
         case TS_REC:
             if (t->close_at == OPEN && g1 - t->rec_start >= LP_MAXLEN)
-                t->close_at = t->rec_start + LP_MAXLEN;       /* 8 bars: it closes by itself */
+                t->close_at = t->rec_start + LP_MAXLEN;       /* the longest: it closes by itself */
             if (t->close_at != OPEN && g1 >= t->close_at) {
                 finalize(i);
                 play_track(i, t->anchor, g1);

@@ -13,7 +13,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 
 ## What works (step 1)
 
-- 8 MIDI loop tracks against one tempo; each track its own length (1 beat to 8 bars), all in sync
+- 8 MIDI loop tracks against one tempo; each track its own length (1 beat to 16 bars), all in sync
 - record from stop with a 1-bar count-in; loops start and close on the next bar (or beat / half bar)
 - overdub or replace, mute, clear
 - undo (SCALE) and redo (SHIFT + SCALE): one history for all tracks, the last 32 steps, newest first; every loop cycle

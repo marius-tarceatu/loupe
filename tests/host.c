@@ -2678,6 +2678,53 @@ int main(void)
         run_ms(10);
         APP.page = PG_MAIN;
     }
+    {   /* 16-bar loops (5 Dec; were 8): a take left running closes by itself at 16 bars and keeps its last bar */
+        int T = -1, i, late = 0, r, g, b;
+        int32_t st;
+        for (i = 0; i < LP_NTRK && T < 0; i++)
+            if (!looper_has_loop(&LP.t[i]) && LP.t[i].state == TS_EMPTY && synth_engine(i) != ENG_DRUMS)
+                T = i;
+        CHECK(T >= 0, "16 bars: an empty melodic track to record on");
+        if (T >= 0) {
+            APP.page = PG_MAIN;
+            if (LP.xport != XP_PLAYING)
+                btn(BTN_PLAY);
+            run_ms(20);
+            if (APP.sel != T) {
+                loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);
+                run_ms(20);
+            }
+            loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);   /* arm */
+            for (i = 0; i < 400 && LP.t[T].state != TS_REC; i++)
+                run_ms(10);
+            st = LP.t[T].rec_start;
+            tap_key(0, 100, 200);
+            while (LP.gtick - st < 15 * LP_BAR + LP_BAR / 2)
+                run_ms(50);
+            tap_key(4, 100, 200);                  /* in bar 16 */
+            for (i = 0; i < 400 && LP.t[T].state != TS_PLAY; i++)
+                run_ms(10);
+            for (i = 0; i < LP.t[T].nev; i++)
+                late |= LP.t[T].ev[i].kind == EV_NOTEON && LP.t[T].ev[i].tick >= 15 * LP_BAR;
+            printf("   16 bars: track %d, %d bars, state %d\n", T + 1, LP.t[T].len / LP_BAR, LP.t[T].state);
+            CHECK(LP.t[T].state == TS_PLAY && LP.t[T].len == 16 * LP_BAR, "16 bars: a take closes by itself at 16 bars");
+            CHECK(late, "16 bars: the note in bar 16 is kept");
+            shot("62_main_16_bars");
+            btn(BTN_SEQ);
+            loupe_encoder(5, 1);                   /* double: refused */
+            run_ms(30);
+            CHECK(LP.t[T].len == 16 * LP_BAR, "16 bars: no doubling past 16");
+            grab();
+            px_rgb(104 + 7 * 11 + 3, 23 + 5 * 27 + 27 / 2 - 6 + 7 + 2, &r, &g, &b);
+            CHECK(r > 150, "16 bars: the LOOP page lights the 16th bar's cell");
+            run_ms(2000);
+            shot("63_loop_page_16_bars");
+            loupe_encoder(5, -1);                  /* halve */
+            run_ms(30);
+            CHECK(LP.t[T].len == 8 * LP_BAR, "16 bars: halving gives 8");
+            APP.page = PG_MAIN;
+        }
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }
