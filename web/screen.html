@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loupe screen</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=__VERSION__">
+<style>
+  .hidden { display: none !important; }
+  main.scr { max-width: 1280px; margin: 0 auto; padding: 4px 20px 40px; }
+  .scr .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .scr .card { background: var(--body); border: 1px solid var(--body-edge); border-radius: 10px; padding: 12px 14px; }
+  .scr .chip:disabled { opacity: .45; cursor: default; }
+  .scr .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 600; }
+  .scr .chip.rec { background: #e5484d; color: #fff; border-color: #e5484d; font-weight: 600; }
+  .scr select { background: #24252b; color: var(--ink); border: 1px solid #383943; border-radius: 6px; padding: 4px; }
+  .scr #status { min-height: 21px; }
+  .scr #status.err { color: #ff8a7a; }
+  .scr .ports { margin-top: 10px; }
+  .scr .hint { font-size: 13px; }
+  .scr .stage { display: flex; justify-content: center; margin: 18px 0 12px; }
+  .scr canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 80vh; image-rendering: pixelated; background: #000;
+    border-radius: 6px; box-shadow: 0 0 0 1px #2c2d34; }
+  .scr .tools { justify-content: center; }
+  .scr .live { font-variant-numeric: tabular-nums; min-width: 9em; }
+  .scr .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #e5484d; margin-right: 6px;
+    animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { to { visibility: hidden; } }
+  .scr .off { opacity: .5; pointer-events: none; }
+</style>
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">screen &middot; the keyboard's screen on this computer, to watch or record</span></div>
+  <div class="actions"><a class="chip" href="./">Emulator</a> <a class="chip" href="library.html">Library</a></div>
+</header>
+
+<main class="scr">
+  <section class="card">
+    <div class="row">
+      <button id="connect" class="chip primary" type="button">Connect to the keyboard</button>
+      <span id="status" class="muted">Plug the SMK-37 running Loupe into this computer over USB, then connect.</span>
+    </div>
+    <div class="ports hidden" id="ports">
+      <label class="muted small">MIDI in <select id="in-port"></select></label>
+      <label class="muted small">MIDI out <select id="out-port"></select></label>
+    </div>
+  </section>
+
+  <div class="stage"><canvas id="view" width="960" height="960"></canvas></div>
+
+  <div id="tools" class="row tools off">
+    <label class="muted small">Size <select id="size">
+      <option value="3">720 &times; 720</option>
+      <option value="4" selected>960 &times; 960</option>
+      <option value="5">1200 &times; 1200</option>
+    </select></label>
+    <label class="muted small">Sound <select id="sound"><option value="">No sound</option></select></label>
+    <button id="rec" class="chip rec" type="button">Record</button>
+    <button id="snap" class="chip" type="button">Save a picture</button>
+    <span id="live" class="muted small live"></span>
+  </div>
+
+  <p class="hint muted" style="margin-top:22px">Works in Chrome or Edge on a computer. Allow the page to use MIDI when the
+    browser asks. <b>Record</b> saves a video of the screen (MP4 where the browser can make one, otherwise WebM) when you
+    stop it; pick the keyboard under <b>Sound</b> to have its sound in the same file (the browser asks to use it the first
+    time). Keep this tab in front while recording. With OBS, capture this window instead (the screen only changes where
+    the keyboard's does). On Windows one program at a time can use the keyboard's MIDI, so close Ableton or other music
+    apps first; the Library page can stay open in another tab.</p>
+  <p class="muted small">Version __VERSION__ &middot; GPL-3.0 &middot; Nothing leaves this computer: the page talks only to the keyboard.</p>
+</main>
+
+<script type="module" src="screen.js?v=__VERSION__"></script>
+</body>
+</html>

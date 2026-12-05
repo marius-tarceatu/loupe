@@ -3,7 +3,7 @@
 // Used by library.html in the browser (Web MIDI) and by tests/library_test.mjs (against the C core).
 
 export const HDR = [0x7d, 0x4c, 0x50];            // the non-commercial ID, then "LP"
-export const CMD = { INFO: 1, READ: 2, CHUNK: 3, WRITE: 4, DATA: 5, COMMIT: 6, LOAD: 7 };
+export const CMD = { INFO: 1, READ: 2, CHUNK: 3, WRITE: 4, DATA: 5, COMMIT: 6, LOAD: 7, SCREEN: 8 };
 export const STATUS = ['ok', 'empty', 'unreadable, or it failed its check', 'busy: a track is recording',
   'the flash failed', 'a bad request'];
 export const BANK = 9;                             // the patch bank's area (slots are 0..7)
@@ -73,6 +73,12 @@ export class LoupeLink {
       this.pending = { cmd, seq, resolve, timer };
       this.t.send([...HDR, cmd, seq, ...args]);
     });
+  }
+  // the screen mirror on or off (the Screen page; say it again every few seconds or it stops after 20 s)
+  async screen(on) {
+    const r = await this.req(CMD.SCREEN, [on ? 1 : 0]);
+    if (r.length < 11) throw new Error('this Loupe build has no screen mirror yet: install a newer one');
+    return { on: !!r[5], w: get7(r, 6, 2), h: get7(r, 8, 2), tile: r[10] };
   }
   async info() {
     const r = await this.req(CMD.INFO);

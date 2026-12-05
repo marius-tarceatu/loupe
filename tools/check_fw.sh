@@ -14,11 +14,11 @@ for model in "SMK-37 Elite" "SMK-37 Pro" "MKE-P37"; do
 done
 "${CK[@]}" "-DSMK_MODEL=\"SMK-37 Elite\"" -DLOUPE_DIAG=1 -Ifirmware/skiff/hal -Ifirmware/skiff/src -Isrc -I"$gen" \
     firmware/loupe_fw.c
-for f in app looper synth ui gfx midi session arp remote; do
+for f in app looper synth ui gfx midi session arp remote mirror; do
     "${CK[@]}" -Isrc "src/$f.c"
 done
 # no 64-bit division: the chip's toolchain has no __udivdi3 / __divdi3 (a 32-bit ARM build names its helpers)
-for f in app looper synth ui gfx midi session arp remote; do
+for f in app looper synth ui gfx midi session arp remote mirror; do
     clang --target=armv7m-none-eabi -mthumb -O2 -ffreestanding -DLOUPE_FIRMWARE -Isrc -w -c "src/$f.c" -o "$gen/$f.o"
     if llvm-nm "$gen/$f.o" | grep -qE "__aeabi_u?ldivmod|__u?divdi3|__u?moddi3"; then
         echo "src/$f.c: a 64-bit division (the chip has none): use a shift or a reciprocal" >&2

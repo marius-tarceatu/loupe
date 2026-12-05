@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
 # Build the browser emulator into build/web/ (index.html, emu.js, worklet.js, loupe.wasm) and the Library page
-# (library.html, library.js, loupe-link.js: the keyboard's songs and patches to files and back, over Web MIDI).
+# (library.html, library.js, loupe-link.js: the keyboard's songs and patches to files and back, over Web MIDI) and the
+# Screen page (screen.html, screen.js, screen-link.js: the keyboard's screen shown large and recorded).
 # Needs clang with the wasm32 target and wasm-ld (lld). No Emscripten: the core is freestanding C.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +13,8 @@ CLANG="${CLANG:-clang}"
     -Wall -Wno-unused-function -Isrc \
     -Wl,--no-entry -Wl,-z,stack-size=131072 -Wl,--initial-memory=4194304 \
     -o "$OUT/loupe.wasm" src/app.c src/looper.c src/synth.c src/ui.c src/gfx.c src/midi.c src/session.c src/arp.c web/wasm.c
-cp web/index.html web/emu.js web/worklet.js web/style.css web/library.html web/library.js web/loupe-link.js "$OUT/"
+cp web/index.html web/emu.js web/worklet.js web/style.css web/library.html web/library.js web/loupe-link.js \
+    web/screen.html web/screen.js web/screen-link.js "$OUT/"
 VERSION="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
-sed -i "s/__VERSION__/$VERSION/g" "$OUT/index.html" "$OUT/library.html"
+sed -i "s/__VERSION__/$VERSION/g" "$OUT/index.html" "$OUT/library.html" "$OUT/screen.html"
 ls -l "$OUT"

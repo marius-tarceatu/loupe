@@ -18,6 +18,7 @@
  *             pressure, buttons, knobs, faders, the wheels self-calibrating as in Skiff's smk_ui.c);
  *   screen    Loupe draws 40-row bands; each is sent only when it differs from what the panel shows (a hash a
  *             band), one band a loop pass, so the inputs are read every millisecond or so while the SPI sends;
+ *             with the computer's Screen page on, the tiles that changed go to it too (mirror.c, over USB SysEx);
  *   storage   Loupe's 9 slots on the flash through Skiff's guarded driver: sessions 0..2 in the stock VM, 3..7 in
  *             USRFLASH (32 KiB each), the settings in the VM's first sector. Never the calibration, never the
  *             stock resources (fm1_flash_map.h refuses them);
@@ -124,6 +125,7 @@ static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const loupe_font_t
 #include "loupe_api.h"
 #include "loupe.h"
 #include "remote.h"
+#include "mirror.h"
 
 /* storage.c's (Skiff): USRFLASH is the stock firmware's mapping with its end marker "usrdata"; before the first erase
  * in it the marker's sector goes, so a return to stock rebuilds its factory mapping (fm1_flash_map.h FL_STOCKTAG) */
@@ -163,6 +165,7 @@ static void band_draw(uint32_t b, int force)
     uint32_t i, h = 2166136261u;
     lcd_sync();                                        /* (the buffer's last transfer, two bands ago) */
     loupe_screen_band(p, (int)(b * BAND_H), (int)BAND_H);
+    mirror_band(p, (int)(b * BAND_H), (int)BAND_H);    /* (the Screen page's copy: nothing while it is off) */
     for (i = 0; i < 240u * BAND_H; i++) {              /* the panel takes them high byte first */
         uint16_t c = p[i];
         p[i] = (uint16_t)(c >> 8 | c << 8);
@@ -192,13 +195,21 @@ static void screen_message(const char *title, const char *line)
     screen_now();
 }
 
-/* a pass of the main loop: one band, if the panel is free */
+/* a pass of the main loop: one band, if the panel is free. With the Screen page on (mirror.c), rows whose tiles
+ * didn't fit its queue are drawn again once it has room */
 static void screen_poll(void)
 {
     if (band_next < 0) {
-        if (!loupe_screen_dirty())
-            return;
-        band_next = 0;
+        if (!loupe_screen_dirty()) {
+            uint32_t st = mirror_on(fm1_ms) ? mirror_stale() : 0u, r = 0;
+            if (!st)
+                return;
+            while (!(st & 1u << r))
+                r++;
+            band_next = (int8_t)(r * MR_T / BAND_H);
+        } else {
+            band_next = 0;
+        }
     }
     if (!lcd_idle())
         return;
@@ -777,6 +788,19 @@ static void remote_send(const uint8_t *m, int n)
     (void)ota_wire_send(b, (uint32_t)n + 2u);
 }
 
+/* the Screen page's tiles (mirror.c, 5 Dec): a frame whenever the SysEx queue is empty (a frame is 60 packets, the
+ * queue 64: it goes in whole, never waits, and the MIDI OUT notes queued meanwhile go between frames) */
+static void mirror_pump(void)
+{
+    uint8_t f[RM_SCREEN_FRAME];
+    int n;
+    if (!usb.config || so_w != so_r || sx_busy || !mirror_on(fm1_ms))
+        return;
+    n = remote_screen_frame(f);
+    if (n > 0)
+        remote_send(f, n);
+}
+
 /* what every pass checks: the watchdog, USB, the update protocol, the boot ROM's ways in */
 static void system_poll(void)
 {
@@ -958,9 +982,11 @@ static void loupe_main(void)
             }
         }
         leds_poll();
+        mirror_pump();
         if (lcd_idle()) {
             padled_flush();                             /* (between screen transfers: the same SPI) */
             screen_poll();
+            mirror_pump();
         }
     }
 }

@@ -76,6 +76,11 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
   sessions saved as a .loupe file on the computer and put back into any slot, a slot loaded from there, the 32 user
   patches saved and loaded as a bank or one at a time, a full backup in one file. Over USB MIDI SysEx (src/remote.c):
   what is written is checked whole before the flash is touched
+- **the Screen page** (the site's screen.html, Chrome or Edge; the keyboard on USB): the keyboard's screen on the
+  computer at 720, 960 or 1200 pixels, sharp, to record as a video (MP4 where the browser makes one, with the
+  keyboard's sound from its USB audio if picked), save as a picture, or capture with OBS. The keyboard sends only the
+  8 x 8 tiles that change (src/mirror.c, ~20 KB for a whole screen, a few KB a second while playing), and only while
+  the page asks
 - **USB audio** comes with the hardware stage
 
 ## Quantize and knob recording (step 5)
@@ -150,7 +155,7 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |

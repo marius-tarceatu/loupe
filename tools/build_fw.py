@@ -41,7 +41,7 @@ sys.path.insert(0, str(SK / "tools"))
 import fm1pkg_make  # noqa: E402
 import lz4blk  # noqa: E402
 
-CORE = ["app", "looper", "synth", "ui", "gfx", "midi", "session", "arp", "remote"]   # src/*.c
+CORE = ["app", "looper", "synth", "ui", "gfx", "midi", "session", "arp", "remote", "mirror"]   # src/*.c
 APP_XIP = 0x02000120                # app.bin offset 0 in the XIP map; the SPL jumps here
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for

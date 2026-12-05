@@ -15,6 +15,9 @@
  *   05 DATA off(n21) data       -> 45 status off(n21) n(n14)
  *   06 COMMIT hash(n32)         -> 46 status                           (checked whole, written, read back)
  *   07 LOAD slot                -> 47 status                           (as the SESSION page loads it)
+ *   08 SCREEN on                -> 48 on w(n14) h(n14) tile            (5 Dec: the screen mirror, mirror.c; the
+ *                                     Screen page says it again every few seconds, or it stops after 20 s)
+ *      then, unasked, while on: 49 seq data                            (tiles, packed; mirror.c has their format)
  *
  * status: 0 ok, 1 empty, 2 unreadable or failed its check, 3 busy (a track recording), 4 the flash failed,
  * 5 a bad request. What is written is held whole in RAM and checked (magic, sizes, its hash) before the flash is
@@ -24,6 +27,7 @@
 #include "loupe_api.h"
 #include "app.h"
 #include "session.h"
+#include "mirror.h"
 
 #define RM_MAX 0x8000            /* a session slot */
 #define RM_CHUNK 256
@@ -253,9 +257,32 @@ void remote_frame(const uint8_t *p, int n, void (*send)(const uint8_t *msg, int 
     case RM_LOAD:
         o[w++] = (uint8_t)(n >= 1 && p[0] < LP_SLOTS ? (app_request_load(p[0]) ? 0 : app_recording() ? 3 : 1) : 5);
         break;
+    case RM_SCREEN:
+        mirror_set(n >= 1 && p[0], APP.now);
+        o[w++] = (uint8_t)mirror_on(APP.now);
+        w += put_n(o + w, MR_W, 2);
+        w += put_n(o + w, MR_H, 2);
+        o[w++] = MR_T;
+        break;
     default:
         o[w++] = 5;
         break;
     }
     send(o, w);
+}
+
+/* the screen mirror's next frame (without F0/F7; RM_SCREEN_FRAME bytes at most): its length, 0 if no tile waits */
+int remote_screen_frame(uint8_t *out)
+{
+    static uint8_t raw[RM_SCREEN_RAW], seq;
+    int n = mirror_take(raw, RM_SCREEN_RAW);
+    if (n <= 0)
+        return 0;
+    out[0] = 0x7D;
+    out[1] = 0x4C;
+    out[2] = 0x50;
+    out[3] = RM_SCREEN | 0x40 | 1;
+    out[4] = seq;
+    seq = (uint8_t)((seq + 1) & 127);
+    return 5 + remote_pack7(raw, n, out + 5);
 }

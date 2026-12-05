@@ -4,17 +4,21 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import * as L from '../web/loupe-link.js';
+import * as S from '../web/screen-link.js';
 
 const sim = spawn('./build/host', ['--remote-sim'], { stdio: ['pipe', 'pipe', 'inherit'] });
 const lines = createInterface({ input: sim.stdout });
-let link, fails = 0;
+let link, fails = 0, shotWait = null, badFrames = 0;
+const copy = new S.ScreenCopy();
 const check = (ok, what) => { console.log((ok ? 'ok: ' : 'FAIL: ') + what); if (!ok) fails++; };
 const hex = (a) => Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('');
 
 const ready = new Promise((res) => {
   lines.on('line', (s) => {
     if (s === 'READY') return res();
+    if (s.startsWith('SHOT ')) { const w = shotWait; shotWait = null; if (w) w(parseInt(s.slice(5), 16)); return; }
     const b = Uint8Array.from(s.match(/../g).map((h) => parseInt(h, 16)));
+    if (S.isScreenFrame(b)) { if (copy.frame(b) < 0) badFrames++; return; }
     link.frame(b);
   });
 });
@@ -74,6 +78,23 @@ try {
   let empty = '';
   try { await link.load(4); } catch (e) { empty = e.message; }
   check(/empty/.test(empty), 'library: loading an empty slot says so');
+
+  // the Screen page (5 Dec): SCREEN on, the tiles rebuilt into the screen as the keyboard draws it
+  const shot = () => new Promise((res) => { shotWait = res; sim.stdin.write('!shot\n'); });
+  const on = await link.screen(true);
+  check(on.on && on.w === 240 && on.h === 240 && on.tile === 8, 'screen: SCREEN on (240 x 240, 8-pixel tiles)');
+  let want = await shot();
+  check(!badFrames && copy.tiles >= 900 && copy.hash() === want,
+    'screen: the copy is the screen (' + copy.tiles + ' tiles, ' + copy.bytes + ' bytes)' + (badFrames ? ', ' + badFrames + ' bad frames' : ''));
+  const t0 = copy.tiles;
+  sim.stdin.write('!btn 10\n');                // GLOBE: another page
+  want = await shot();
+  check(!badFrames && copy.tiles > t0 && copy.hash() === want, 'screen: and after a page change (' + (copy.tiles - t0) + ' tiles)');
+  const t1 = copy.tiles;
+  want = await shot();
+  check(copy.tiles === t1 && copy.hash() === want, 'screen: nothing sent while nothing changes');
+  const off = await link.screen(false);
+  check(!off.on, 'screen: SCREEN off');
 } catch (e) {
   check(false, 'library: ' + e.message);
 }

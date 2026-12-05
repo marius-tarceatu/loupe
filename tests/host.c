@@ -14,6 +14,7 @@
 #include "arp.h"
 #include "session.h"
 #include "remote.h"
+#include "mirror.h"
 
 static int16_t *wav;
 static long wav_frames, wav_cap;
@@ -524,6 +525,84 @@ static void rm_sim_send(const uint8_t *m, int n)
     printf("\n");
     fflush(stdout);
 }
+/* the screen mirror (5 Dec): the screen drawn as the firmware draws it (40-row bands, each through mirror_band), and
+ * the computer's copy rebuilt from the frames as the Screen page rebuilds it (web/screen-link.js does the same) */
+static uint16_t mr_fb[240 * 240], mr_pc[240 * 240];
+static void mr_draw(uint32_t rows)               /* the bands holding these tile rows (~0u: all) */
+{
+    int b;
+    for (b = 0; b < 6; b++)
+        if (rows & (0x1Fu << (b * 5))) {
+            loupe_screen_band(mr_fb + b * 40 * 240, b * 40, 40);
+            mirror_band(mr_fb + b * 40 * 240, b * 40, 40);
+        }
+}
+static int mr_frame(const uint8_t *f, int n)     /* a 49 frame into mr_pc: the tiles it carried, -1 if malformed */
+{
+    uint8_t raw[RM_SCREEN_RAW + 8];
+    int m, i = 0, tiles = 0;
+    if (n < 5 || f[0] != 0x7D || f[1] != 0x4C || f[2] != 0x50 || f[3] != 0x49)
+        return -1;
+    m = remote_unpack7(f + 5, n - 5, raw, (int)sizeof raw);
+    if (m < 0)
+        return -1;
+    while (i < m) {
+        int len = raw[i], id = raw[i + 1] | raw[i + 2] << 8, k = i + 3, px = 0;
+        if (len < 4 || i + len > m || id >= MR_NTILES)
+            return -1;
+        while (px < 64 && k < i + len) {
+            int c = raw[k++], r = c < 0x80 ? c + 1 : c - 0x7F, lit = c >= 0x80;
+            while (r-- > 0 && px < 64) {
+                if (k + 2 > i + len)
+                    return -1;
+                mr_pc[((id / MR_COLS) * 8 + px / 8) * 240 + (id % MR_COLS) * 8 + px % 8] = (uint16_t)(raw[k] << 8 | raw[k + 1]);
+                px++;
+                if (lit || r == 0)               /* (a run's colour read once, after its last pixel) */
+                    k += 2;
+            }
+        }
+        if (px != 64 || k != i + len)
+            return -1;
+        i += len;
+        tiles++;
+    }
+    return tiles;
+}
+/* everything waiting, through to the copy (and to stdout as frames when out): the rows that didn't fit drawn again as
+ * the firmware does; the bytes sent (-1 if a frame was malformed), *redraws the times it drew again */
+static long mr_sync(int out, int *redraws)
+{
+    uint8_t f[RM_SCREEN_FRAME];
+    long bytes = 0;
+    int n, guard = 0;
+    for (;;) {
+        n = remote_screen_frame(f);
+        if (n > 0) {
+            if (n > RM_SCREEN_FRAME - 2 || mr_frame(f, n) < 0)
+                return -1;
+            bytes += n + 2;
+            if (out)
+                rm_sim_send(f, n);
+        } else {
+            uint32_t st = mirror_stale();
+            if (!st || ++guard > 200)
+                break;
+            if (redraws)
+                ++*redraws;
+            mr_draw(st);
+        }
+    }
+    return bytes;
+}
+
+static uint8_t mr_rep[64];
+static int mr_nrep;
+static void mr_cap(const uint8_t *m, int n)      /* a reply, kept */
+{
+    mr_nrep = n < (int)sizeof mr_rep ? n : (int)sizeof mr_rep;
+    memcpy(mr_rep, m, (size_t)mr_nrep);
+}
+
 static int remote_sim(void)
 {
     char line[2048];
@@ -547,12 +626,49 @@ static int remote_sim(void)
         int n = 0;
         unsigned v;
         char *p = line;
+        if (line[0] == '!') {                     /* (the screen test's own: !btn N presses a button, !shot prints the
+                                                   * screen's hash once everything is sent) */
+            if (!strncmp(line, "!btn ", 5)) {
+                loupe_button(atoi(line + 5), 1);
+                loupe_button(atoi(line + 5), 0);
+            }
+            run_ms(20);
+            if (mirror_on(APP.now)) {
+                mr_draw(~0u);
+                mr_sync(1, 0);
+            }
+            if (!strncmp(line, "!dump", 5)) {     /* (the screen itself, RGB565 as hex, for the page's test) */
+                int i;
+                mr_draw(~0u);
+                printf("DUMP ");
+                for (i = 0; i < 240 * 240; i++)
+                    printf("%04x", mr_fb[i]);
+                printf("\n");
+                fflush(stdout);
+            }
+            if (!strncmp(line, "!shot", 5)) {
+                uint32_t h = 2166136261u;
+                int i;
+                mr_draw(~0u);
+                for (i = 0; i < 240 * 240; i++) {
+                    h = (h ^ (mr_fb[i] >> 8)) * 16777619u;
+                    h = (h ^ (mr_fb[i] & 255)) * 16777619u;
+                }
+                printf("SHOT %08x\n", h);
+                fflush(stdout);
+            }
+            continue;
+        }
         while (n < (int)sizeof f && sscanf(p, "%2x", &v) == 1) {
             f[n++] = (uint8_t)v;
             p += 2;
         }
         remote_frame(f, n, rm_sim_send);
         run_ms(5);
+        if (mirror_on(APP.now)) {                 /* the screen as the firmware sends it */
+            mr_draw(~0u);
+            mr_sync(1, 0);
+        }
     }
     return 0;
 }
@@ -3144,6 +3260,75 @@ int main(int argc, char **argv)
         if (LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC)
             looper_clear(T);
         run_ms(20);
+    }
+    {   /* the screen mirror (5 Dec): the computer's copy is the screen, whole, through a queue smaller than a screen;
+         * after a page change; nothing goes when nothing changes; the SCREEN command; off after 20 s of quiet */
+        int redraw = 0, bad = 0, pg = APP.page, i, diff;
+        long b0, b1, b2, b3;
+        uint8_t f[RM_SCREEN_FRAME], req[6] = {0x7D, 0x4C, 0x50, RM_SCREEN, 9, 1};
+        memset(mr_pc, 0, sizeof mr_pc);
+        mr_nrep = 0;
+        remote_frame(req, 6, mr_cap);             /* SCREEN on, as the page asks */
+        CHECK(mr_nrep == 11 && mr_rep[3] == 0x48 && mr_rep[4] == 9 && mr_rep[5] == 1 && (mr_rep[6] | mr_rep[7] << 7) == 240
+              && mr_rep[10] == 8 && mirror_on(APP.now), "screen mirror: SCREEN on answers 240 x 240, 8-pixel tiles");
+        mr_draw(~0u);
+        b0 = mr_sync(0, &redraw);
+        for (diff = 0, i = 0; i < 240 * 240; i++)
+            diff += mr_fb[i] != mr_pc[i];
+        printf("   mirror: the whole screen %ld bytes (%d redraws), %d pixels differ\n", b0, redraw, diff);
+        CHECK(b0 > 0 && !diff, "screen mirror: the computer's copy is the screen");
+        btn(BTN_GLOBE);
+        run_ms(30);
+        mr_draw(~0u);
+        b1 = mr_sync(0, &redraw);
+        for (diff = 0, i = 0; i < 240 * 240; i++)
+            diff += mr_fb[i] != mr_pc[i];
+        CHECK(b1 > 0 && !diff, "screen mirror: and after a page change");
+        mr_draw(~0u);
+        b2 = mr_sync(0, &redraw);
+        CHECK(b2 == 0, "screen mirror: an unchanged screen sends nothing");
+        btn(BTN_GLOBE);
+        APP.page = PG_MAIN;
+        {                                         /* (two loops to watch: a bar of drums, two of bass) */
+            int k;
+            looper_load_begin(0, LP_BAR);
+            for (k = 0; k < 8; k++) {
+                looper_load_event(0, k * LP_BEAT / 2, EV_NOTEON, 36 + (k & 1) * 6, 100);
+                looper_load_event(0, k * LP_BEAT / 2 + 60, EV_NOTEOFF, 36 + (k & 1) * 6, 0);
+            }
+            looper_load_end(0);
+            looper_load_begin(2, 2 * LP_BAR);
+            for (k = 0; k < 8; k++) {
+                looper_load_event(2, k * LP_BEAT, EV_NOTEON, 36 + (k * 5) % 12, 100);
+                looper_load_event(2, k * LP_BEAT + 300, EV_NOTEOFF, 36 + (k * 5) % 12, 0);
+            }
+            looper_load_end(2);
+        }
+        run_ms(30);
+        if (LP.xport != XP_PLAYING)
+            btn(BTN_PLAY);
+        run_ms(300);
+        mr_draw(~0u);
+        (void)mr_sync(0, &redraw);
+        for (b3 = 0, i = 0; i < 10; i++) {        /* playing: a second, drawn 10 times */
+            run_ms(100);
+            mr_draw(~0u);
+            b3 += mr_sync(0, &redraw);
+        }
+        b3 /= 10;
+        for (diff = 0, i = 0; i < LP_NTRK; i++)
+            diff += looper_has_loop(&LP.t[i]);
+        printf("   mirror: main view, playing %d loops: %ld bytes a tenth of a second\n", diff, b3);
+        for (diff = 0, i = 0; i < 240 * 240; i++)
+            diff += mr_fb[i] != mr_pc[i];
+        printf("   mirror: a page change %ld bytes; %d redraws in all\n", b1, redraw);
+        CHECK(!diff && redraw > 0 && b3 > 0 && b3 < 4000, "screen mirror: playing sends only what moved (a few KB a tenth)");
+        (void)bad;
+        run_ms((int)MR_KEEP_MS + 1000);
+        CHECK(!mirror_on(APP.now), "screen mirror: off after 20 s without the Screen page");
+        mr_draw(~0u);
+        CHECK(remote_screen_frame(f) == 0, "screen mirror: and nothing goes while off");
+        APP.page = (uint8_t)pg;
     }
     {   /* each track's own octave (5 Dec): a bass sound takes the keys an octave down, another sound brings them back,
          * what OCT did on top stays; OCT- / OCT+ lit at one away, blinking with the beat at two, twice a beat at three;
