@@ -131,11 +131,35 @@ static int32_t h_radius(uint32_t tau)
     x4 = (x3 * x) >> 30;
     return (int32_t)(H_ONE30 - x + (x2 >> 1) - ((x3 * 715827883) >> 32) + ((x4 * 178956971) >> 32));   /* (/6, /24 as Q32) */
 }
-/* 2^(e / 4096) in Q16 for -4 .. 12 octaves */
+/* (the hand voices' own copies of drum_voice.c's dv_exp2, dv_k, dv_kb: those are the render's, in RAM, and code in
+ * flash may not call what the render calls, tools/build_fw.py) */
+static uint32_t h_exp2(uint32_t x)               /* 2^(x / 4096), 0 <= x < 16 * 4096, Q16 */
+{
+    uint32_t f = x & 4095u, m;
+    m = 65536u + ((f * (45594u + ((f * (14851u + ((f * 5092u) >> 12))) >> 12))) >> 12);
+    return m << (x >> 12);
+}
+static uint32_t h_k(uint32_t us)                 /* tau (us) -> a decay a sample, Q15 */
+{
+    uint32_t x = 743039u / (us | 1u);
+    return x >= 32768u ? 0u : 32768u - x + ((x * x) >> 16);
+}
+static uint32_t h_kb(uint32_t us)                /* tau (us) -> a decay a block of CTL, Q16 */
+{
+    uint32_t x = 47554467u / (us | 1u), x2, x3, x4, k;
+    if (x > 46000u)
+        x = 46000u;
+    x2 = (x * x) >> 16;
+    x3 = (x2 * x) >> 16;
+    x4 = (x3 * x) >> 16;
+    k = 65536u - x + (x2 >> 1) - x3 / 6u + x4 / 24u;
+    return k > 65535u ? 65535u : k;
+}
+/* 2^(e / 4096) in Q16 for -4 .. 11 octaves */
 static uint32_t h_pow2(int32_t e)
 {
-    e = lp_clamp(e, -4 * 4096, 12 * 4096 - 1);
-    return dv_exp2((uint32_t)(e + 4 * 4096)) >> 4;
+    e = lp_clamp(e, -4 * 4096, 11 * 4096 - 1);
+    return h_exp2((uint32_t)(e + 4 * 4096)) >> 4;
 }
 
 static const char *hand_extra(uint32_t type, int full)
@@ -189,11 +213,11 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
     h->dg = (int32_t)lp_clamp((int32_t)(((uint64_t)d->direct * xm) >> 16), 0, 32767);
     if (d->model == HMOD_BEADS || d->model == HMOD_WASH)  /* (their EXTRA: the beads' number, the wash's length) */
         h->ng = d->noise, h->dg = d->direct;
-    h->nk = (int32_t)dv_k((uint32_t)(((uint64_t)d->ntau * 100u * (d->model == HMOD_WASH ? xm : 65536u) >> 16) * dm >> 16));
-    h->nk2 = (int32_t)dv_k((uint32_t)d->ntau2 * 100u);
+    h->nk = (int32_t)h_k((uint32_t)(((uint64_t)d->ntau * 100u * (d->model == HMOD_WASH ? xm : 65536u) >> 16) * dm >> 16));
+    h->nk2 = (int32_t)h_k((uint32_t)d->ntau2 * 100u);
     h->nobj = (uint16_t)lp_clamp((int32_t)(((uint64_t)d->nobj * (d->model == HMOD_CLAP || d->model == HMOD_BEADS ? xm : 65536u)) >> 16), 1, 1023);
     h->glide = d->glide;
-    h->kbg = dv_kb((uint32_t)d->gtau * 1000u);
+    h->kbg = h_kb((uint32_t)d->gtau * 1000u);
     h->outg = (uint16_t)(d->out * k->level / 100u);
 }
 
@@ -203,8 +227,8 @@ static void hand_hit(hand_t *h, int vel)
     h->trig = 1;
 }
 
-/* a block of n samples (n <= CTL) into y, Q15. (Its own function, run from flash through the cache: the render's RAM
- * is full; its name keeps it out of the build's RAM set, tools/build_fw.py HOT_FN) */
+/* a block of n samples (n <= CTL) into y, Q15. (In flash, run through the cache: the render's RAM is full; the render
+ * reaches it, and hand_setup, through pointers, drums.inc) */
 static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n)
 {
     uint32_t i, rng = h->rng, t = h->n;

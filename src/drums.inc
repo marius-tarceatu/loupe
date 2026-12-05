@@ -9,6 +9,10 @@
  * The kit renders in stereo (PAN), then its bus: crush, then a compressor. */
 #include "../third_party/felucca-drums/drum_voice.c"
 #include "hand.inc"                               /* the PERC kit's hand percussion (5 Dec) */
+/* the hand voices' code stays in flash (the render's RAM is full): the render reaches it through these, which the
+ * build's RAM set doesn't follow (tools/build_fw.py hot_sections: "or call them through a pointer") */
+static void (*volatile const hand_setup_p)(hand_t *, const dv_param_t *) = hand_setup;
+static void (*volatile const hand_run_p)(hand_t *, int32_t *, uint32_t) = hand_run;
 
 #define NSLOT 16
 enum { DS_TUNE, DS_DECAY, DS_TONE, DS_EXTRA, DS_DRIVE, DS_LEVEL, DS_PAN, DS_REVERB, DS_COUNT };
@@ -252,10 +256,10 @@ static int drum_render(int p, int32_t *outL, int32_t *outR, int32_t *rev)
             k.tune = (int16_t)(def.semis * 16 + (sp[DS_TUNE] - 64) * 3 + (kp[SP_E1] - 64) * 3);
             if (k.type != L->key.type || k.decay != L->key.decay || k.tone != L->key.tone || k.extra != L->key.extra
                 || k.level != L->key.level || k.tune != L->key.tune) {
-                hand_setup(&L->h, &k);
+                hand_setup_p(&L->h, &k);
                 L->key = k;
             }
-            hand_run(&L->h, y, CTL);
+            hand_run_p(&L->h, y, CTL);
             L->dk[0] = L->dk[1] = 0;
             goto out;
         }
