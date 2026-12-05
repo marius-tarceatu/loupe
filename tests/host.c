@@ -2610,6 +2610,74 @@ int main(void)
             h = (h ^ (uint16_t)wav[n]) * 16777619u;
         printf("audio checksum %08x\n", h);
     }
+    {   /* the LOOP page in the GLOBE page's style (5 Dec; after the checksum, so it keeps) */
+        int q0, g, x, y, sw0, tr0, T = -1, i;
+        for (i = 0; i < LP_NTRK && T < 0; i++)     /* a melodic track with a loop */
+            if (looper_has_loop(&LP.t[i]) && LP.t[i].state == TS_PLAY && synth_engine(i) != ENG_DRUMS)
+                T = i;
+        APP.page = PG_MAIN;
+        if (T < 0) {                               /* none left: a short one on track 3 */
+            T = 2;
+            if (LP.xport != XP_PLAYING)
+                btn(BTN_PLAY);
+            run_ms(20);
+            loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);
+            run_ms(20);
+            loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);   /* arm */
+            for (i = 0; i < 400 && LP.t[T].state != TS_REC; i++)
+                run_ms(10);
+            for (i = 0; i < 4; i++) {
+                tap_key(i * 2, 100, 150);
+                run_ms(150);
+            }
+            btn(BTN_REC);
+            for (i = 0; i < 600 && LP.t[T].state != TS_PLAY; i++)
+                run_ms(10);
+        }
+        printf("   LOOP page on track %d (state %d)\n", T + 1, LP.t[T].state);
+        if (APP.sel != T) {                        /* (a press on the selected track would record) */
+            loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);
+        }
+        run_ms(10);
+        btn(BTN_SEQ);
+        run_ms(10);
+        CHECK(APP.page == PG_LOOP, "SEQ opens the LOOP page");
+        q0 = LP.t[T].q_on;
+        sw0 = LP.t[T].swing;
+        tr0 = LP.t[T].transpose;
+        loupe_encoder(0, q0 ? -1 : 1);
+        run_ms(10);
+        CHECK(LP.t[T].q_on == !q0, "LOOP page: knob 1 switches quantize");
+        loupe_encoder(0, 1);
+        run_ms(5);
+        loupe_encoder(1, 1);
+        run_ms(2500);                              /* (the toasts gone) */
+        g = LP.t[T].q_grid;
+        grab();
+        x = 232 - QG_COUNT * 30 - (QG_COUNT - 1) * 2 + 4;
+        y = 23 + 27 + 13;
+        CHECK(scr[y * 240 + x + g * 32] == scr[2 * 240 + 2] && scr[y * 240 + x + ((g + 2) % QG_COUNT) * 32] != scr[2 * 240 + 2],
+              "LOOP page: the grid in use lit in the accent, the others not");
+        shot("60_loop_page_grid");
+        loupe_encoder(0, -1);
+        run_ms(5);
+        loupe_encoder(4, 6);
+        run_ms(5);
+        loupe_encoder(7, 1);
+        run_ms(5);
+        loupe_encoder(7, 1);
+        run_ms(2500);
+        CHECK(LP.t[T].transpose == tr0 + 2, "LOOP page: knob 8 transposes");
+        shot("61_loop_page_qoff_transpose");
+        loupe_encoder(7, -1);
+        run_ms(5);
+        loupe_encoder(7, -1);
+        run_ms(5);
+        looper_set_quant(T, q0, LP.t[T].q_grid, LP.t[T].q_str);
+        LP.t[T].swing = (uint8_t)sw0;
+        run_ms(10);
+        APP.page = PG_MAIN;
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

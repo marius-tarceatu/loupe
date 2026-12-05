@@ -860,90 +860,14 @@ static void len_text(char *out, int len, int big)
     }
 }
 
-static void loop_page(void)
-{
-    int t = APP.sel, i, has = looper_has_loop(&LP.t[t]), lanes = has ? looper_auto_lanes(&LP.t[t]) : 0, k;
-    const track_lp_t *tr = &LP.t[t];
-    cell_t c[8];
-    char title[24], num[8], big[16], right[20];
-    static const char *const names[8] = {"QUANTIZE", "GRID", "STRENGTH", "RECORD MODE", "SWING", "LOOP LENGTH",
-                                         "KNOB MOVES", "TRANSPOSE"};
-    for (i = 0; i < 8; i++) {
-        c[i].label = 0;
-        c[i].value[0] = 0;
-        c[i].frac = -1;
-    }
-    c[0].label = "Q";
-    scat(c[0].value, tr->q_on ? "ON" : "OFF");
-    c[1].label = "GRID";
-    scat(c[1].value, QG_NAME[tr->q_grid]);
-    c[2].label = "STR";
-    fmt_int(c[2].value, tr->q_str);
-    scat(c[2].value, "%");
-    c[2].frac = tr->q_str * 256 / 100;
-    c[3].label = "MODE";
-    scat(c[3].value, tr->replace ? "RPL" : "OVR");
-    c[4].label = "SWNG";
-    fmt_int(c[4].value, tr->swing * 100 / 127);
-    scat(c[4].value, "%");
-    c[4].frac = tr->swing * 256 / 127;
-    c[5].label = "LEN";
-    if (has)
-        len_text(c[5].value, tr->len, 0);
-    else
-        scat(c[5].value, "-");
-    c[6].label = "KNOB";
-    fmt_int(c[6].value, lanes);
-    c[7].label = "TRNS";
-    if (tr->transpose > 0)
-        scat(c[7].value, "+");
-    fmt_int(c[7].value + (tr->transpose > 0), tr->transpose);
-    c[7].frac = (tr->transpose + 24) * 256 / 48;
-    title[0] = 0;
-    fmt_int(num, t + 1);
-    scat(title, num);
-    scat(title, " ");
-    scat(title, TRACK_NAME[t]);
-    scat(title, " - LOOP");
-    k = APP.last_knob;
-    big[0] = 0;
-    if (k == 7) {
-        scat(big, c[7].value);
-        scat(big, tr->transpose == 1 || tr->transpose == -1 ? " SEMITONE" : " SEMITONES");
-    } else if (k == 0)
-        scat(big, tr->q_on ? "ON" : "OFF");
-    else if (k == 1)
-        scat(big, QG_NAME[tr->q_grid]);
-    else if (k == 2 || k == 4)
-        scat(big, c[k].value);
-    else if (k == 3)
-        scat(big, tr->replace ? "REPLACE" : "OVERDUB");
-    else if (k == 5)
-        scat(big, has ? "" : "EMPTY");
-    else if (lanes) {
-        fmt_int(big, lanes);
-        scat(big, lanes > 1 ? " LANES" : " LANE");
-    } else {
-        scat(big, "NONE");
-    }
-    if (k == 5 && has)
-        len_text(big, tr->len, 1);
-    if (has)
-        len_text(right, tr->len, 1);
-    else
-        { right[0] = 0; scat(right, "EMPTY"); }
-    knob_page(title, right, c, names[k], big, k == 2 || k == 4 || k == 7 ? c[k].frac : -1,
-              k == 5 ? "< HALVE" : k == 6 ? "< CLEAR" : k == 7 ? "< DOWN" : 0, k == 5 ? "DOUBLE >" : k == 7 ? "UP >" : 0,
-              0, 0);
-}
-
 /* ---- the GLOBE page: a settings list, one row a setting, its knob in a disc on the left (knobs 1 and 8 share
    the tempo row: the beats and the tenths; knob 5 has none since the metronome's auto-off went, 4 Dec); the knob
    turned last lights its row. Six rows of 34 pixels from y = 25; GL_MID: a row's middle. */
-#define GL_Y0 25
-#define GL_ROW 34
-#define GL_ROWS 6
-#define GL_MID (GL_ROW / 2)
+static int gl_y0 = 25, gl_rh = 34, gl_n = 6;   /* the list's geometry: GLOBE 6 rows of 34, LOOP 8 of 27 (5 Dec) */
+#define GL_Y0 gl_y0
+#define GL_ROW gl_rh
+#define GL_ROWS gl_n
+#define GL_MID (gl_rh / 2)
 
 static void gl_badge(int cx, int y, int n, int on)
 {
@@ -1013,6 +937,9 @@ static void global_page(void)
     static const char *const clocks[3] = {"INT", "USB", "TRS"};
     int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i;
     char b[12], right[20] = "LOUPE";
+    gl_y0 = 25;
+    gl_rh = 34;
+    gl_n = 6;
     if (APP.load) {                               /* (the keyboard: the audio's CPU share) */
         right[0] = 0;
         scat(right, "CPU ");
@@ -1071,6 +998,134 @@ static void global_page(void)
             gfx_frame(x - 2, y + GL_MID - 9, 13, 18, 1, on ? C_INK : C_SOFT);
         gfx_fill(x, y + GL_MID - 7, 9, 14, rgb565(THEME_RGB[i]));
     }
+}
+
+/* a slider: a 72-pixel track at x 126, filled to frac/256 (from its middle when centred) */
+static void gl_slider(int y, int frac, int centred, int on, int dim)
+{
+    uint16_t c = dim && !on ? RGB(96, 96, 102) : GL_LIT(on);
+    gfx_fill(126, y + GL_MID - 2, 72, 5, C_LANE);
+    if (!centred) {
+        gfx_fill(126, y + GL_MID - 2, 72 * frac / 256, 5, c);
+    } else {
+        int m = 126 + 36, x = 126 + 72 * frac / 256;
+        gfx_fill(x < m ? x : m, y + GL_MID - 2, x < m ? m - x : x - m, 5, c);
+        gfx_fill(m, y + GL_MID - 5, 1, 11, on ? C_INK : C_SOFT);   /* the middle: no change */
+    }
+}
+
+/* the LOOP page (SEQ), in the GLOBE page's style (5 Dec): eight rows, one a knob. GRID and STRENGTH grey while
+   quantize is off (they wait for it) */
+static void loop_page(void)
+{
+    static const char *const modes[2] = {"OVERDUB", "REPLACE"};
+    int t = APP.sel, k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, x, lanes, has, qoff;
+    const track_lp_t *tr = &LP.t[t];
+    char title[24], b[16], right[16];
+    has = looper_has_loop(tr);
+    lanes = has ? looper_auto_lanes(tr) : 0;
+    qoff = !tr->q_on;
+    gl_y0 = 23;
+    gl_rh = 27;
+    gl_n = 8;
+    title[0] = 0;
+    fmt_int(b, t + 1);
+    scat(title, b);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - LOOP");
+    if (has)
+        len_text(right, tr->len, 1);
+    else {
+        right[0] = 0;
+        scat(right, "EMPTY");
+    }
+    header_bar(title, right);
+
+    y = gl_row(0, 0, "QUANTIZE", k == 0);
+    gl_switch(y, tr->q_on, k == 0);
+
+    on = k == 1;
+    y = gl_row(1, 1, "GRID", on);
+    {   /* (a pill each, 30 wide: "1/16T" is 22) */
+        int i;
+        x = 232 - QG_COUNT * 30 - (QG_COUNT - 1) * 2;
+        for (i = 0; i < QG_COUNT; i++, x += 32) {
+            int lit = i == tr->q_grid;
+            uint16_t pc = lit ? (qoff && !on ? RGB(96, 96, 102) : GL_LIT(on)) : C_LANE;
+            gfx_round(x, y + GL_MID - 9, 30, 18, 3, pc);
+            gfx_text_c(x + 15, y + GL_MID - 8, &FONT_S, QG_NAME[i], lit ? (on ? C_ACC_INK : C_BG) : C_SOFT);
+        }
+    }
+
+    on = k == 2;
+    y = gl_row(2, 2, "STRENGTH", on);
+    fmt_int(b, tr->q_str);
+    scat(b, "%");
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : qoff ? C_MUTED : C_INK);
+    gl_slider(y, tr->q_str * 256 / 100, 0, on, qoff);
+
+    y = gl_row(3, 3, "RECORD MODE", k == 3);
+    {
+        int i;
+        x = 232 - 2 * 50 - 2;
+        for (i = 0; i < 2; i++, x += 52) {
+            int lit = i == (tr->replace ? 1 : 0);
+            gfx_round(x, y + GL_MID - 9, 50, 18, 3, lit ? GL_LIT(k == 3) : C_LANE);
+            gfx_text_c(x + 25, y + GL_MID - 8, &FONT_S, modes[i], lit ? (k == 3 ? C_ACC_INK : C_BG) : C_SOFT);
+        }
+    }
+
+    on = k == 4;
+    y = gl_row(4, 4, "SWING", on);
+    fmt_int(b, tr->swing * 100 / 127);
+    scat(b, "%");
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_slider(y, tr->swing * 256 / 127, 0, on, 0);
+
+    on = k == 5;
+    y = gl_row(5, 5, "LOOP LENGTH", on);
+    {   /* a cell a bar, up to 8 (a loop under a bar: part of one) */
+        int i, bars = has ? tr->len / LP_BAR : 0, part = has ? tr->len % LP_BAR : 0;
+        if (has)
+            len_text(b, tr->len, 1);
+        else {
+            b[0] = 0;
+            scat(b, "EMPTY");
+        }
+        gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : has ? C_INK : C_MUTED);
+        for (i = 0; i < LP_MAXBARS; i++) {
+            int cx = 104 + i * 11;
+            gfx_fill(cx, y + GL_MID - 5, 9, 11, C_LANE);
+            if (i < bars)
+                gfx_fill(cx, y + GL_MID - 5, 9, 11, GL_LIT(on));
+            else if (i == bars && part)
+                gfx_fill(cx, y + GL_MID - 5, 9 * part / LP_BAR > 1 ? 9 * part / LP_BAR : 2, 11, GL_LIT(on));
+        }
+    }
+
+    on = k == 6;
+    y = gl_row(6, 6, "KNOB MOVES", on);
+    if (lanes) {
+        fmt_int(b, lanes);
+        scat(b, lanes > 1 ? " LANES" : " LANE");
+    } else {
+        b[0] = 0;
+        scat(b, "NONE");
+    }
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : lanes ? C_INK : C_MUTED);
+    x = 232 - gfx_text_w(&FONT_S, b);
+    if (on && lanes)
+        gfx_text_r(x - 10, y + GL_MID - 8, &FONT_S, "< CLEAR", C_SOFT);
+
+    on = k == 7;
+    y = gl_row(7, 7, "TRANSPOSE", on);
+    b[0] = 0;
+    if (tr->transpose > 0)
+        scat(b, "+");
+    fmt_int(b + (tr->transpose > 0), tr->transpose);
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_slider(y, (tr->transpose + 24) * 256 / 48, 1, on, 0);
 }
 
 /* the PATCH page (5 Dec): a list, INIT first, the factory sounds, then the user bank's under USER; knob 1 or < > move
