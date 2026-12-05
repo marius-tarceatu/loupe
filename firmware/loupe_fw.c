@@ -961,7 +961,6 @@ void fm1_cstart(void)
     wdt = fm1_boot.wdt_con;
     fm1_wdt_arm(0x0D);                                  /* 8 s */
     TRAIL(6u);
-    fm1_rails_boot();                                   /* the core supplies at M-VAVE's levels (fm1_sys.h, 5 Dec) */
     if (bootguard.magic != BOOTGUARD_MAGIC) {
         bootguard.magic = BOOTGUARD_MAGIC;
         bootguard.failed = bootguard.pending = bootguard.safe = 0;
@@ -997,6 +996,8 @@ void fm1_cstart(void)
     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
         *d = *s;                                        /* the flash driver's code that runs from RAM */
     TRAIL(13u);
+    fm1_rails_boot();                                   /* the core supplies at M-VAVE's levels (fm1_sys.h, 5 Dec): after
+                                                         * .bss is cleared, which holds what it read (build 21 showed 0) */
     safe_mode = (uint8_t)safe;                          /* (after the RAM is set up: it is in .bss) */
     boot_c1 = (uint8_t)c1;
     fm1_mailbox_clear();
