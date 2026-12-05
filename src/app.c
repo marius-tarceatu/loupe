@@ -530,12 +530,26 @@ static uint8_t ext_held[128];        /* outside note -> the note it played + 1 (
 
 /* drums on the keys: a General MIDI-like layout, the same in every octave (C kick, D snare, F# closed hat ...);
  * kit slots (synth.c KIT_DRUM): 0 kick 1 snare 2 clap 3 cl hat 4 op hat 5-7 toms 8 rim 11 shaker 12 crash 14 snare 2 */
-static const uint8_t DRUM_KEYS[12] = {0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12};
+/* the keys over a kit (5 Dec: every one of the 16 sounds on the keys). Two layouts, octave about (the lowest A, the
+ * next B, then A again; OCT moves them), each a sound per key of the octave, C first:
+ * a kit (the sounds' roles, drums.inc): A as it was: C kick, C# rim, D snare, D# clap, E snare 2, F low tom, F# closed
+ *   hat, G mid tom, G# shaker, A high tom, A# open hat, B crash; B the same but for General MIDI's places of the other
+ *   four: C kick 2, D# clave, E conga, G# cowbell;
+ * PERC: A General MIDI's hand percussion octave: C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
+ *   F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; B with D# clave, E woodblock, G splash,
+ *   A triangle */
+static const uint8_t DRUM_KEYS[2][12] = {{0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12}, {13, 8, 1, 10, 15, 5, 3, 6, 9, 7, 4, 12}};
+static const uint8_t PERC_KEYS[2][12] = {{3, 2, 1, 15, 0, 5, 4, 14, 13, 9, 10, 6}, {3, 2, 1, 7, 8, 5, 4, 12, 13, 11, 10, 6}};
+
+static int drum_key(int t, int pc, int layout)
+{
+    return 36 + (synth_kit_hand(t) ? PERC_KEYS : DRUM_KEYS)[layout & 1][pc % 12];
+}
 
 static int key_note(int index)
 {
     if (synth_engine(APP.sel) == ENG_DRUMS)
-        return 36 + DRUM_KEYS[index % 12];
+        return drum_key(APP.sel, index % 12, index / 12 + APP.oct);
     return lp_clamp(LP_KEY_LOW + APP.oct * 12 + index, 0, 127);
 }
 
@@ -555,9 +569,18 @@ static void play_note(int note, int vel, int down)
 
 void loupe_key(int index, int vel, int down)
 {
+    static uint8_t held[LP_NKEYS];               /* the note each key pressed (+1), so its release ends that note even
+                                                  * when OCT, the kit or the track moved while it was held */
     if (index < 0 || index >= LP_NKEYS)
         return;
-    play_note(key_note(index), vel, down);
+    if (down) {
+        int n = key_note(index);
+        held[index] = (uint8_t)(n + 1);
+        play_note(n, vel, 1);
+    } else {
+        play_note(held[index] ? held[index] - 1 : key_note(index), vel, 0);
+        held[index] = 0;
+    }
 }
 
 void loupe_pad(int i, int vel, int down)
@@ -1408,11 +1431,12 @@ void loupe_wheel(int which, int v)
     }
 }
 
-/* a note from an outside keyboard: on a drum track it takes the same drum layout as the keybed */
+/* a note from an outside keyboard: on a drum track it takes the same drum layouts as the keybed, A from note 36
+ * (General MIDI's drums 36-47, and its hand percussion 60-71 on PERC), B an octave up, and so on */
 static int ext_note(int note)
 {
     if (synth_engine(APP.sel) == ENG_DRUMS)
-        return 36 + DRUM_KEYS[note % 12];
+        return drum_key(APP.sel, note % 12, note / 12 + 1);
     return note;
 }
 

@@ -3082,6 +3082,43 @@ int main(int argc, char **argv)
         run_ms(12000);                            /* (the triangle rings longest: ~11 s to -65 dB) */
         printf("   PERC: %d voices left after 12 s\n", synth_voices(T));
         CHECK(synth_voices(T) == 0, "PERC: every voice stops once it has rung out (no CPU left running)");
+        {   /* the keys over a kit (5 Dec): two layouts an octave about, every sound on the keys; OCT swaps them */
+            int sel0 = APP.sel, oct0 = APP.oct, kit, k, seen, ok_all = 1;
+            static const uint8_t m[2][3] = {{0x99, 69, 100}, {0x89, 69, 0}};
+            APP.sel = T;
+            APP.oct = 0;
+            for (kit = 1; kit >= 0; kit--) {
+                synth_set_param(T, SP_E0, kit);
+                for (seen = 0, k = 0; k < 24; k++) {
+                    loupe_key(k, 60, 1); loupe_key(k, 0, 0);
+                    seen |= 1 << synth_edit_slot(T);
+                }
+                run_ms(20);
+                if (seen != 0xFFFF)
+                    ok_all = 0, printf("   %s keys reach %04x\n", kit ? "PERC" : "BASIC", seen);
+            }
+            CHECK(ok_all, "drum keys: every sound of a kit (and of PERC) is on two octaves of keys");
+            loupe_key(12, 60, 1); loupe_key(12, 0, 0);
+            k = synth_edit_slot(T);
+            loupe_key(0, 60, 1); loupe_key(0, 0, 0);
+            CHECK(k == 13 && synth_edit_slot(T) == 0, "drum keys: C is the kick, the next octave's C the second kick");
+            synth_set_param(T, SP_E0, 1);
+            loupe_key(9, 60, 1); loupe_key(9, 0, 0);
+            k = synth_edit_slot(T);
+            loupe_key(21, 60, 1); loupe_key(21, 0, 0);
+            CHECK(k == 9 && synth_edit_slot(T) == 11, "PERC keys: A is the shaker, the next octave's A the triangle");
+            loupe_key(9, 60, 1);
+            APP.oct = 1;                                       /* OCT while it's held ... */
+            loupe_key(9, 0, 0);                                /* ... the release still ends the shaker */
+            CHECK(synth_edit_slot(T) == 9, "drum keys: a key's release ends the note it started");
+            loupe_key(9, 60, 1); loupe_key(9, 0, 0);
+            CHECK(synth_edit_slot(T) == 11, "drum keys: OCT swaps the two layouts");
+            loupe_midi_in(m[0], 3); loupe_midi_in(m[1], 3);   /* note 69 from an outside keyboard: A, layout A */
+            CHECK(synth_edit_slot(T) == 9, "PERC from an outside keyboard: GM's A (note 69) is the shaker too");
+            run_ms(20);
+            APP.sel = sel0;
+            APP.oct = (int8_t)oct0;
+        }
         synth_set_engine(T, ENG_VA);
     }
     {   /* a pad press that bounces (5 Dec): it selects, it doesn't record */

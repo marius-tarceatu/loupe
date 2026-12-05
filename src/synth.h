@@ -131,6 +131,7 @@ int synth_fx(int k);
 int synth_fx_reduction(void);                        /* the compressor's pull now, 0..255 (UI) */
 int synth_send(int part, int which);                 /* 0 reverb, 1 delay: 0..127 */
 int synth_voices(int part);                          /* voices sounding (tests, UI) */
+int synth_kit_hand(int part);                        /* a drum part on the PERC kit (its own key layout, app.c) */
 /* a VA voice (tests): 1 if it sounds, its note, key held, amp envelope stage, pitch now (1/16 semitone) */
 int synth_voice_state(int part, int k, int *note, int *gate, int *stage, int *pitch16);
 

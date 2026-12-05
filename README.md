@@ -97,8 +97,14 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
 - each sound its own voice and 8 parameters (SOUND page): tune, decay, tone, its extra (snap, spread, sizzle, bend,
   crack, strike), drive, level, pan, reverb send
 - the kit (KIT page): kit, tune, decay, crush, compressor, swing (the track's off-beats), level, delay send
-- play a sound to edit it; on the keys the drums follow a General MIDI-like layout (C kick, D snare, F# closed hat...);
-  PAD BANK turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
+- play a sound to edit it; on the keys every one of a kit's 16 sounds has a key, in two General MIDI-like layouts
+  that take turns octave by octave (OCT swaps them; an outside keyboard gets the same, the first from note 36):
+  - a kit: C kick, C# rim, D snare, D# clap, E snare 2, F low tom, F# closed hat, G mid tom, G# shaker, A high tom,
+    A# open hat, B crash; the next octave the same but C kick 2, D# clave, E conga, G# cowbell
+  - PERC (General MIDI's hand percussion): C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
+    F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; the next octave the same but D# clave,
+    E woodblock, G splash, A triangle
+- PAD BANK turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
 - reverb and delay sends are kept and act once the FX arrive (step 7)
 
 ## VA synth (step 3)
