@@ -15,6 +15,7 @@ int session_load(int slot);                     /* 1 loaded; 0: unreadable, noth
                                                  * held (app.c) */
 void session_info(int slot, slot_info_t *out);  /* reads the slot's header */
 int session_erase(int slot);
+int session_check_mem(const uint8_t *b, int n);  /* (the Library) a session in memory: its length if whole, else 0 */
 
 /* the user patch bank (the slot LP_PATCH_SLOT, 5 Dec): sounds of the VA or the DX7 keys built on the keyboard, kept
  * across sessions. Each: its engine, the preset it was built on (the DX7's patch under its macros), an 8-letter name and
@@ -30,6 +31,7 @@ typedef struct {
 extern upatch_t UPATCH[UP_N];
 int upatch_load(void);                          /* 1: read (an empty bank: 0, UPATCH all unused) */
 int upatch_save(void);                          /* 1 written */
+int upatch_check_mem(const uint8_t *b, int n);  /* (the Library) a bank in memory: its length if whole, else 0 */
 
 /* the device's own settings (not a session's): the slot LP_SETTINGS_SLOT */
 typedef struct {

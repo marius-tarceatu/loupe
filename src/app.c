@@ -1635,3 +1635,34 @@ int loupe_led(int b)
     default: return 0;
     }
 }
+
+/* ------------------------------------------------------------ the Library (5 Dec) --- */
+/* what remote.c (the computer's Library page, over USB SysEx) needs of the app */
+int app_recording(void) { return recording(); }
+
+/* a slot (or the patch bank: -1) was written from the computer */
+void app_slot_written(int s)
+{
+    if (s >= 0 && s < LP_SLOTS) {
+        session_info(s, &APP.slots[s]);
+        slot_toast("RECEIVED: SLOT ", s, "");
+    } else {
+        toast("PATCHES RECEIVED");
+    }
+    APP.dirty = 1;
+}
+
+/* load a slot as the SESSION page does (the audio held first); 0 if empty, recording, or a load is under way */
+int app_request_load(int s)
+{
+    slot_info_t si;
+    if (s < 0 || s >= LP_SLOTS || recording() || APP.load_slot >= 0)
+        return 0;
+    session_info(s, &si);
+    if (!si.used)
+        return 0;
+    APP.load_slot = (int8_t)s;
+    susp_req = 1;
+    toast("LOADING...");
+    return 1;
+}

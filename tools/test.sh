@@ -8,3 +8,7 @@ CC="${CC:-gcc}"
 "$CC" -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Isrc src/*.c tests/host.c -lm -o build/host
 ./build/host
+# the Library page's link against the same core (build/host --remote-sim)
+if command -v node >/dev/null 2>&1; then
+    node tests/library_test.mjs
+fi

@@ -13,6 +13,7 @@
 #include "app.h"
 #include "arp.h"
 #include "session.h"
+#include "remote.h"
 
 static int16_t *wav;
 static long wav_frames, wav_cap;
@@ -427,10 +428,141 @@ static int sim_wait(void)
     return 0;
 }
 
-int main(void)
+
+/* ---- the Library's link (remote.c, 5 Dec): requests as the page sends them, replies caught ---- */
+static uint8_t rm_reply[1024];
+static int rm_reply_n;
+static void rm_capture(const uint8_t *m, int n)
+{
+    memcpy(rm_reply, m, (size_t)n);
+    rm_reply_n = n;
+}
+static int rm_req(int cmd, const uint8_t *args, int n)
+{
+    uint8_t f[700] = {0x7D, 0x4C, 0x50, (uint8_t)cmd, 0x11};
+    if (n > 0)
+        memcpy(f + 5, args, (size_t)n);
+    rm_reply_n = 0;
+    remote_frame(f, n + 5, rm_capture);
+    return rm_reply_n;
+}
+static void put7(uint8_t *o, uint32_t v, int k)
+{
+    int i;
+    for (i = 0; i < k; i++, v >>= 7)
+        o[i] = (uint8_t)(v & 127);
+}
+static uint32_t get7(const uint8_t *p, int k)
+{
+    uint32_t v = 0;
+    int i;
+    for (i = k - 1; i >= 0; i--)
+        v = v << 7 | (p[i] & 127);
+    return v;
+}
+static uint32_t fnv32(const uint8_t *p, int n)
+{
+    uint32_t h = 2166136261u;
+    while (n-- > 0)
+        h = (h ^ *p++) * 16777619u;
+    return h;
+}
+/* a slot's bytes over the link: their length, or minus the READ's status */
+static int rm_fetch(int area, uint8_t *out)
+{
+    uint8_t a[8] = {(uint8_t)area};
+    int len, st, off = 0;
+    uint32_t want;
+    if (rm_req(RM_READ, a, 1) < 15 || rm_reply[3] != 0x42)
+        return -9;
+    st = rm_reply[6];
+    len = (int)get7(rm_reply + 7, 3);
+    want = get7(rm_reply + 10, 5);
+    if (st)
+        return -st;
+    while (off < len) {
+        int n;
+        put7(a, (uint32_t)off, 3);
+        put7(a + 3, 256, 2);
+        if (rm_req(RM_CHUNK_CMD, a, 5) < 10 || (int)get7(rm_reply + 5, 3) != off)
+            return -9;
+        n = (int)get7(rm_reply + 8, 2);
+        if (n <= 0 || remote_unpack7(rm_reply + 10, rm_reply_n - 10, out + off, len - off) != n)
+            return -9;
+        off += n;
+    }
+    return fnv32(out, len) == want ? len : -8;
+}
+/* bytes to a slot over the link: the COMMIT's status (or the first failing step's) */
+static int rm_put(int area, const uint8_t *d, int len, uint32_t hash)
+{
+    uint8_t a[400];
+    int off;
+    a[0] = (uint8_t)area;
+    put7(a + 1, (uint32_t)len, 3);
+    if (rm_req(RM_WRITE, a, 4) < 6 || rm_reply[5])
+        return rm_reply_n ? rm_reply[5] : 9;
+    for (off = 0; off < len; off += 256) {
+        int n = len - off < 256 ? len - off : 256;
+        put7(a, (uint32_t)off, 3);
+        if (rm_req(RM_DATA, a, 3 + remote_pack7(d + off, n, a + 3)) < 11 || rm_reply[5] || (int)get7(rm_reply + 9, 2) != n)
+            return 9;
+    }
+    put7(a, hash, 5);
+    if (rm_req(RM_COMMIT, a, 5) < 6)
+        return 9;
+    return rm_reply[5];
+}
+
+/* the keyboard's side for the Library page's own test (tests/library_test.mjs): frames in as hex lines on stdin,
+   replies out as hex lines; a session in slots 1 and 3 and two user patches to find */
+static void rm_sim_send(const uint8_t *m, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        printf("%02x", m[i]);
+    printf("\n");
+    fflush(stdout);
+}
+static int remote_sim(void)
+{
+    char line[2048];
+    loupe_init();
+    run_ms(50);
+    UPATCH[0].used = 1;
+    UPATCH[0].eng = ENG_VA;
+    memcpy(UPATCH[0].name, "BIG SAW ", 9);
+    UPATCH[3].used = 1;
+    UPATCH[3].eng = ENG_KEYS;
+    memcpy(UPATCH[3].name, "TINE    ", 9);
+    upatch_save();
+    looper_set_tempo(1235);
+    session_save(0);
+    looper_set_tempo(900);
+    session_save(2);
+    printf("READY\n");
+    fflush(stdout);
+    while (fgets(line, sizeof line, stdin)) {
+        uint8_t f[700];
+        int n = 0;
+        unsigned v;
+        char *p = line;
+        while (n < (int)sizeof f && sscanf(p, "%2x", &v) == 1) {
+            f[n++] = (uint8_t)v;
+            p += 2;
+        }
+        remote_frame(f, n, rm_sim_send);
+        run_ms(5);
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     int i;
     long t0;
+    if (argc > 1 && !strcmp(argv[1], "--remote-sim"))
+        return remote_sim();
     if (system("mkdir -p build/shots") != 0)
         return 2;
     loupe_init();
@@ -2609,6 +2741,68 @@ int main(void)
         for (n = 0; n < wav_frames * 2; n++)
             h = (h ^ (uint16_t)wav[n]) * 16777619u;
         printf("audio checksum %08x\n", h);
+    }
+    {   /* the Library's link (5 Dec): a song and the patch bank out and back, checked before the flash is touched */
+        static uint8_t song[0x8000], bank[0x1000];
+        int n, nb, st, T;
+        rm_req(RM_INFO, 0, 0);
+        CHECK(rm_reply_n > 40 && rm_reply[3] == 0x41 && rm_reply[5] == RM_VERSION && rm_reply[6] == LP_SLOTS,
+              "Library: INFO answers with the slots");
+        CHECK(session_save(5), "Library: a session saved to slot 6 to read");
+        n = rm_fetch(5, song);
+        printf("   Library: slot 6 is %d bytes\n", n);
+        CHECK(n > 100 && session_check_mem(song, n) == n, "Library: a slot comes out whole (its hash and its check)");
+        session_erase(6);
+        st = rm_put(6, song, n, fnv32(song, n));
+        CHECK(st == 0, "Library: it goes back into another slot");
+        {
+            slot_info_t si;
+            static uint8_t again[0x8000];
+            session_info(6, &si);
+            CHECK(si.used && rm_fetch(6, again) == n && !memcmp(again, song, (size_t)n),
+                  "Library: the slot written holds the same bytes");
+        }
+        song[n / 2] ^= 0x10;                       /* a byte changed on the way, the hash sent of what arrived */
+        session_erase(7);
+        st = rm_put(7, song, n, fnv32(song, n));
+        {
+            slot_info_t si;
+            session_info(7, &si);
+            CHECK(st == 2 && !si.used, "Library: a song that fails its own check is refused, the slot untouched");
+        }
+        song[n / 2] ^= 0x10;
+        st = rm_put(7, song, n, fnv32(song, n) ^ 1);
+        CHECK(st == 2, "Library: data that doesn't match the hash sent is refused");
+        nb = rm_fetch(LP_PATCH_SLOT, bank);
+        printf("   Library: the patch bank is %d bytes\n", nb);
+        CHECK(nb > 0 && upatch_check_mem(bank, nb) == nb, "Library: the patch bank comes out whole");
+        CHECK(nb > 0 && rm_put(LP_PATCH_SLOT, bank, nb, fnv32(bank, nb)) == 0, "Library: and goes back");
+        st = rm_fetch(LP_SLOTS - 1, song);
+        CHECK(st == -1, "Library: an empty slot reads as empty");
+        /* busy: a track recording */
+        T = APP.sel;
+        if (LP.xport != XP_PLAYING)
+            btn(BTN_PLAY);
+        run_ms(400);
+        loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);
+        run_ms(20);
+        if (LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC || LP.t[T].od) {
+            uint8_t a[4] = {6};
+            put7(a + 1, (uint32_t)n, 3);
+            rm_req(RM_WRITE, a, 4);
+            CHECK(rm_reply[5] == 3, "Library: no writing while a track records");
+            loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);
+            run_ms(20);
+            looper_clear(T);
+            run_ms(20);
+        }
+        {
+            uint8_t a[1] = {6};
+            rm_req(RM_LOAD, a, 1);
+            CHECK(rm_reply[5] == 0, "Library: LOAD takes a slot");
+            run_ms(300);
+            CHECK(APP.cur_slot == 6, "Library: and the keyboard loads it");
+        }
     }
     {   /* a pad press that bounces (5 Dec): it selects, it doesn't record */
         int T = APP.sel == 5 ? 6 : 5;

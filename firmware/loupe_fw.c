@@ -123,6 +123,7 @@ static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const loupe_font_t
 #include "ota_hw.c"
 #include "loupe_api.h"
 #include "loupe.h"
+#include "remote.h"
 
 /* storage.c's (Skiff): USRFLASH is the stock firmware's mapping with its end marker "usrdata"; before the first erase
  * in it the marker's sector goes, so a return to stock rebuilds its factory mapping (fm1_flash_map.h FL_STOCKTAG) */
@@ -762,6 +763,20 @@ static void enter_uboot(const char *why)
     fm1_enter_uboot();
 }
 
+/* a Library reply (without F0/F7) out as SysEx */
+static void remote_send(const uint8_t *m, int n)
+{
+    static uint8_t b[400];
+    int i;
+    if (n <= 0 || n + 2 > (int)sizeof b)
+        return;
+    b[0] = 0xF0;
+    for (i = 0; i < n; i++)
+        b[1 + i] = m[i];
+    b[n + 1] = 0xF7;
+    (void)ota_wire_send(b, (uint32_t)n + 2u);
+}
+
 /* what every pass checks: the watchdog, USB, the update protocol, the boot ROM's ways in */
 static void system_poll(void)
 {
@@ -795,6 +810,18 @@ static void system_poll(void)
         if (left != counting) {
             counting = (uint8_t)left;
             screen_message(N[left & 3u], "KEEP HOLDING: UPDATE MODE");
+        }
+    }
+    {   /* the Library page (src/remote.c, 5 Dec): a frame of ours is answered here, any other is the installers' */
+        const uint8_t *fp;
+        uint32_t fn;
+        if (ota_frame_get(&fp, &fn) && fn >= 5u && fn <= 640u && fp[0] == 0x7Du && fp[1] == 0x4Cu && fp[2] == 0x50u) {
+            static uint8_t f[640];
+            uint32_t i;
+            for (i = 0; i < fn; i++)
+                f[i] = fp[i];
+            ota_frame_done();
+            remote_frame(f, (int)fn, remote_send);
         }
     }
     ota_service();                                      /* the installers' handshake */

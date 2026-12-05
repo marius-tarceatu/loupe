@@ -73,6 +73,9 @@ void param_text(int part, int id, int v, char *out);   /* a parameter's value as
 void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */
 void fmt_int(char *out, int v);
 int app_has_trs_in(void);
+int app_recording(void);                         /* (the Library, remote.c) a track arming, recording or overdubbing */
+void app_slot_written(int s);                    /* a slot (or the patch bank: -1) written from the computer */
+int app_request_load(int s);                     /* load a slot as the SESSION page does; 0 if it can't now */
 int app_patch_list(int t, int16_t *L, int *at);   /* the PATCH page's list (app.c), the track's place in it */        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
 
 #endif

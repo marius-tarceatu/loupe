@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loupe library</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=__VERSION__">
+<style>
+  .hidden { display: none !important; }
+  main.lib { max-width: 980px; margin: 0 auto; padding: 4px 20px 40px; }
+  .lib h2 { font-size: 15px; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); margin: 28px 0 10px; font-weight: 600; }
+  .lib .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .lib .card { background: var(--body); border: 1px solid var(--body-edge); border-radius: 10px; padding: 12px 14px; }
+  .lib .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .lib .slot h3 { margin: 0 0 2px; font-size: 15px; }
+  .lib .slot .what { color: var(--muted); font-size: 13px; min-height: 19px; }
+  .lib .slot .cur { color: var(--accent); font-size: 12px; margin-left: 6px; }
+  .lib .slot .row { margin-top: 10px; gap: 6px; }
+  .lib .slot .chip { padding: 4px 9px; font-size: 13px; }
+  .lib .chip:disabled { opacity: .45; cursor: default; }
+  .lib .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 600; }
+  .lib .patches { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 10px; }
+  .lib .patch { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 10px; }
+  .lib .patch .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+  .lib .patch .row { flex-wrap: nowrap; gap: 6px; }
+  .lib .patch .eng { color: var(--muted); font-size: 12px; }
+  .lib .patch .num { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .lib .patch.empty .nm { color: var(--muted); }
+  .lib .patch .chip { padding: 3px 9px; font-size: 12px; }
+  .lib #status { min-height: 21px; }
+  .lib #status.err { color: #ff8a7a; }
+  .lib .bar { height: 4px; background: #2a2b31; border-radius: 2px; overflow: hidden; margin-top: 8px; visibility: hidden; }
+  .lib .bar.on { visibility: visible; }
+  .lib .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .1s; }
+  .lib .ports { margin-top: 10px; }
+  .lib .ports select { background: #24252b; color: var(--ink); border: 1px solid #383943; border-radius: 6px; padding: 4px; }
+  .lib .hint { font-size: 13px; }
+  .lib .off { opacity: .5; pointer-events: none; }
+</style>
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">library &middot; your songs and patches, saved on this computer</span></div>
+  <div class="actions"><a class="chip" href="./">Emulator</a></div>
+</header>
+
+<main class="lib">
+  <section class="card">
+    <div class="row">
+      <button id="connect" class="chip primary" type="button">Connect to the keyboard</button>
+      <span id="status" class="muted">Plug the SMK-37 running Loupe into this computer over USB, then connect.</span>
+    </div>
+    <div class="bar" id="bar"><div></div></div>
+    <div class="ports hidden" id="ports">
+      <label class="muted small">MIDI in <select id="in-port"></select></label>
+      <label class="muted small">MIDI out <select id="out-port"></select></label>
+    </div>
+    <p class="hint muted">Works in Chrome or Edge (on a computer, or Chrome on Android). The browser asks to let this page
+      control your MIDI devices: allow it. On Windows only one program can use the keyboard's MIDI at a time, so close
+      Ableton or other music apps first. Writing to the keyboard can make the sound drop for a moment.</p>
+  </section>
+
+  <div id="lib" class="off">
+    <h2>Everything</h2>
+    <div class="row">
+      <button id="save-all" class="chip" type="button">Save a full backup</button>
+      <button id="restore-all" class="chip" type="button">Restore a full backup&hellip;</button>
+      <span class="muted small">All 8 song slots and the 32 user patches in one file.</span>
+    </div>
+
+    <h2>Songs on the keyboard</h2>
+    <p class="muted small">Each song keeps its loops, tempo and the sound of every track.</p>
+    <div class="slots" id="slots"></div>
+
+    <h2 id="patch-title">User patches</h2>
+    <div class="row">
+      <button id="save-bank" class="chip" type="button">Save all patches</button>
+      <button id="load-bank" class="chip" type="button">Load all patches from a file&hellip;</button>
+    </div>
+    <div class="patches" id="patches" style="margin-top:10px"></div>
+  </div>
+
+  <p class="muted small" style="margin-top:34px">Version __VERSION__ &middot; GPL-3.0 &middot; Song files: .loupe &middot; patch files: .loupepatch,
+    all patches: .loupebank &middot; full backup: .loupebackup. Nothing leaves this computer: the page talks only to the keyboard.</p>
+</main>
+
+<input type="file" id="file" class="hidden">
+<script type="module" src="library.js?v=__VERSION__"></script>
+</body>
+</html>

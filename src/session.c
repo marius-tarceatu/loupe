@@ -33,6 +33,20 @@
 static uint8_t sb[256];
 static int sn, sfill, s_ok;
 static uint32_t shash;
+static const uint8_t *m_src;     /* (5 Dec, the Library) reading a session or bank in memory instead of the store */
+static int m_len, m_pos;
+
+static int src_io(uint8_t *b, int n)
+{
+    if (!m_src)
+        return loupe_store_io(b, n);
+    if (n > m_len - m_pos)
+        n = m_len - m_pos;
+    if (n > 0)
+        lp_memcpy(b, m_src + m_pos, (uint32_t)n);
+    m_pos += n > 0 ? n : 0;
+    return n;
+}
 
 static void s_begin(void)
 {
@@ -87,7 +101,7 @@ static int r_raw(uint8_t *b, int n)              /* 1 when all n came */
 {
     while (n-- > 0) {
         if (sn == sfill) {
-            sfill = loupe_store_io(sb, (int)sizeof sb);
+            sfill = src_io(sb, (int)sizeof sb);
             sn = 0;
             if (sfill <= 0) {
                 sfill = 0;
@@ -218,7 +232,7 @@ static int parse(int slot, int apply)
 {
     uint8_t h[16], fx[16];
     int i, k, ok, v;
-    if (!loupe_store_open(slot, 0))
+    if (!m_src && !loupe_store_open(slot, 0))
         return 0;
     s_begin();
     ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && (h[4] == 1 || h[4] == 2)
@@ -307,8 +321,22 @@ static int parse(int slot, int apply)
         uint8_t hb[4];
         ok = r_raw(hb, 4) && (hb[0] | hb[1] << 8 | (uint32_t)hb[2] << 16 | (uint32_t)hb[3] << 24) == want;
     }
-    loupe_store_close(0);
+    if (!m_src)
+        loupe_store_close(0);
     return ok;
+}
+
+/* (the Library) a session in memory: its length through its hash when whole and readable, else 0. Nothing changes */
+int session_check_mem(const uint8_t *b, int n)
+{
+    int ok, used;
+    m_src = b;
+    m_len = n;
+    m_pos = 0;
+    ok = parse(-1, 0);
+    used = m_pos - (sfill - sn);
+    m_src = 0;
+    return ok ? used : 0;
 }
 
 int session_load(int slot)
@@ -376,6 +404,27 @@ int upatch_load(void)
     if (!ok)
         lp_memset(UPATCH, 0, sizeof UPATCH);
     return ok;
+}
+
+/* (the Library) a patch bank in memory: its length when whole (magic, version, size, hash), else 0 */
+int upatch_check_mem(const uint8_t *b, int n)
+{
+    uint8_t h[8], r[44], x[4];
+    int i, ok, used;
+    m_src = b;
+    m_len = n;
+    m_pos = 0;
+    s_begin();
+    ok = r_get(h, 8) && h[0] == 'L' && h[1] == 'U' && h[2] == 'P' && h[3] == 'B' && h[4] == 1 && h[5] == UP_N;
+    for (i = 0; ok && i < UP_N; i++)
+        ok = r_get(r, 44);
+    if (ok) {
+        uint32_t want = shash;
+        ok = r_raw(x, 4) && (x[0] | x[1] << 8 | x[2] << 16 | (uint32_t)x[3] << 24) == want;
+    }
+    used = m_pos - (sfill - sn);
+    m_src = 0;
+    return ok ? used : 0;
 }
 
 int upatch_save(void)
