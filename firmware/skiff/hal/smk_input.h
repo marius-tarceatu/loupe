@@ -124,6 +124,7 @@ static volatile struct {
     uint16_t pad_raw[SMK_NPAD], pad_base[SMK_NPAD], pad_peak[SMK_NPAD];
     uint8_t pad_st[SMK_NPAD];    /* 0 idle, 1..SMK_PAD_PEAKN collecting the peak, 0x80 on */
     uint8_t pad_low[SMK_NPAD];
+    uint8_t pad_hold[SMK_NPAD];  /* (Loupe, 5 Dec) samples left before a released pad may hit again */
     uint8_t pad_press[SMK_NPAD]; /* pressure 0..127 while on */
     uint16_t fad_acc[4];         /* faders: 0..1023 IIR */
     uint8_t fader[4];            /* 0..127 */
@@ -444,6 +445,9 @@ static void fm1__frame(void)
 #define SMK_PAD_ON 24u            /* above the baseline: a hit starts */
 #define SMK_PAD_OFF 12u           /* below base + this: released */
 #define SMK_PAD_PEAKN 3u          /* samples (2.4 ms apart) for the peak */
+#define SMK_PAD_RELN 4u           /* (Loupe, 5 Dec; was 2) low samples in a row for a release: ~10 ms */
+#define SMK_PAD_LOCKN 10u         /* (Loupe) then ~24 ms before the pad may hit again: one press that
+                                     wobbles at the threshold made two hits (select, then record) */
 
 static void smk__padq(uint32_t pad, uint32_t vel)     /* a pad hit (vel) or release (0): see the tables */
 {
@@ -476,6 +480,10 @@ static void smk__pad(uint32_t p, uint32_t raw)
     uint32_t base = fm1_in.pad_base[p], st = fm1_in.pad_st[p];
     fm1_in.pad_raw[p] = (uint16_t)raw;
     if (st == 0u) {
+        if (fm1_in.pad_hold[p]) {                           /* just released: no new hit yet, the baseline waits */
+            fm1_in.pad_hold[p]--;
+            return;
+        }
         if (raw > base + SMK_PAD_ON) {
             fm1_in.pad_st[p] = 1;
             fm1_in.pad_peak[p] = (uint16_t)raw;
@@ -501,8 +509,9 @@ static void smk__pad(uint32_t p, uint32_t raw)
     fm1_in.pad_press[p] = (uint8_t)(raw <= 0x200u ? raw >> 4 : (raw - 0x200u) / 4u + 32u > 127u ? 127u
                                                                       : (raw - 0x200u) / 4u + 32u);
     if (raw < base + SMK_PAD_OFF) {
-        if (++fm1_in.pad_low[p] >= 2u) {
+        if (++fm1_in.pad_low[p] >= SMK_PAD_RELN) {
             fm1_in.pad_st[p] = 0;
+            fm1_in.pad_hold[p] = SMK_PAD_LOCKN;
             fm1_in.pad_press[p] = 0;
             smk__padq(p, 0);
         }

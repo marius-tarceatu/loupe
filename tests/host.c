@@ -2610,6 +2610,28 @@ int main(void)
             h = (h ^ (uint16_t)wav[n]) * 16777619u;
         printf("audio checksum %08x\n", h);
     }
+    {   /* a pad press that bounces (5 Dec): it selects, it doesn't record */
+        int T = APP.sel == 5 ? 6 : 5;
+        APP.page = PG_MAIN;
+        if (LP.xport != XP_PLAYING)
+            btn(BTN_PLAY);
+        run_ms(400);
+        loupe_pad(T, 100, 1); run_ms(3); loupe_pad(T, 0, 0);   /* the press ... */
+        run_ms(4);
+        loupe_pad(T, 100, 1); run_ms(60); loupe_pad(T, 0, 0);  /* ... and its bounce */
+        run_ms(20);
+        CHECK(APP.sel == T && LP.t[T].state != TS_ARMED && LP.t[T].state != TS_REC && !LP.t[T].od,
+              "pads: a bounced press selects the track without recording");
+        run_ms(400);
+        loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);               /* a real second press */
+        run_ms(20);
+        CHECK(LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC, "pads: a second press after it records");
+        loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);               /* (cancel the take) */
+        run_ms(20);
+        if (LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC)
+            looper_clear(T);
+        run_ms(20);
+    }
     {   /* the LOOP page in the GLOBE page's style (5 Dec; after the checksum, so it keeps) */
         int q0, g, x, y, sw0, tr0, T = -1, i;
         for (i = 0; i < LP_NTRK && T < 0; i++)     /* a melodic track with a loop */
@@ -2622,7 +2644,7 @@ int main(void)
                 btn(BTN_PLAY);
             run_ms(20);
             loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);
-            run_ms(20);
+            run_ms(400);                           /* (a second hit within 300 ms of selecting is a bounce) */
             loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);   /* arm */
             for (i = 0; i < 400 && LP.t[T].state != TS_REC; i++)
                 run_ms(10);
@@ -2692,7 +2714,7 @@ int main(void)
             run_ms(20);
             if (APP.sel != T) {
                 loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);
-                run_ms(20);
+                run_ms(400);
             }
             loupe_pad(T, 100, 1); loupe_pad(T, 100, 0);   /* arm */
             for (i = 0; i < 400 && LP.t[T].state != TS_REC; i++)

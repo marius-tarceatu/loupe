@@ -25,6 +25,7 @@ typedef struct {
     uint8_t met_level;
     uint8_t last_knob;           /* the knob last turned (the large readout) */
     uint32_t now;
+    uint32_t sel_at;             /* when the selected track was selected (a pad's second hit soon after: no record) */
     uint32_t pop_until;          /* the knob pop-up on the main view */
     char pop_label[20], pop_value[16];
     int16_t pop_frac;            /* 0..256: its bar, -1 none */

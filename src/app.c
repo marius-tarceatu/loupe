@@ -481,6 +481,8 @@ static void select_track(int t)
         if (cur->state == TS_ARMED || cur->state == TS_REC || (cur->state == TS_PLAY && cur->od))
             push(OP_ENDREC, APP.sel, 0, 0);
     }
+    if (t != APP.sel)
+        APP.sel_at = APP.now | 1u;
     APP.sel = (uint8_t)t;
     if (APP.sound_page >= synth_npages(APP.sel))
         APP.sound_page = 0;
@@ -584,6 +586,8 @@ void loupe_pad(int i, int vel, int down)
             return;
         if (i != APP.sel) {
             select_track(i);
+        } else if (APP.sel_at && APP.now - APP.sel_at < 300u) {
+            /* (5 Dec) a second hit within 300 ms of selecting: a press that bounced, not a record */
         } else {
             push(OP_REC, i, 0, 0);
         }
