@@ -39,6 +39,7 @@ typedef struct {
     uint8_t glide, gtau;         /* a membrane's pitch at the hit above its rest (1/10 %), and how fast it settles (ms) */
     uint16_t out;                /* the output gain, Q12 */
     const char *extra, *extra_full;
+    uint8_t strokes;             /* BEADS: two strokes by velocity (the shaker: forward hard, back soft) */
 } hand_def_t;
 
 /* the designs. The membranes' modes: 1, 1.59, 2.14, 2.30, 2.65, 2.92 (a stretched circular membrane), the
@@ -48,41 +49,42 @@ typedef struct {
 static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
     /* CONGA: 196 Hz open tone, ~0.4 s, a hand's strike (1.8 ms), a slap band near 2.2 kHz */
     {HMOD_STRUCK, 6, 1u << 5, 196, {1000, 1590, 2140, 2300, 2650, 11000}, {1600, 700, 500, 400, 300, 5},
-     {32767, 15000, 11000, 8000, 6000, 32767}, 1800, 9000, 1200, 70, 0, 0, 45, 35, 1450, "SLAP", "SLAP"},
+     {32767, 15000, 11000, 8000, 6000, 32767}, 1800, 9000, 1200, 70, 0, 0, 45, 35, 1450, "SLAP", "SLAP", 0},
     /* BONGO: 380 Hz, shorter and brighter, a quicker hand (0.9 ms), the slap near 2.9 kHz */
     {HMOD_STRUCK, 6, 1u << 5, 380, {1000, 1590, 2140, 2650, 2920, 7500}, {900, 400, 280, 220, 180, 4},
-     {32767, 19000, 14000, 10000, 7000, 32767}, 900, 11000, 1500, 50, 0, 0, 60, 25, 1350, "SLAP", "SLAP"},
+     {32767, 19000, 14000, 10000, 7000, 32767}, 900, 11000, 1500, 50, 0, 0, 60, 25, 1350, "SLAP", "SLAP", 0},
     /* TIMBAL: 330 Hz under a stick (0.3 ms), the steel shell ringing near 2.3 and 3.2 kHz */
     {HMOD_STRUCK, 6, 3u << 4, 330, {1000, 1590, 2140, 2650, 6900, 9700}, {2200, 1100, 750, 500, 2200, 1800},
-     {32767, 22000, 16000, 11000, 9000, 7000}, 300, 7000, 2500, 60, 0, 0, 25, 20, 1150, "SHELL", "SHELL RING"},
+     {32767, 22000, 16000, 11000, 9000, 7000}, 300, 7000, 2500, 60, 0, 0, 25, 20, 1150, "SHELL", "SHELL RING", 0},
     /* COWBELL: 680 Hz and its five partials, a stick, dry */
     {HMOD_STRUCK, 6, 0, 680, {1000, 1480, 2020, 2730, 3610, 4470}, {1300, 900, 600, 450, 320, 250},
-     {32767, 26000, 18000, 13000, 8000, 5000}, 150, 0, 2500, 25, 0, 0, 0, 0, 1050, "CLICK", "CLICK"},
+     {32767, 26000, 18000, 13000, 8000, 5000}, 150, 0, 2500, 25, 0, 0, 0, 0, 1050, "CLICK", "CLICK", 0},
     /* AGOGO: a cone bell at 660 Hz, ringing, its partner a beat apart */
     {HMOD_STRUCK, 6, 0, 660, {1000, 1007, 2320, 3970, 5350, 6950}, {3500, 3200, 1500, 800, 500, 350},
-     {26000, 13000, 16000, 10000, 6500, 3300}, 120, 0, 2000, 20, 0, 0, 0, 0, 1100, "CLICK", "CLICK"},
+     {26000, 13000, 16000, 10000, 6500, 3300}, 120, 0, 2000, 20, 0, 0, 0, 0, 1100, "CLICK", "CLICK", 0},
     /* CLAVE: rosewood at 2.45 kHz, one strong short mode */
     {HMOD_STRUCK, 3, 0, 2450, {1000, 2740, 5120}, {600, 220, 100}, {32767, 6500, 2600}, 120, 0, 2500, 15, 0, 0, 0, 0,
-     1700, "CLICK", "CLICK"},
+     1700, "CLICK", "CLICK", 0},
     /* WOODBLOCK: a hollow block at 1.15 kHz */
     {HMOD_STRUCK, 4, 0, 1150, {1000, 2120, 3360, 4900}, {450, 250, 150, 90}, {32767, 15000, 10000, 5000}, 180, 0,
-     3000, 20, 0, 0, 0, 0, 1400, "CLICK", "CLICK"},
+     3000, 20, 0, 0, 0, 0, 1400, "CLICK", "CLICK", 0},
     /* TRIANGLE: a bent steel bar at 1.25 kHz, its modes in close pairs, seconds long, a metal beater */
     {HMOD_STRUCK, 6, 0, 1250, {1000, 1004, 2756, 2765, 5404, 8933}, {14000, 13000, 9500, 8500, 6000, 3500},
-     {20000, 13000, 23000, 13000, 13000, 6500}, 60, 0, 1500, 10, 0, 0, 0, 0, 700, "CLICK", "CLICK"},
-    /* SHAKER: beads in a shell, bands near 4.8 and 9 kHz, a shake ~60 ms */
+     {20000, 13000, 23000, 13000, 13000, 6500}, 60, 0, 1500, 10, 0, 0, 0, 0, 700, "CLICK", "CLICK", 0},
+    /* SHAKER: beads in a shell, bands near 4.8 and 9 kHz, a shake ~60 ms; two strokes (velocity 75 and up: forward,
+     * the beads hitting the far wall at once, bright and short; below: back, a swell as they roll, darker, longer) */
     {HMOD_BEADS, 2, 3u, 4800, {1000, 1900}, {4, 3}, {32767, 22000}, 0, 32767, 0, 600, 30, 60, 0, 0, 1150, "BEADS",
-     "BEADS"},
+     "BEADS", 1},
     /* TAMBOURINE: jingles near 2.3, 5.6 and 8.1 kHz (bands ~30 Hz wide: rough, not whistling) rattling ~0.15 s,
      * the skin struck at 260 Hz */
     {HMOD_BEADS, 4, 7u, 2300, {1000, 2435, 3522, 113}, {150, 120, 100, 700}, {14000, 26000, 22000, 6000}, 1500,
-     16000, 0, 1500, 60, 45, 0, 0, 9000, "JINGL", "JINGLES"},
+     16000, 0, 1500, 60, 45, 0, 0, 9000, "JINGL", "JINGLES", 0},
     /* SPLASH: a small cymbal, noise through bands from 3.1 kHz, ~0.5 s, its crack straight out */
     {HMOD_WASH, 6, 63u, 3100, {1000, 1390, 1810, 2320, 2870, 3550}, {40, 35, 30, 28, 25, 22},
-     {32767, 30000, 27000, 24000, 21000, 18000}, 0, 20000, 6000, 5000, 0, 0, 0, 0, 3200, "WASH", "WASH"},
+     {32767, 30000, 27000, 24000, 21000, 18000}, 0, 20000, 6000, 5000, 0, 0, 0, 0, 3200, "WASH", "WASH", 0},
     /* CLAP: hands cupped, bands near 1.05, 2.2 and 3.6 kHz, three claps ~8 ms apart, a short tail */
     {HMOD_CLAP, 3, 7u, 1050, {1000, 2100, 3430}, {7, 6, 5}, {32767, 20000, 8000}, 0, 32767, 0, 45, 300, 80, 0,
-     0, 3200, "SPRD", "SPREAD"},
+     0, 3200, "SPRD", "SPREAD", 0},
 };
 
 typedef struct {
@@ -97,7 +99,7 @@ typedef struct {
     uint32_t pinc;                                     /* the strike's phase a sample (Q32 of the pulse) */
     uint16_t plen, len, pk;                            /* the strike at rest (samples), this hit's and its peak */
     uint16_t nobj, outg, glide;                        /* BEADS: collisions (1024ths); CLAP: spacing; out Q12; glide */
-    uint8_t type, model, nm, mask, trig, live, vel, pad;
+    uint8_t type, model, nm, mask, trig, live, vel, strokes;
 } hand_t;
 
 /* cos and sin of w (Q29 radians, 0 .. 1.8): their series in Q29, 14 terms deep (setup only) */
@@ -199,7 +201,7 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
             h->g[i] = (int32_t)lp_clamp((int32_t)(((int64_t)d->amp[i] * (((int64_t)(H_ONE30 - r) * s) >> 27)) >> 30), 0, 32767);
         else                                     /* a mode the strike rings: its ring amp high */
             h->g[i] = (int32_t)(((int64_t)d->amp[i] * s) >> 29);
-        if (i < 2) {
+        if (i < 2 && d->model == HMOD_STRUCK) {  /* (the glide's; CLAP and BEADS keep other things there) */
             h->gc[i] = c;
             h->gs[i] = s;
             h->gr[i] = r;
@@ -218,6 +220,11 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
     h->nobj = (uint16_t)lp_clamp((int32_t)(((uint64_t)d->nobj * (d->model == HMOD_CLAP || d->model == HMOD_BEADS ? xm : 65536u)) >> 16), 1, 1023);
     h->glide = d->glide;
     h->kbg = h_kb((uint32_t)d->gtau * 1000u);
+    h->strokes = d->strokes;
+    if (d->strokes) {                            /* the strokes: the shake's energy decay (us) and the upper band's gain */
+        h->gr[0] = (int32_t)(((uint64_t)d->ntau * 100u * dm) >> 16);
+        h->gs[1] = h->g[1];
+    }
     h->outg = (uint16_t)(d->out * k->level / 100u);
 }
 
@@ -243,7 +250,22 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
         h->pk = (uint16_t)(h->len ? 65534u / h->len : 0);
         h->pinc = h->len ? 0xFFFFFFFFu / h->len : 0;
         rng = rng * 1664525u + 1013904223u;
-        if (h->model == HMOD_BEADS) {
+        if (h->model == HMOD_BEADS && h->strokes) {   /* the shaker's two strokes */
+            if (h->vel >= 75) {                  /* forward: the beads hit the far wall at once; bright, short */
+                env2 = lp_clamp((14000 + h->vel * 145) * 2, 0, 60000);   /* the wall: the loudest moment first, */
+                env = (14000 + h->vel * 145) / 2;   /* then the beads' scatter */
+                h->nk = (int32_t)h_k((uint32_t)h->gr[0] * 3u / 8u);
+                h->g[1] = h->gs[1];
+                h->gw[0] = 0;
+            } else {                             /* back: they roll, a swell ~20 ms; darker (the upper band down),
+                                                  * longer */
+                h->gw[0] = 760 + (int32_t)(rng >> 25);
+                h->gc[1] = (4000 + h->vel * 150) / h->gw[0];
+                env = env2 = 0;
+                h->nk = (int32_t)h_k((uint32_t)h->gr[0] * 5u / 4u);
+                h->g[1] = h->gs[1] / 3;
+            }
+        } else if (h->model == HMOD_BEADS) {
             env = 9000 + h->vel * 186;           /* the shake's energy */
             env2 = 0;
         } else if (h->model == HMOD_CLAP) {
@@ -289,7 +311,10 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
                 env2 = lp_clamp(env2 + ((env * (int32_t)(rng >> 18 & 16383)) >> 14), 0, 60000);
             xn = (nz * env2) >> 15;
             env2 = (env2 * h->nk2) >> 15;
-            env = (env * h->nk) >> 15;
+            if (h->strokes && (int32_t)t < h->gw[0])
+                env += h->gc[1];                 /* (a back stroke's swell) */
+            else
+                env = (env * h->nk) >> 15;
             break;
         case HMOD_CLAP:                          /* the next pair of hands */
             if ((int32_t)t == h->gw[0])

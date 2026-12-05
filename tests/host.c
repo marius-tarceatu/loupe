@@ -565,10 +565,11 @@ static void perc_measure(const char *name, int vel, long a, long b)
     long i, n = b - a, k;
     double pk = 0, rms = 0, t20 = -1, t40 = -1, num = 0, den = 0;
     int N = 4096;
+    long at = 0;
     for (i = 0; i < n; i++) {
         double v = fabs((double)wav[(a + i) * 2]) > fabs((double)wav[(a + i) * 2 + 1]) ? fabs((double)wav[(a + i) * 2]) : fabs((double)wav[(a + i) * 2 + 1]);
         if (v > pk)
-            pk = v;
+            pk = v, at = i;
     }
     for (i = 0; i < n && i < LP_SR / 5; i++)
         rms += (double)wav[(a + i) * 2] * wav[(a + i) * 2];
@@ -597,8 +598,8 @@ static void perc_measure(const char *name, int vel, long a, long b)
         double fl = 0;
         for (i = n - 4410 > 0 ? n - 4410 : 0; i < n; i++)
             fl = fmax(fl, fabs((double)wav[(a + i) * 2]));
-        printf("   %-11s v%3d  peak %6.0f (%5.1f dBFS)  rms200 %6.0f  -20dB %5.0f ms  -40dB %5.0f ms  centroid %5.0f Hz  end %4.0f\n",
-               name, vel, pk, 20 * log10(pk / 32768 + 1e-9), rms, t20, t40, den > 0 ? num / den : 0, fl);
+        printf("   %-11s v%3d  peak %6.0f (%5.1f dBFS) at %3.0f ms  rms200 %6.0f  -20dB %5.0f ms  -40dB %5.0f ms  centroid %5.0f Hz  end %4.0f\n",
+               name, vel, pk, 20 * log10(pk / 32768 + 1e-9), at * 1000.0 / LP_SR, rms, t20, t40, den > 0 ? num / den : 0, fl);
     }
 }
 
@@ -725,6 +726,48 @@ static int perc_hits(void)        /* the PERC kit's 16 sounds in pad order, each
     return 0;
 }
 
+static int shaker_lab(void)       /* the PERC shaker's two strokes at a few velocities (build/host --shaker) */
+{
+    static const int V[8] = {127, 105, 90, 75, 74, 60, 45, 30};
+    int k;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    synth_set_param(0, SP_E0, 1);
+    synth_set_param(0, SP_SLOT0 + 9 * 8 + 7, 0);
+    run_ms(20);
+    for (k = 0; k < 8; k++) {
+        long a = frame_pos;
+        synth_note(0, 36 + 9, V[k], 1);
+        run_ms(5);
+        synth_note(0, 36 + 9, 0, 0);
+        run_ms(500);
+        perc_measure(V[k] >= 75 ? "fwd" : "back", V[k], a, frame_pos);
+    }
+    return 0;
+}
+
+static int shaker_groove(void)    /* the shaker alone: 16ths at 100 BPM, forward strokes on the 8ths, back between, 4 bars */
+{
+    int k;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(0, ENG_DRUMS);
+    synth_set_param(0, SP_E0, 1);
+    run_ms(20);
+    wav_frames = 0;
+    for (k = 0; k < 64; k++) {
+        int v = k % 2 == 0 ? (k % 4 == 0 ? 112 : 92) : (k % 4 == 1 ? 50 : 58);
+        synth_note(0, 36 + 9, v, 1);
+        run_ms(5);
+        synth_note(0, 36 + 9, 0, 0);
+        run_ms(145);
+    }
+    run_ms(600);
+    write_wav("build/shaker_groove.wav");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -733,6 +776,10 @@ int main(int argc, char **argv)
         return remote_sim();
     if (argc > 1 && !strcmp(argv[1], "--perc"))
         return perc_lab();
+    if (argc > 1 && !strcmp(argv[1], "--shaker-groove"))
+        return shaker_groove();
+    if (argc > 1 && !strcmp(argv[1], "--shaker"))
+        return shaker_lab();
     if (argc > 1 && !strcmp(argv[1], "--perc-hits"))
         return perc_hits();
     if (argc > 1 && !strcmp(argv[1], "--perc-stop"))
@@ -3012,6 +3059,22 @@ int main(int argc, char **argv)
         }
         CHECK(all && under, "PERC: all 16 hand percussion sounds sound, under full scale");
         CHECK(ok_v, "PERC: a soft hit is softer");
+        {   /* the shaker's two strokes (5 Dec): a hard hit peaks at once (forward), a soft one swells in (back) */
+            int vi, at[2];
+            for (vi = 0; vi < 2; vi++) {
+                long i, a2, best = 0;
+                run_ms(500);
+                a2 = frame_pos;
+                synth_note(T, 36 + 9, vi ? 50 : 110, 1);
+                synth_note(T, 36 + 9, 0, 0);
+                run_ms(300);
+                for (i = a2; i < frame_pos; i++)
+                    if (abs(wav[i * 2]) > best)
+                        best = abs(wav[i * 2]), at[vi] = (int)((i - a2) * 1000 / LP_SR);
+            }
+            printf("   shaker: forward peaks at %d ms, back at %d ms\n", at[0], at[1]);
+            CHECK(at[0] < 10 && at[1] > 15, "PERC: the shaker's hard hit is a forward stroke, its soft one a back stroke");
+        }
         for (sl = 0; sl < 16; sl++)
             synth_note(T, 36 + sl, 100, 1), synth_note(T, 36 + sl, 0, 0);
         run_ms(20);
