@@ -43,6 +43,22 @@ static void scat(char *d, const char *s)
 }
 
 /* ---------------------------------------------------------------- header --- */
+/* the track's sound by name: a user patch's (5 Dec) when it came from one still in the bank, else its preset's */
+static const char *sound_name(int t)
+{
+    static char b[UP_NAME + 1];
+    int u = synth_user(t), e = synth_engine(t), k;
+    if (u && UPATCH[u - 1].used && UPATCH[u - 1].eng == e) {
+        for (k = 0; k < UP_NAME; k++)
+            b[k] = UPATCH[u - 1].name[k];
+        for (k = UP_NAME; k > 0 && b[k - 1] == ' '; k--)
+            ;
+        b[k] = 0;
+        return b;
+    }
+    return synth_preset_name(e, synth_preset(t));
+}
+
 static void header_bar(const char *left, const char *right)
 {
     gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
@@ -144,7 +160,7 @@ static void footer_bar(void)
         if (synth_engine(t) == ENG_DRUMS)
             scat(b, synth_drum_name(t, synth_edit_slot(t)));
         else
-            scat(b, synth_preset_name(synth_engine(t), synth_preset(t)));
+            scat(b, sound_name(t));
         gfx_text(x, FOOT_Y + 1, &FONT_M, b, C_INK);
     }
     {
@@ -327,6 +343,8 @@ static void toast_box(void)
 {
     int w = gfx_text_w(&FONT_S, APP.toast) + 20, x = (SCR_W - w) / 2;
     int y = APP.page == PG_MAIN ? 194 : FOOT_Y - 1;   /* on the pages: over the footer, clear of the knob labels */
+    if (APP.page == PG_SOUND && (synth_engine(APP.sel) == ENG_VA || synth_engine(APP.sel) == ENG_KEYS))
+        y = 122;                                 /* (the pictures' pages: over the value line, 5 Dec) */
     gfx_round(x, y, w, 22, 5, RGB(44, 44, 50));
     gfx_text_c(SCR_W / 2, y + 3, &FONT_S, APP.toast, C_ACC);
 }
@@ -430,6 +448,412 @@ static void knob_page(const char *title, const char *right, const cell_t *c, con
     }
 }
 
+/* ------------------------------------------------- the SOUND pages' pictures --- */
+/* (5 Dec) the VA's and the DX7 keys' SOUND pages: two pictures of what the page shapes (the panel of the knob in hand
+ * lit), the value under them, then the eight knobs in a shorter row */
+#define PIC_Y 23
+#define PIC_H 98
+#define PIC_W 116
+#define PIC_X0 3
+#define PIC_X1 121
+#define PIC_TOP (PIC_Y + 17)             /* the drawing inside a panel: [PIC_TOP, PIC_BOT] */
+#define PIC_BOT (PIC_Y + PIC_H - 6)
+#define PIC_IN 4                         /* its inset from the panel's sides */
+#define PIC_DW (PIC_W - 2 * PIC_IN)
+#define ROW_Y 146
+
+static void gline(int x0, int y0, int x1, int y1, uint16_t c)   /* two pixels wide */
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
+    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy, n = 0;
+    for (;;) {
+        int e2 = 2 * e;                          /* (both steps decided on the same error: else it can miss the end) */
+        gfx_fill(x0, y0, 2, 2, c);
+        if ((x0 == x1 && y0 == y1) || ++n > 600)
+            break;
+        if (e2 >= dy) {
+            e += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            e += dx;
+            y0 += sy;
+        }
+    }
+}
+
+static void gdash(int x0, int y0, int x1, int y1, uint16_t c)   /* a dotted line, one pixel */
+{
+    int n = (x1 > x0 ? x1 - x0 : x0 - x1) + (y1 > y0 ? y1 - y0 : y0 - y1), i;
+    for (i = 0; i <= n; i += 4)
+        gfx_fill(x0 + (x1 - x0) * i / (n ? n : 1), y0 + (y1 - y0) * i / (n ? n : 1), 2, 1, c);
+}
+
+static void panel(int x, const char *title, const char *right, int on)
+{
+    gfx_round(x, PIC_Y, PIC_W, PIC_H, 4, RGB(23, 23, 26));
+    gfx_frame(x, PIC_Y, PIC_W, PIC_H, 1, on ? C_ACC : C_LANE);
+    gfx_text(x + 5, PIC_Y + 1, &FONT_S, title, on ? C_ACC : C_SOFT);
+    if (right)
+        gfx_text_r(x + PIC_W - 5, PIC_Y + 1, &FONT_S, right, C_SOFT);
+}
+
+/* a curve through ys[0..PIC_DW], filled below in a dim tint */
+static void plot(int x, const int16_t *ys, uint16_t c, uint16_t fill)
+{
+    int i, x0 = x + PIC_IN;
+    for (i = 0; i <= PIC_DW; i++) {
+        int y = lp_clamp(ys[i], PIC_TOP, PIC_BOT);
+        if (y < PIC_BOT)
+            gfx_fill(x0 + i, y + 1, 1, PIC_BOT - y, fill);
+    }
+    for (i = 1; i <= PIC_DW; i++)
+        gline(x0 + i - 1, lp_clamp(ys[i - 1], PIC_TOP, PIC_BOT), x0 + i, lp_clamp(ys[i], PIC_TOP, PIC_BOT), c);
+}
+
+static uint16_t pic_ink(int on) { return on ? C_ACC : RGB(176, 176, 182); }
+static uint16_t pic_fill(int on) { return on ? gfx_mix(RGB(23, 23, 26), C_ACC, 48) : RGB(34, 34, 38); }
+
+/* a filter's response: its type (VF_*), cutoff and resonance 0..127, its envelope amount -63..63 as an arrow */
+static void pic_filter(int x, int type, int cut, int res, int env, int on)
+{
+    static const char *const T[VF_COUNT] = {"LP12", "LP24", "BP", "HP"};
+    int16_t ys[PIC_DW + 1];
+    int i, fc = 8 + cut * (PIC_DW - 16) / 127, y0 = PIC_TOP + 22, amp = res * 24 / 127, w = 12 - res * 6 / 127;
+    panel(x, "FILTER", T[lp_clamp(type, 0, VF_COUNT - 1)], on);
+    for (i = 0; i <= PIC_DW; i++) {
+        int d = i - fc, y = y0, a = d < 0 ? -d : d, b = w * w - d * d;
+        if (type == VF_LP12 && d > 0)
+            y += d;
+        else if (type == VF_LP24 && d > 0)
+            y += 2 * d;
+        else if (type == VF_HP && d < 0)
+            y += -2 * d;
+        else if (type == VF_BP)
+            y += a;
+        if (b > 0)
+            y -= amp * b / (w * w);
+        ys[i] = (int16_t)y;
+    }
+    plot(x, ys, pic_ink(on), pic_fill(on));
+    gdash(x + PIC_IN + fc, PIC_TOP, x + PIC_IN + fc, PIC_BOT, on ? C_ACC : C_MUTED);
+    if (env > 4 || env < -4) {                   /* where the envelope takes the cutoff */
+        int e = fc + env * 40 / 63, ya = PIC_TOP + 4;
+        e = lp_clamp(e, 2, PIC_DW - 2);
+        gdash(x + PIC_IN + fc, ya, x + PIC_IN + e, ya, C_SOFT);
+        gline(x + PIC_IN + e, ya, x + PIC_IN + e + (env > 0 ? -4 : 4), ya - 3, C_SOFT);
+        gline(x + PIC_IN + e, ya, x + PIC_IN + e + (env > 0 ? -4 : 4), ya + 3, C_SOFT);
+    }
+}
+
+/* an ADSR (times and sustain 0..127); hi: the stage in hand lit (0..3, -1 none) */
+static void pic_adsr(int x, const char *title, int a, int d, int su, int r, int on, int hi)
+{
+    int x0 = x + PIC_IN, w[4], i, xs[5], ys[5];
+    panel(x, title, 0, on);
+    w[0] = 2 + a * 30 / 127;
+    w[1] = 2 + d * 30 / 127;
+    w[3] = 2 + r * 30 / 127;
+    w[2] = PIC_DW - w[0] - w[1] - w[3];
+    xs[0] = x0;
+    for (i = 0; i < 4; i++)
+        xs[i + 1] = xs[i] + w[i];
+    ys[0] = ys[4] = PIC_BOT;
+    ys[1] = PIC_TOP + 2;
+    ys[2] = ys[3] = PIC_BOT - su * (PIC_BOT - PIC_TOP - 2) / 127;
+    for (i = 0; i < 4; i++) {                    /* the area under it, a column at a time */
+        int c;
+        for (c = xs[i]; c < xs[i + 1]; c++) {
+            int y = ys[i] + (ys[i + 1] - ys[i]) * (c - xs[i]) / (xs[i + 1] - xs[i] ? xs[i + 1] - xs[i] : 1);
+            gfx_fill(c, y + 1, 1, PIC_BOT - y, pic_fill(on && hi == i));
+        }
+    }
+    for (i = 0; i < 4; i++)
+        gline(xs[i], ys[i], xs[i + 1], ys[i + 1], on && (hi < 0 || hi == i) ? C_ACC : RGB(176, 176, 182));
+}
+
+/* a waveform (VW_*, VL_* when lfo), cycles across, amp 0..127; pw 0..127 the square's width */
+static int wave_at(int shape, int ph, int pw, int lfo, int cyc)   /* ph 0..255 in the cycle: -127..127 */
+{
+    if (lfo) {
+        static const int8_t SH[8] = {60, -90, 20, 110, -40, -120, 80, -10};
+        if (shape == VL_SH)
+            return SH[cyc & 7];
+        shape = shape == VL_SIN ? VW_SIN : shape == VL_TRI ? VW_TRI : shape == VL_SAW ? VW_SAW : VW_SQR;
+    }
+    if (shape == VW_SAW)
+        return 127 - ph;
+    if (shape == VW_SQR)
+        return ph < 128 + pw * 90 / 127 ? 110 : -110;
+    if (shape == VW_TRI)
+        return ph < 128 ? -127 + 2 * ph : 383 - 2 * ph;
+    {                                            /* a sine: two parabolas */
+        int q = ph & 127, v = q * (128 - q) / 32;
+        return ph < 128 ? v : -v;
+    }
+}
+
+static void pic_wave(int x, const char *title, const char *right, int shape, int pw, int cycles, int amp, int lfo, int on)
+{
+    int16_t ys[PIC_DW + 1];
+    int i, mid = (PIC_TOP + PIC_BOT) / 2, half = (PIC_BOT - PIC_TOP) / 2 - 2;
+    panel(x, title, right, on);
+    gfx_fill(x + PIC_IN, mid, PIC_DW, 1, C_LANE);
+    for (i = 0; i <= PIC_DW; i++) {
+        int p = i * cycles * 256 / PIC_DW;
+        ys[i] = (int16_t)(mid - wave_at(shape, p & 255, pw, lfo, p >> 8) * half * amp / (127 * 127));
+    }
+    {
+        int x0 = x + PIC_IN;
+        for (i = 1; i <= PIC_DW; i++)
+            gline(x0 + i - 1, ys[i - 1], x0 + i, ys[i], pic_ink(on));
+    }
+}
+
+/* the VA's unison: a line a voice across the stereo field, as wide as the spread */
+static void pic_voices(int x, int uni, int spread, int mode, int vol, int on)
+{
+    static const char *const M[VM_COUNT] = {"POLY", "MONO", "LEGATO"};
+    int n = uni + 1, i, cx = x + PIC_W / 2, span = spread * (PIC_DW / 2 - 6) / 127;
+    int h = (PIC_BOT - PIC_TOP - 8) * vol / 127;
+    panel(x, "VOICES", M[lp_clamp(mode, 0, VM_COUNT - 1)], on);
+    gfx_text(x + PIC_IN, PIC_BOT - 14, &FONT_S, "L", C_MUTED);
+    gfx_text_r(x + PIC_W - PIC_IN, PIC_BOT - 14, &FONT_S, "R", C_MUTED);
+    for (i = 0; i < n; i++) {
+        int vx = n > 1 ? cx - span + 2 * span * i / (n - 1) : cx;
+        gfx_fill(vx - 2, PIC_BOT - h, 5, h, pic_ink(on));
+    }
+}
+
+/* the DX7 patch's algorithm: carriers along the bottom, each modulator over what it modulates, brighter as its level */
+static void pic_algo(int x, int p, int on)
+{
+    int alg, d[6], px[6], i, k, maxd = 0, fbop, row;
+    uint8_t ol[6], eg[8], mod[6], car;
+    char b[8] = "ALG ";
+    if (!synth_keys_view(p, &alg, ol, eg))
+        return;
+    synth_keys_graph(alg, mod, &car, &fbop);
+    fmt_int(b + 4, alg + 1);
+    panel(x, "ALGORITHM", b, on);
+    for (i = 0; i < 6; i++)
+        d[i] = (car >> i) & 1u ? 0 : -1;
+    for (k = 0; k < 6; k++)                      /* each modulator a row over the deepest it modulates */
+        for (i = 0; i < 6; i++)
+            if (d[i] >= 0) {
+                int j;
+                for (j = 0; j < 6; j++)
+                    if ((mod[i] >> j) & 1u && d[j] < d[i] + 1)
+                        d[j] = d[i] + 1;
+            }
+    for (i = 0; i < 6; i++)
+        if (d[i] > maxd)
+            maxd = d[i];
+    {                                            /* the carriers spread along the bottom, OP1 left */
+        int n = 0, j = 0;
+        for (i = 0; i < 6; i++)
+            n += (car >> i) & 1u;
+        for (i = 0; i < 6; i++)
+            if ((car >> i) & 1u)
+                px[i] = x + PIC_IN + (2 * j++ + 1) * PIC_DW / (2 * n);
+    }
+    for (row = 1; row <= maxd; row++) {          /* a modulator over the middle of what it modulates, then apart */
+        int ord[6], m = 0, a;
+        for (i = 0; i < 6; i++) {
+            int sx = 0, sn = 0, j;
+            if (d[i] != row)
+                continue;
+            for (j = 0; j < 6; j++)
+                if (d[j] >= 0 && d[j] < row && (mod[j] >> i) & 1u) {
+                    sx += px[j];
+                    sn++;
+                }
+            px[i] = sn ? sx / sn : x + PIC_W / 2;
+            ord[m++] = i;
+        }
+        for (a = 1; a < m; a++)                  /* by x, then at least 19 apart, kept inside */
+            for (k = a; k > 0 && px[ord[k]] < px[ord[k - 1]]; k--) {
+                int t = ord[k];
+                ord[k] = ord[k - 1];
+                ord[k - 1] = t;
+            }
+        for (a = 1; a < m; a++)
+            if (px[ord[a]] < px[ord[a - 1]] + 19)
+                px[ord[a]] = px[ord[a - 1]] + 19;
+        if (m && px[ord[m - 1]] > x + PIC_W - PIC_IN - 9) {
+            int sh = px[ord[m - 1]] - (x + PIC_W - PIC_IN - 9);
+            for (a = 0; a < m; a++)
+                px[ord[a]] -= sh;
+        }
+    }
+    {
+        int pitch = maxd ? lp_clamp((PIC_BOT - PIC_TOP - 22) / maxd, 14, 22) : 0;
+        int by = PIC_BOT - 20, bright = synth_param(p, KY_BRIGHT) - 64;
+#define OP_Y(i) (by - d[i] * pitch)
+        for (i = 0; i < 6; i++)                  /* the lines first, the boxes over them */
+            for (k = 0; k < 6; k++)
+                if (d[i] >= 0 && d[k] > 0 && (mod[i] >> k) & 1u)
+                    gline(px[k], OP_Y(k) + 13, px[i], OP_Y(i), on ? C_ACC : C_MUTED);
+        for (i = 0; i < 6; i++)
+            if ((car >> i) & 1u)
+                gfx_fill(px[i], by + 13, 2, PIC_BOT - by - 12, C_MUTED);
+        gfx_fill(x + PIC_IN + 2, PIC_BOT, PIC_DW - 4, 2, C_MUTED);
+        for (i = 0; i < 6; i++) {
+            char n[2] = {(char)('1' + i), 0};
+            int bx = px[i] - 8, y = OP_Y(i);
+            if (d[i] < 0)
+                continue;
+            if ((car >> i) & 1u) {
+                gfx_fill(bx, y, 17, 14, RGB(23, 23, 26));
+                gfx_frame(bx, y, 17, 14, 1, on ? C_INK : C_SOFT);
+                gfx_text_c(px[i], y - 1, &FONT_S, n, C_INK);
+            } else {
+                int lv = lp_clamp(ol[i] + bright * 30 / 64, 0, 99);
+                uint16_t f = gfx_mix(C_LANE, on ? C_ACC : RGB(176, 176, 182), 40 + lv * 216 / 99);
+                gfx_round(bx, y, 17, 14, 2, f);
+                gfx_text_c(px[i], y - 1, &FONT_S, n, lv > 60 ? RGB(16, 16, 18) : C_INK);
+            }
+            if (i == fbop) {                     /* the feedback: a loop over its right side */
+                gfx_fill(bx + 17, y + 6, 3, 1, C_SOFT);
+                gfx_fill(bx + 19, y - 3, 1, 10, C_SOFT);
+                gfx_fill(px[i], y - 3, bx + 20 - px[i], 1, C_SOFT);
+            }
+        }
+#undef OP_Y
+    }
+}
+
+/* OP1's envelope (the DX7's: four rates and four levels, sustaining at L3 while held) */
+static void pic_dxenv(int x, int p, int on)
+{
+    int alg, i, w[5], xs[6], lv[6], tot = 0;
+    uint8_t ol[6], eg[8];
+    if (!synth_keys_view(p, &alg, ol, eg))
+        return;
+    panel(x, "ENVELOPE", "OP1", on);
+    lv[0] = eg[7];                               /* from L4, through L1, L2, L3 (held), back to L4 */
+    lv[1] = eg[4];
+    lv[2] = eg[5];
+    lv[3] = eg[6];
+    lv[4] = eg[6];
+    lv[5] = eg[7];
+    for (i = 0; i < 5; i++) {
+        int r = i < 3 ? eg[i] : i == 3 ? -1 : eg[3], dl = lv[i + 1] - lv[i];
+        if (dl < 0)
+            dl = -dl;
+        w[i] = r < 0 ? 18 : 2 + (2 + (99 - r) * (99 - r) / 120) * dl / 99;
+        tot += w[i];
+    }
+    xs[0] = x + PIC_IN;
+    for (i = 0; i < 5; i++)
+        xs[i + 1] = xs[i] + w[i] * PIC_DW / (tot > PIC_DW ? tot : PIC_DW);
+    for (i = 0; i < 6; i++)
+        lv[i] = PIC_BOT - lv[i] * (PIC_BOT - PIC_TOP - 2) / 99;
+    for (i = 0; i < 5; i++) {
+        int c;
+        for (c = xs[i]; c < xs[i + 1]; c++) {
+            int y = lv[i] + (lv[i + 1] - lv[i]) * (c - xs[i]) / (xs[i + 1] - xs[i] ? xs[i + 1] - xs[i] : 1);
+            gfx_fill(c, y + 1, 1, PIC_BOT - y, pic_fill(on));
+        }
+    }
+    for (i = 0; i < 5; i++)
+        gline(xs[i], lv[i], xs[i + 1], lv[i + 1], pic_ink(on));
+    gdash(xs[4], PIC_TOP, xs[4], PIC_BOT, C_MUTED);   /* the key's release */
+}
+
+/* the tremolo: the two sides in turn */
+static void pic_trem(int x, int rate, int depth, int on)
+{
+    int i, mid = (PIC_TOP + PIC_BOT) / 2, half = (PIC_BOT - PIC_TOP) / 2 - 4, cyc = 1 + rate * 5 / 127;
+    int x0 = x + PIC_IN, pl = 0, pr = 0;
+    panel(x, "TREMOLO", "L R", on);
+    for (i = 0; i <= PIC_DW; i++) {
+        int ph = i * cyc * 256 / PIC_DW;
+        int l = mid - wave_at(VW_SIN, ph & 255, 0, 0, 0) * half * depth / (127 * 127);
+        int r = mid + wave_at(VW_SIN, ph & 255, 0, 0, 0) * half * depth / (127 * 127);
+        if (i) {
+            gline(x0 + i - 1, pr, x0 + i, r, C_MUTED);
+            gline(x0 + i - 1, pl, x0 + i, l, pic_ink(on));
+        }
+        pl = l;
+        pr = r;
+    }
+}
+
+/* the knobs in a shorter row under the pictures */
+static void knob_row(const cell_t *c)
+{
+    int i;
+    for (i = 0; i < 8; i++) {
+        int x = 1 + i * 30, w = 28, act = i == APP.last_knob;
+        if (!c[i].label)
+            continue;
+        if (act) {
+            gfx_fill(x, ROW_Y, w, 90, C_SEL);
+            gfx_frame(x, ROW_Y, w, 90, 1, C_ACC);
+        }
+        {
+            char v[12];
+            int k;
+            for (k = 0; k < 11 && c[i].value[k]; k++)
+                v[k] = c[i].value[k];
+            v[k] = 0;
+            fit_text(v, w);
+            gfx_text_c(x + w / 2, ROW_Y + 2, &FONT_S, v, act ? C_ACC : C_SOFT);
+        }
+        if (c[i].frac >= 0) {
+            int bh = 44, fh = bh * lp_clamp(c[i].frac, 0, 256) / 256;
+            gfx_fill(x + 9, ROW_Y + 21, 10, bh, C_LANE);
+            gfx_fill(x + 9, ROW_Y + 21 + bh - fh, 10, fh, act ? C_ACC : RGB(138, 138, 144));
+        }
+        gfx_text_c(x + w / 2, ROW_Y + 70, &FONT_S, c[i].label, act ? C_ACC : C_INK);
+    }
+}
+
+/* the pictures of the page n of the track's engine; 0 if it has none (a kit, a MIDI channel) */
+static int sound_pictures(int t, int n)
+{
+    int e = synth_engine(t), k = APP.last_knob & 7;
+#define P(id) synth_param(t, id)
+    if (e == ENG_VA) {
+        if (n == 0) {
+            pic_filter(PIC_X0, P(VA_FTYPE), P(VA_CUT), P(VA_RES), P(VA_FENV) - 64, k < 4);
+            pic_adsr(PIC_X1, "AMP", P(VA_ATK), P(VA_DEC), P(VA_SUS), P(VA_REL), k >= 4, k - 4);
+        } else if (n == 1) {
+            static const char *const W[VW_COUNT] = {"SAW", "SQR", "TRI", "SIN"};
+            char r[12];
+            int tune = P(VA_TUNE) - 24, cyc = tune >= 12 ? 4 : tune >= 7 ? 3 : tune <= -12 ? 1 : 2;
+            pic_wave(PIC_X0, "OSC 1", W[P(VA_W1) & 3], P(VA_W1), P(VA_PW), 2, 127, 0, k == 0 || k == 5 || k == 6);
+            r[0] = 0;
+            if (P(VA_SYNC))
+                scat(r, "SYNC ");
+            scat(r, W[P(VA_W2) & 3]);
+            pic_wave(PIC_X1, "OSC 2", r, P(VA_W2), P(VA_PW), cyc, P(VA_MIX), 0, !(k == 0 || k == 5 || k == 6));
+        } else if (n == 2) {
+            pic_filter(PIC_X0, P(VA_FTYPE), P(VA_CUT), P(VA_RES), P(VA_FENV) - 64, k < 4);
+            pic_adsr(PIC_X1, "FILTER ENV", P(VA_FA), P(VA_FD), P(VA_FS), P(VA_FR), k >= 4, k - 4);
+        } else {
+            static const char *const D[VD_COUNT] = {"PITCH", "OSC 2", "FILTER", "PW", "AMP"};
+            pic_wave(PIC_X0, "LFO", D[lp_clamp(P(VA_LDEST), 0, VD_COUNT - 1)], P(VA_LSHAPE), 64,
+                     1 + P(VA_LRATE) * 7 / 127, lp_clamp(20 + P(VA_LDEPTH), 0, 127), 1, k < 4);
+            pic_voices(PIC_X1, P(VA_UNISON) & 3, P(VA_SPREAD), P(VA_MODE), P(VA_VOL), k >= 4);
+        }
+        return 1;
+    }
+    if (e == ENG_KEYS) {
+        if (n == 0) {
+            pic_algo(PIC_X0, t, k < 2 || k == 7);
+            pic_dxenv(PIC_X1, t, k >= 4 && k < 7);
+        } else {
+            pic_trem(PIC_X0, P(KY_TRATE), P(KY_TDEPTH), k < 2);
+            pic_filter(PIC_X1, VF_LP12, P(KY_CUT), P(KY_RES), P(KY_FENV) - 64, k >= 2 && k < 5);
+        }
+        return 1;
+    }
+#undef P
+    return 0;
+}
+
 static void sound_page(void)
 {
     int t = APP.sel, n = APP.page == PG_SOUND ? APP.sound_page : 0, np = synth_npages(t), i;
@@ -456,7 +880,7 @@ static void sound_page(void)
     if (synth_engine(t) == ENG_DRUMS)
         scat(title, n == 0 ? synth_drum_name(t, synth_edit_slot(t)) : synth_preset_name(ENG_DRUMS, synth_preset(t)));
     else
-        scat(title, synth_preset_name(synth_engine(t), synth_preset(t)));
+        scat(title, sound_name(t));
     right[0] = 0;
     scat(right, pg->title);
     scat(right, " ");
@@ -475,6 +899,14 @@ static void sound_page(void)
             scat(nl, synth_page(t, (n + np - 1) % np)->title);
             scat(nr, synth_page(t, (n + 1) % np)->title);
             scat(nr, " >");
+        }
+        if (synth_engine(t) == ENG_VA || synth_engine(t) == ENG_KEYS) {   /* the pictures (5 Dec) */
+            header_bar(title, right);
+            sound_pictures(t, n);
+            gfx_text(6, PIC_Y + PIC_H + 4, &FONT_S, big->name, C_SOFT);
+            gfx_text_r(234, PIC_Y + PIC_H + 1, &FONT_M, bv, C_ACC);
+            knob_row(c);
+            return;
         }
         knob_page(title, right, c, big->name, bv, big->max ? (synth_param(t, big->id) - big->min) * 256 / (big->max - big->min) : 0,
                   np > 1 ? nl : 0, np > 1 ? nr : 0, np, n);
@@ -710,35 +1142,147 @@ static void global_page(void)
     }
 }
 
+/* the PATCH page (5 Dec): a list, INIT first, the factory sounds, then the user bank's under USER; knob 1 or < > move
+ * through it, knob 2 the engine. A MIDI channel keeps the knob page */
 static void patch_page(void)
 {
-    int t = APP.sel, e = synth_engine(t), i;
-    cell_t c[8];
+    int t = APP.sel, e = synth_engine(t), i, m, at, first, row;
+    int16_t L[64];
     char title[24], num[8];
-    for (i = 0; i < 8; i++) {
-        c[i].label = 0;
-        c[i].value[0] = 0;
-        c[i].frac = -1;
-    }
-    c[0].label = e == ENG_EXT ? "CH" : "PRST";
-    fmt_int(c[0].value, synth_preset(t) + 1);
-    c[0].frac = synth_npresets(e) > 1 ? synth_preset(t) * 256 / (synth_npresets(e) - 1) : 0;
-    c[1].label = "ENG";
-    scat(c[1].value, synth_engine_name(e));
     title[0] = 0;
     fmt_int(num, t + 1);
     scat(title, num);
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - PATCH");
-    if (APP.last_knob == 1) {                    /* the engine, by its full name */
-        static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL"};
-        knob_page(title, synth_engine_name(e), c, e == ENG_EXT ? "ENGINE: MIDI OUT ONLY" : "ENGINE", full[e], -1,
-                  0, 0, 0, 0);
-    } else {
-        knob_page(title, synth_engine_name(e), c, e == ENG_EXT ? "MIDI CHANNEL" : "PRESET",
-                  synth_preset_name(e, synth_preset(t)), c[0].frac, "< PREV", "NEXT >", 0, 0);
+    if (e == ENG_EXT) {
+        cell_t c[8];
+        for (i = 0; i < 8; i++) {
+            c[i].label = 0;
+            c[i].value[0] = 0;
+            c[i].frac = -1;
+        }
+        c[0].label = "CH";
+        fmt_int(c[0].value, synth_preset(t) + 1);
+        c[0].frac = synth_preset(t) * 256 / 15;
+        c[1].label = "ENG";
+        scat(c[1].value, synth_engine_name(e));
+        knob_page(title, synth_engine_name(e), c, APP.last_knob == 1 ? "ENGINE: MIDI OUT ONLY" : "MIDI CHANNEL",
+                  APP.last_knob == 1 ? "EXTERNAL" : synth_preset_name(e, synth_preset(t)), -1, "< PREV", "NEXT >", 0, 0);
+        return;
     }
+    header_bar(title, e == ENG_KEYS ? "DX7" : synth_engine_name(e));
+    m = app_patch_list(t, L, &at);
+    {   /* the rows as shown: a USER line before the first user patch */
+        int16_t D[66];
+        int nd = 0, cur = 0, user_at = -1;
+        for (i = 0; i < m; i++) {
+            if (L[i] < 0 && user_at < 0) {
+                user_at = nd;
+                D[nd++] = (int16_t)-1000;
+            }
+            if (i == at)
+                cur = nd;
+            D[nd++] = L[i];
+        }
+        first = lp_clamp(cur - 4, 0, nd > 9 ? nd - 9 : 0);
+        for (row = 0; row < 9 && first + row < nd; row++) {
+            int v = D[first + row], y = 24 + row * 21, sel = first + row == cur;
+            if (v == -1000) {                    /* the USER line */
+                gfx_text(10, y + 3, &FONT_S, "USER", C_ACC);
+                gfx_fill(42, y + 11, 170, 1, RGB(58, 58, 62));
+                continue;
+            }
+            if (sel) {
+                gfx_fill(3, y, SCR_W - 6, 20, C_SEL);
+                gfx_frame(3, y, SCR_W - 6, 20, 1, C_ACC);
+            }
+            if (v >= 0 && v == synth_init_preset(e)) {
+                gfx_text(10, y + 2, &FONT_S, "INIT", sel ? C_ACC : C_INK);
+                gfx_text_r(230, y + 2, &FONT_S, e == ENG_KEYS ? "A SINE TO BUILD ON" : "A SAW TO BUILD ON", C_MUTED);
+            } else if (v >= 0) {
+                gfx_text(10, y + 2, &FONT_S, synth_preset_name(e, v), sel ? C_ACC : C_INK);
+                fmt_int(num, v + 1);
+                gfx_text_r(230, y + 2, &FONT_S, num, C_MUTED);
+            } else {
+                char nm[UP_NAME + 1], u[4] = "U";
+                int k, s = -1 - v;
+                for (k = 0; k < UP_NAME; k++)
+                    nm[k] = UPATCH[s].name[k];
+                nm[UP_NAME] = 0;
+                gfx_text(10, y + 2, &FONT_S, nm, sel ? C_ACC : C_INK);
+                u[1] = (char)('0' + (s + 1) / 10);
+                u[2] = (char)('0' + (s + 1) % 10);
+                u[3] = 0;
+                gfx_text_r(230, y + 2, &FONT_S, u, C_ACC_DIM);
+            }
+        }
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_text(6, FOOT_Y + 2, &FONT_S, "K1 BROWSE  K2 ENGINE", C_MUTED);
+    if (e == ENG_VA || e == ENG_KEYS)
+        gfx_text_r(234, FOOT_Y + 2, &FONT_S, "SHIFT+PATCH SAVE", C_MUTED);
+}
+
+/* SAVE AS (SHIFT + PATCH, 5 Dec): a letter a knob, < > the user slot, PATCH saves, PARA goes back */
+static void saveas_page(void)
+{
+    static const char CH[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+    int t = APP.sel, e = synth_engine(t), s = APP.sa_slot % UP_N, k = APP.last_knob & 7, i, ci, n = (int)sizeof CH - 1;
+    char r[12] = "USER ", line[40];
+    r[5] = (char)('0' + (s + 1) / 10);
+    r[6] = (char)('0' + (s + 1) % 10);
+    r[7] = 0;
+    header_bar("SAVE AS", r);
+    line[0] = 0;
+    scat(line, e == ENG_KEYS ? "DX7 - FROM " : "VA - FROM ");
+    scat(line, synth_preset_name(e, synth_preset(t)));
+    gfx_text(8, 24, &FONT_S, line, C_SOFT);
+    for (i = 0; i < UP_NAME; i++) {              /* the eight letters, a knob each */
+        int x = 1 + i * 30, act = i == k;
+        char c[2] = {APP.sa_name[i], 0}, kn[2] = {(char)('1' + i), 0};
+        gfx_fill(x, 46, 28, 50, act ? C_SEL : RGB(23, 23, 26));
+        gfx_frame(x, 46, 28, 50, 1, act ? C_ACC : C_LANE);
+        if (c[0] == ' ')
+            gfx_fill(x + 9, 84, 10, 2, C_DIM);
+        else
+            gfx_text_c(x + 14, 52, &FONT_L, c, act ? C_ACC : C_INK);
+        gfx_text_c(x + 14, 100, &FONT_S, kn, act ? C_ACC : C_MUTED);
+    }
+    for (ci = 0; ci < n && CH[ci] != APP.sa_name[k]; ci++)   /* the letters around the one in hand */
+        ;
+    gfx_round(3, 124, SCR_W - 6, 30, 4, RGB(23, 23, 26));
+    for (i = -4; i <= 4; i++) {
+        char c[2] = {CH[((ci + i) % n + n) % n], 0};
+        int cx = SCR_W / 2 + i * 24;
+        if (!i) {
+            gfx_round(cx - 11, 127, 22, 24, 3, C_ACC);
+            if (c[0] == ' ')
+                gfx_fill(cx - 5, 145, 10, 2, C_ACC_INK);
+            else
+                gfx_text_c(cx, 129, &FONT_M, c, C_ACC_INK);
+        } else if (c[0] == ' ') {
+            gfx_fill(cx - 4, 145, 8, 2, C_DIM);
+        } else {
+            gfx_text_c(cx, 129, &FONT_M, c, i > -3 && i < 3 ? C_SOFT : C_DIM);
+        }
+    }
+    line[0] = 0;
+    if (UPATCH[s].used) {
+        char nm[UP_NAME + 1];
+        for (i = 0; i < UP_NAME; i++)
+            nm[i] = UPATCH[s].name[i];
+        nm[UP_NAME] = 0;
+        scat(line, "REPLACES ");
+        scat(line, nm);
+        gfx_text(8, 162, &FONT_S, line, C_REC_SOFT);
+    } else {
+        gfx_text(8, 162, &FONT_S, "AN EMPTY SLOT", C_SOFT);
+    }
+    gfx_text(8, 180, &FONT_S, "KNOB 1-8: THE LETTERS", C_MUTED);
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_text(6, FOOT_Y + 2, &FONT_S, "< > SLOT", C_MUTED);
+    gfx_text_r(234, FOOT_Y + 2, &FONT_S, "PATCH SAVE  PARA BACK", C_MUTED);
 }
 
 static void fx_page(void)
@@ -1016,6 +1560,7 @@ void ui_draw(void)
     case PG_LOOP: loop_page(); break;
     case PG_GLOBAL: global_page(); break;
     case PG_PATCH: patch_page(); break;
+    case PG_SAVEAS: saveas_page(); break;
     case PG_FX: fx_page(); break;
     case PG_ARP: arp_page(); break;
     case PG_SESSION: session_page(); break;

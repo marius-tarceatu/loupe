@@ -274,3 +274,46 @@ static void keys_load_preset(int p, int pr)
         trk[p].p[k] = KEYS_PRESETS[pr].knob[k];
     keys_of(p)->ok = 0;                          /* the new patch on the next block */
 }
+
+/* ------------------------------------------------------- the SOUND page's view --- */
+/* the patch's algorithm as a graph (the DX page's picture, 5 Dec): for operator i (0 = OP1) mod[i] holds the
+ * operators that modulate it (bit j: OP j+1); car the carriers (bit i); fbop the operator fed back on (-1: none) */
+void synth_keys_graph(int alg, uint8_t mod[6], uint8_t *car, int *fbop)
+{
+    const uint8_t *a = FM6_ALG[alg & 31];
+    uint8_t bus[3] = {0, 0, 0};
+    int k;
+    for (k = 0; k < 6; k++)
+        mod[k] = 0;
+    *car = 0;
+    *fbop = -1;
+    for (k = 0; k < 6; k++) {                    /* the table's order: OP6 first */
+        uint32_t f = a[k], in = (f >> 4) & 3u, out = f & 3u;
+        int op = 5 - k;
+        if (in)
+            mod[op] |= bus[in];
+        if (f & FM6_FBIN)
+            *fbop = op;
+        if (!out)
+            *car |= (uint8_t)(1u << op);
+        else
+            bus[out] = (uint8_t)((f & FM6_OADD ? bus[out] : 0u) | (1u << op));
+    }
+}
+
+/* what the track's DX7 patch is now (its macros applied, else the preset's): its algorithm (0..31), each operator's
+ * output level (0..99, OP1 first) and OP1's envelope (R1..R4, L1..L4). 0: the track is not the keys */
+int synth_keys_view(int p, int *alg, uint8_t ol[6], uint8_t eg[8])
+{
+    const uint8_t *pp;
+    int k;
+    if (part[p].eng != ENG_KEYS)
+        return 0;
+    pp = keys_of(p)->ok ? keys_of(p)->p : KEYS_PRESETS[part[p].preset % KEYS_NPRESET].patch;
+    *alg = pp[134] & 31;
+    for (k = 0; k < 6; k++)
+        ol[k] = pp[(5 - k) * 21 + 16];
+    for (k = 0; k < 8; k++)
+        eg[k] = pp[5 * 21 + k];
+    return 1;
+}

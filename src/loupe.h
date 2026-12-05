@@ -26,6 +26,7 @@
 #define LP_BPM_MAX 300
 #define LP_SLOTS 8               /* session save slots */
 #define LP_SETTINGS_SLOT 8       /* the platform's slot for the device settings */
+#define LP_PATCH_SLOT 9          /* the platform's slot for the user patch bank (one 4 KiB sector, 5 Dec) */
 
 enum { LP_PORT_USB, LP_PORT_TRS, LP_PORT_BT };   /* MIDI ports */
 

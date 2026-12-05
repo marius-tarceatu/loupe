@@ -57,6 +57,7 @@ static volatile uint8_t prof_clear;
 /* ------------------------------------------------------------------ parts --- */
 typedef struct {
     uint8_t eng, preset, level, mute_live;
+    uint8_t user;                /* 1 + the user patch (UP_N slots, session.h) the sound was loaded from; 0: a preset */
     int32_t bend16;              /* pitch bend, 1/16 semitone */
     int32_t press;               /* channel pressure 0..127: opens the VA's filter */
     int32_t mod;                 /* mod wheel 0..127: more of the VA's LFO */
@@ -180,6 +181,25 @@ const char *synth_preset_name(int eng, int pr)
 }
 int synth_engine(int p) { return part[p].eng; }
 int synth_preset(int p) { return part[p].preset; }
+int synth_user(int p) { return part[p].user; }
+void synth_set_user(int p, int u) { part[p].user = (uint8_t)u; }
+int synth_nparams(int eng) { return eng == ENG_VA ? VA_COUNT : eng == ENG_KEYS ? KY_COUNT : 0; }
+
+/* INIT (5 Dec): the last preset of the VA's and the DX7 keys' tables (the sessions' preset numbers unchanged), listed
+ * first on the PATCH page; -1 for a kit or a MIDI channel */
+int synth_init_preset(int eng) { return eng == ENG_VA || eng == ENG_KEYS ? synth_npresets(eng) - 1 : -1; }
+
+/* a user patch (OP_UPATCH: audio context): its engine, the preset it was built on, then its parameters as saved */
+void synth_load_user(int p, int eng, int base, const uint8_t *prm, int slot)
+{
+    int k, n = synth_nparams(eng);
+    if (part[p].eng != eng)
+        synth_set_engine(p, eng);
+    synth_load_preset(p, base);
+    for (k = 0; k < n; k++)
+        synth_set_param(p, k, prm[k]);
+    part[p].user = (uint8_t)(slot + 1);
+}
 int synth_send(int p, int which)
 {
     return which && part[p].eng == ENG_DRUMS ? trk[p].p[SP_E6] : part[p].send[which & 1];
@@ -271,6 +291,7 @@ void synth_load_preset(int p, int pr)
     if (pt->eng == ENG_EXT)
         ext_off(p);
     pt->preset = (uint8_t)pr;
+    pt->user = 0;
     lp_memset(t->p, 0, sizeof t->p);
     if (pt->eng == ENG_VA) {                         /* (VA and KEYS start at half their presets' volume: they sat
                                                       * ~6 dB over the drums on the keyboard, 2 Dec; the balance

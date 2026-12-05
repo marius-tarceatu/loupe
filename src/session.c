@@ -10,7 +10,7 @@
  *                met_level, master, clock_src, 0
  *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, 0 x 8
  *   a track (12 + 32 + 129 [+ 16] + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing,
- *                replace, len (2), 0; its 32 parameters; the drum sound edited and the 16 x 8 drum sound
+ *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
  *                0 x 7; the events, each tick (2), kind, d1, d2
  *   the FNV-1a hash of everything before it (4)
@@ -159,7 +159,7 @@ int session_save(int slot)
         w_u8(t->swing);
         w_u8(t->replace);
         w_u16(loop ? t->len : 0);
-        w_u8(0);
+        w_u8(synth_user(i));                     /* (5 Dec: the user patch it came from, 1 + its slot; was 0) */
         for (k = 0; k < SP_COUNT; k++)
             w_u8(synth_param(i, k));
         w_u8(synth_edit_slot(i));
@@ -265,6 +265,7 @@ static int parse(int slot, int apply)
             synth_load_preset(i, th[1]);
             for (k = 0; k < SP_COUNT; k++)
                 synth_set_param(i, k, prm[k]);
+            synth_set_user(i, th[11] <= UP_N ? th[11] : 0);   /* (its name from the bank as it is now) */
             if (th[0] == ENG_DRUMS) {
                 for (k = 0; k < 16 * 8; k++)
                     synth_set_param(i, SP_SLOT0 + k, dr[1 + k]);
@@ -336,6 +337,77 @@ void session_info(int slot, slot_info_t *out)
         out->bpm10 = (uint16_t)(h[7] | h[8] << 8);
     }
     loupe_store_close(0);
+}
+
+/* ------------------------------------------------------- the user patch bank --- */
+/* "LUPB", version 1, UP_N, 0; a patch (44): used, engine, base preset, 0, the name (8, spaces after), its 32
+ * parameters; the FNV-1a hash of everything before it (4) */
+upatch_t UPATCH[UP_N];
+
+int upatch_load(void)
+{
+    uint8_t h[8], r[44], x[4];
+    int i, k, ok;
+    lp_memset(UPATCH, 0, sizeof UPATCH);
+    if (!loupe_store_open(LP_PATCH_SLOT, 0))
+        return 0;
+    s_begin();
+    ok = r_get(h, 8) && h[0] == 'L' && h[1] == 'U' && h[2] == 'P' && h[3] == 'B' && h[4] == 1 && h[5] == UP_N;
+    for (i = 0; ok && i < UP_N; i++) {
+        upatch_t *u = &UPATCH[i];
+        if (!r_get(r, 44)) {
+            ok = 0;
+            break;
+        }
+        u->used = (uint8_t)(r[0] && (r[1] == ENG_VA || r[1] == ENG_KEYS));
+        u->eng = r[1];
+        u->base = r[2];
+        for (k = 0; k < UP_NAME; k++)
+            u->name[k] = (char)(r[4 + k] >= ' ' && r[4 + k] < 127 ? r[4 + k] : ' ');
+        u->name[UP_NAME] = 0;
+        for (k = 0; k < UP_NPARAM; k++)
+            u->p[k] = (uint8_t)(r[12 + k] & 127);
+    }
+    if (ok) {
+        uint32_t want = shash;
+        ok = r_raw(x, 4) && (x[0] | x[1] << 8 | x[2] << 16 | (uint32_t)x[3] << 24) == want;
+    }
+    loupe_store_close(0);
+    if (!ok)
+        lp_memset(UPATCH, 0, sizeof UPATCH);
+    return ok;
+}
+
+int upatch_save(void)
+{
+    uint8_t h[8] = {'L', 'U', 'P', 'B', 1, UP_N, 0, 0}, r[44], x[4];
+    int i, k;
+    if (!loupe_store_open(LP_PATCH_SLOT, 1))
+        return 0;
+    s_begin();
+    w_put(h, 8);
+    for (i = 0; i < UP_N; i++) {
+        const upatch_t *u = &UPATCH[i];
+        lp_memset(r, 0, sizeof r);
+        if (u->used) {
+            r[0] = 1;
+            r[1] = u->eng;
+            r[2] = u->base;
+            for (k = 0; k < UP_NAME; k++)
+                r[4 + k] = (uint8_t)(u->name[k] ? u->name[k] : ' ');
+            for (k = 0; k < UP_NPARAM; k++)
+                r[12 + k] = u->p[k];
+        }
+        w_put(r, 44);
+    }
+    x[0] = (uint8_t)shash;
+    x[1] = (uint8_t)(shash >> 8);
+    x[2] = (uint8_t)(shash >> 16);
+    x[3] = (uint8_t)(shash >> 24);
+    w_raw(x, 4);
+    w_flush();
+    loupe_store_close(s_ok);
+    return s_ok;
 }
 
 /* ---------------------------------------------------------- device settings --- */

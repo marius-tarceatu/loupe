@@ -16,6 +16,21 @@ int session_load(int slot);                     /* 1 loaded; 0: unreadable, noth
 void session_info(int slot, slot_info_t *out);  /* reads the slot's header */
 int session_erase(int slot);
 
+/* the user patch bank (the slot LP_PATCH_SLOT, 5 Dec): sounds of the VA or the DX7 keys built on the keyboard, kept
+ * across sessions. Each: its engine, the preset it was built on (the DX7's patch under its macros), an 8-letter name and
+ * its parameters. UPATCH is the bank as loaded; upatch_save writes it whole */
+#define UP_N 32
+#define UP_NAME 8
+#define UP_NPARAM 32
+typedef struct {
+    uint8_t used, eng, base;
+    char name[UP_NAME + 1];
+    uint8_t p[UP_NPARAM];
+} upatch_t;
+extern upatch_t UPATCH[UP_N];
+int upatch_load(void);                          /* 1: read (an empty bank: 0, UPATCH all unused) */
+int upatch_save(void);                          /* 1 written */
+
 /* the device's own settings (not a session's): the slot LP_SETTINGS_SLOT */
 typedef struct {
     uint8_t theme, met_auto, clock_src;   /* (met_auto: unused since 4 Dec, written 0) */

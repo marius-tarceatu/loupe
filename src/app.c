@@ -106,7 +106,8 @@ static void cat(char *d, const char *s, int max)
 enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
-    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY
+    OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY,
+    OP_UPATCH
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -197,6 +198,12 @@ static void run(const cmd_t *c)
             looper_set_transpose(t, 0);          /* a drum loop's notes are its sounds */
         break;
     case OP_PRESET: synth_load_preset(t, c->b); break;
+    case OP_UPATCH: {                            /* a user patch (b: its slot), from the bank as loaded */
+        const upatch_t *u = &UPATCH[c->b % UP_N];
+        if (u->used)
+            synth_load_user(t, u->eng, u->base, u->p, c->b % UP_N);
+        break;
+    }
     case OP_MET: LP.met_on = c->a; break;   /* (only CHORD switches it on; recording leaves it as it is) */
     case OP_CLOSEQ: LP.close_q = c->a; break;
     case OP_COUNTIN: LP.countin = c->a; break;
@@ -508,6 +515,7 @@ void loupe_init(void)
                 synth_set_fx(FXG_MASTER, st.master);
         }
     }
+    upatch_load();                               /* the user patch bank (none yet: all empty) */
     APP.dirty = 1;
     APP.sel = 0;
     APP.sess_pending = APP.load_slot = APP.cur_slot = -1;
@@ -802,6 +810,141 @@ static void transpose(int t, int d)
 
 static void settings_changed(void) { APP.settings_at = APP.now | 1u; }
 
+/* ------------------------------------------------------------ the PATCH page --- */
+/* its list for the track's engine (5 Dec): INIT first, the factory presets, then the user bank's of that engine (VA,
+ * DX7 keys); a kit or a MIDI channel: its presets in order. An entry >= 0 is a preset, -1 - s the user slot s */
+#define PATCH_MAXLIST 64
+static int patch_list(int t, int16_t *L)
+{
+    int e = synth_engine(t), n = synth_npresets(e), ini = synth_init_preset(e), m = 0, i;
+    if (ini >= 0)
+        L[m++] = (int16_t)ini;
+    for (i = 0; i < n && m < PATCH_MAXLIST; i++)
+        if (i != ini)
+            L[m++] = (int16_t)i;
+    if (ini >= 0)
+        for (i = 0; i < UP_N && m < PATCH_MAXLIST; i++)
+            if (UPATCH[i].used && UPATCH[i].eng == e)
+                L[m++] = (int16_t)(-1 - i);
+    return m;
+}
+
+static int patch_at(int t, const int16_t *L, int m)   /* where the track's sound is in it (0 if not there) */
+{
+    int u = synth_user(t), i;
+    for (i = 0; i < m; i++)
+        if (u ? L[i] == -u : L[i] == synth_preset(t))
+            return i;
+    return 0;
+}
+
+int app_patch_list(int t, int16_t *L, int *at)   /* (ui.c) */
+{
+    int m = patch_list(t, L);
+    *at = patch_at(t, L, m);
+    return m;
+}
+
+static void patch_step(int t, int d, int wrap)
+{
+    int16_t L[PATCH_MAXLIST];
+    int m = patch_list(t, L), at = patch_at(t, L, m), v;
+    at = wrap ? (at + m + d % m) % m : lp_clamp(at + d, 0, m - 1);
+    v = L[at];
+    if (v >= 0)
+        push(OP_PRESET, t, v, 0);
+    else
+        push(OP_UPATCH, t, -1 - v, 0);
+}
+
+/* SAVE AS (SHIFT + PATCH): the track's sound into a user slot. It opens on the slot the sound came from, else the first
+ * empty one; the name is that slot's, else the preset's (INIT: NEW and the slot's number) */
+static const char SA_CHARS[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+
+static void sa_name_from(const char *src)
+{
+    int k;
+    for (k = 0; k < UP_NAME; k++) {
+        char c = src && *src ? *src++ : ' ';
+        if (c >= 'a' && c <= 'z')
+            c = (char)(c - 32);
+        APP.sa_name[k] = c;
+    }
+    APP.sa_name[UP_NAME] = 0;
+}
+
+static void saveas_open(int t)
+{
+    int e = synth_engine(t), u = synth_user(t), s;
+    if (!synth_nparams(e)) {
+        toast("SAVE: VA AND DX7 SOUNDS");
+        return;
+    }
+    if (u && UPATCH[u - 1].used && UPATCH[u - 1].eng == e) {
+        s = u - 1;
+        sa_name_from(UPATCH[s].name);
+    } else {
+        for (s = 0; s < UP_N && UPATCH[s].used; s++)
+            ;
+        if (s == UP_N)
+            s = 0;
+        if (synth_preset(t) == synth_init_preset(e)) {
+            char b[UP_NAME + 1] = "NEW ";
+            b[4] = (char)('0' + (s + 1) / 10);
+            b[5] = (char)('0' + (s + 1) % 10);
+            b[6] = 0;
+            sa_name_from(b);
+        } else {
+            sa_name_from(synth_preset_name(e, synth_preset(t)));
+        }
+    }
+    APP.sa_slot = (int8_t)s;
+    if (APP.page != PG_SAVEAS)
+        APP.sa_back = APP.page;
+    APP.page = PG_SAVEAS;
+    APP.last_knob = 0;
+    APP.dirty = 1;
+}
+
+static void saveas_letter(int k, int d)
+{
+    int n = (int)sizeof SA_CHARS - 1, i;
+    for (i = 0; i < n && SA_CHARS[i] != APP.sa_name[k]; i++)
+        ;
+    if (i == n)
+        i = 0;
+    APP.sa_name[k] = SA_CHARS[((i + d) % n + n) % n];
+}
+
+static void saveas_commit(int t)
+{
+    upatch_t *u = &UPATCH[APP.sa_slot % UP_N];
+    int e = synth_engine(t), k, n = synth_nparams(e);
+    char b[24] = "SAVED: USER ";
+    if (!n)
+        return;
+    u->used = 1;
+    u->eng = (uint8_t)e;
+    u->base = (uint8_t)synth_preset(t);
+    for (k = 0; k < UP_NAME; k++)
+        u->name[k] = APP.sa_name[k];
+    u->name[UP_NAME] = 0;
+    for (k = 0; k < UP_NPARAM; k++)
+        u->p[k] = (uint8_t)(k < n ? synth_param(t, k) & 127 : 0);
+    if (upatch_save()) {
+        synth_set_user(t, APP.sa_slot + 1);
+        b[12] = (char)('0' + (APP.sa_slot + 1) / 10);
+        b[13] = (char)('0' + (APP.sa_slot + 1) % 10);
+        b[14] = 0;
+        toast(b);
+    } else {
+        upatch_load();                           /* the bank as it is on the flash again */
+        toast("COULD NOT SAVE");
+    }
+    APP.page = PG_PATCH;
+    APP.dirty = 1;
+}
+
 static void toggle_page(int pg)
 {
     APP.page = (uint8_t)(APP.page == pg ? PG_MAIN : pg);
@@ -881,7 +1024,10 @@ void loupe_button(int id, int down)
         }
         break;
     case BTN_PARA:
-        if (s) {
+        if (APP.page == PG_SAVEAS && !s) {       /* SAVE AS: cancel */
+            APP.page = APP.sa_back;
+            APP.dirty = 1;
+        } else if (s) {
             copy_start();
         } else if (APP.page != PG_SOUND) {
             APP.page = PG_SOUND;
@@ -893,15 +1039,12 @@ void loupe_button(int id, int down)
         APP.dirty = 1;
         break;
     case BTN_PATCH:
-        if (s) {
-            int e = (synth_engine(t) + 1) % ENG_COUNT;
-            char b[20] = "ENGINE: ";
-            push(OP_ENGINE, t, e, 0);
-            cat(b, synth_engine_name(e), sizeof b);
-            toast(b);
-        } else {
+        if (s)                                   /* SAVE AS (the engine: knob 2 on the PATCH page, 5 Dec) */
+            saveas_open(t);
+        else if (APP.page == PG_SAVEAS)
+            saveas_commit(t);
+        else
             toggle_page(PG_PATCH);
-        }
         break;
     case BTN_FX:
         if (s) {
@@ -966,8 +1109,9 @@ void loupe_button(int id, int down)
             int n = synth_npages(t);
             APP.sound_page = (uint8_t)((APP.sound_page + n + d) % n);
         } else if (APP.page == PG_PATCH) {
-            int n = synth_npresets(synth_engine(t));
-            push(OP_PRESET, t, (synth_preset(t) + n + d) % n, 0);
+            patch_step(t, d, 1);
+        } else if (APP.page == PG_SAVEAS) {      /* the user slot */
+            APP.sa_slot = (int8_t)((APP.sa_slot + UP_N + d) % UP_N);
         } else {
             select_track((APP.sel + LP_NTRK + d) % LP_NTRK);
         }
@@ -1198,11 +1342,20 @@ void loupe_encoder(int k, int delta)
         break;
     case PG_PATCH:
         if (k == 0) {
-            int n = synth_npresets(synth_engine(t));
-            push(OP_PRESET, t, lp_clamp(synth_preset(t) + delta, 0, n - 1), 0);
+            patch_step(t, delta, 0);
         } else if (k == 1) {
-            push(OP_ENGINE, t, lp_clamp(synth_engine(t) + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1), 0);
+            static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL"};
+            int e = lp_clamp(synth_engine(t) + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1);
+            char b[24] = "ENGINE: ";
+            if (e != synth_engine(t)) {
+                push(OP_ENGINE, t, e, 0);
+                cat(b, full[e], sizeof b);
+                toast(b);
+            }
         }
+        break;
+    case PG_SAVEAS:                              /* a letter a knob */
+        saveas_letter(k, delta);                 /* (a step a detent's worth, no speed-up: letters are few) */
         break;
     default:
         break;
@@ -1469,7 +1622,7 @@ int loupe_led(int b)
     case BTN_PARA: return APP.page == PG_SOUND;
     case BTN_SEQ: return APP.page == PG_LOOP;
     case BTN_GLOBE: return APP.page == PG_GLOBAL || APP.page == PG_SESSION;
-    case BTN_PATCH: return APP.page == PG_PATCH;
+    case BTN_PATCH: return APP.page == PG_PATCH || APP.page == PG_SAVEAS;
     case BTN_FX: return synth_fx(FXG_BYPASS) ? blink(800) : APP.page == PG_FX;
     case BTN_ARP: return ARP.s[APP.sel].on || APP.page == PG_ARP;
     case BTN_REPEAT: return ARP.rep_on;

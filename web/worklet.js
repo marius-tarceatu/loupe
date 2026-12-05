@@ -17,7 +17,7 @@ class LoupeProcessor extends AudioWorkletProcessor {
     const mem = () => new Uint8Array(this.ex.memory.buffer);
     const env = {
       loupe_store_open: (slot, write) => {
-        if (slot < 0 || slot > 8) return 0;   // 0..7 sessions, 8 the device settings
+        if (slot < 0 || slot > 9) return 0;   // 0..7 sessions, 8 the device settings, 9 the user patch bank
         this.io = { slot, write, pos: 0, chunks: [] };
         return write ? 1 : (this.slots[slot] && this.slots[slot].length ? 1 : 0);
       },

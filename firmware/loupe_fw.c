@@ -671,14 +671,16 @@ static void leds_poll(void)
 
 /* ------------------------------------------------------------------ storage --- */
 /* Loupe's slots on the flash (loupe_api.h loupe_store_*): 32 KiB a session, sessions 0..2 in the stock VM after the
- * settings' sector, 3..7 in USRFLASH; the settings (slot 8) one sector. Written from its start, each sector erased
+ * settings' sector, 3..7 in USRFLASH; the settings (slot 8) one sector; the user patch bank (slot 9, 5 Dec) the sector
+ * after session 2 (FL_DATA had 20 KiB free there). Written from its start, each sector erased
  * as the write reaches it; read through IRQ-off windows (storage_hw.c) */
 #define SLOT_LEN 0x8000u
 static uint32_t slot_base(int s)
 {
-    return s == LP_SETTINGS_SLOT ? FL_DATA_LO : s < 3 ? FL_DATA_LO + 0x1000u + (uint32_t)s * SLOT_LEN
-                                                       : FL_SMP_LO + (uint32_t)(s - 3) * SLOT_LEN;
+    return s == LP_SETTINGS_SLOT ? FL_DATA_LO : s == LP_PATCH_SLOT ? FL_DATA_LO + 0x1000u + 3u * SLOT_LEN
+           : s < 3 ? FL_DATA_LO + 0x1000u + (uint32_t)s * SLOT_LEN : FL_SMP_LO + (uint32_t)(s - 3) * SLOT_LEN;
 }
+_Static_assert(FL_DATA_LO + 0x1000u + 3u * SLOT_LEN + 0x1000u <= FL_DATA_HI, "the user patch bank inside Loupe's data area");
 _Static_assert(FL_DATA_LO + 0x1000u + 3u * SLOT_LEN <= FL_DATA_HI, "sessions 0..2 inside Loupe's data area");
 _Static_assert(FL_SMP_LO + 5u * SLOT_LEN <= FL_SMP_HI, "sessions 3..7 inside USRFLASH");
 static struct {
@@ -690,13 +692,13 @@ static struct {
 int loupe_store_open(int slot, int write)
 {
     uint8_t m[4];
-    if (!flash_ok || slot < 0 || slot > LP_SETTINGS_SLOT)
+    if (!flash_ok || slot < 0 || slot > LP_PATCH_SLOT)
         return 0;
     sio.slot = (int8_t)slot;
     sio.write = (uint8_t)(write != 0);
     sio.ok = 1;
     sio.base = slot_base(slot);
-    sio.len = slot == LP_SETTINGS_SLOT ? 0x1000u : SLOT_LEN;
+    sio.len = slot == LP_SETTINGS_SLOT || slot == LP_PATCH_SLOT ? 0x1000u : SLOT_LEN;
     sio.pos = sio.erased = 0;
     if (write)
         return 1;

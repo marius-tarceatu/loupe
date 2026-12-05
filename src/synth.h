@@ -88,6 +88,13 @@ void synth_prof_take(synth_prof_t *out);
 void synth_prof_scan(uint32_t ticks);                 /* (the audio interrupt) the key scan's time inside a render */
 void synth_set_second_core(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int synth_cores(void);
+int synth_user(int p);                          /* 1 + the user patch the track's sound came from, 0: a preset */
+void synth_set_user(int p, int u);
+int synth_nparams(int eng);                     /* the parameters a user patch keeps: VA 32, DX7 keys 16, else 0 */
+int synth_init_preset(int eng);                 /* INIT's preset number (VA, DX7 keys), else -1 */
+void synth_load_user(int p, int eng, int base, const uint8_t *prm, int slot);   /* (audio context) */
+void synth_keys_graph(int alg, uint8_t mod[6], uint8_t *car, int *fbop);
+int synth_keys_view(int p, int *alg, uint8_t ol[6], uint8_t eg[8]);
 void synth_second_core_on(int on);            /* off: one core renders every part (the CPU page, knob 1) */                                /* 2 while the second core renders parts, else 1 */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */

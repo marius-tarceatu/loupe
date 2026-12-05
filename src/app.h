@@ -6,7 +6,8 @@
 #include "session.h"
 #include "synth.h"
 
-enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU };   /* PG_CPU: SHIFT + FADER BANK */
+enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU, PG_SAVEAS };   /* PG_CPU: SHIFT + FADER BANK;
+                                                                                        * PG_SAVEAS: SHIFT + PATCH */
 enum { SM_SAVE, SM_LOAD, SM_DELETE };           /* the sessions page's action */
 
 typedef struct {
@@ -36,6 +37,9 @@ typedef struct {
     uint8_t ntaps;
     uint8_t dirty;
     uint8_t sess_mode;           /* SM_*: what a top pad does on the sessions page */
+    int8_t sa_slot;              /* SAVE AS: the user slot (0..UP_N-1), */
+    uint8_t sa_back;             /* the page to go back to, */
+    char sa_name[UP_NAME + 1];   /* the name, a letter a knob */
     int8_t sess_pending;         /* the slot waiting for its second press (-1 none), until sess_until */
     uint32_t sess_until;
     int8_t load_slot;            /* the slot to load once the audio is held (-1 none) */
@@ -67,6 +71,7 @@ void ui_draw(void);              /* the whole scene, clipped to the current band
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
 void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */
 void fmt_int(char *out, int v);
-int app_has_trs_in(void);        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
+int app_has_trs_in(void);
+int app_patch_list(int t, int16_t *L, int *at);   /* the PATCH page's list (app.c), the track's place in it */        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
 
 #endif

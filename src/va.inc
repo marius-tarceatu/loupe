@@ -109,6 +109,10 @@ static const va_preset_t VA_PRESETS[] = {
                     1,  64, 40,  0, 26, 62, 55, 35,  92,  8, 0, 0, 1, 35, 0,  85}},
     {"CHORD STAB", { 66, 35, 90, 15,  0, 48,  0, 28,   0,  0, 31,  8, 55,  0,  0, 0,
                     0,  50, 40,  0,  0, 40,  0, 28,  93,  0, 0, 0, 0,  0, 0, 100}},
+    /* INIT (5 Dec): one plain saw, the filter open, an organ's envelope; nothing moving. Last in the table, so the
+     * sessions' preset numbers keep their sounds; the PATCH page lists it first (synth_init_preset) */
+    {"INIT",     { 127,  0, 64,  0,  0, 64, 127, 20,   0,  0, 24,  0,  0,  0,  0, 0,
+                    1,   0,  0,  0,  0, 64, 127, 20,  93,  0, 0, 0, 0,  0, 0, 100}},
 };
 enum { VA_NPRESET = (int)(sizeof VA_PRESETS / sizeof VA_PRESETS[0]) };
 enum { VP_FAT_BASS = 0, VP_SAW_LEAD = 5, VP_SOFT_PAD = 8, VP_STRINGS = 10, VP_SOFT_KEYS = 11, VP_PLUCK = 12 };

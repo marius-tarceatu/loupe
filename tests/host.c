@@ -244,11 +244,11 @@ static uint32_t fnv(const uint8_t *p, int n, uint32_t h)
 }
 
 /* the platform's storage, in memory: 8 slots */
-static uint8_t store_data[LP_SLOTS + 1][LP_NTRK * 6000 + 4096];   /* + the device settings */
-static int store_len[LP_SLOTS + 1], store_slot = -1, store_write, store_pos, store_fail;
+static uint8_t store_data[LP_SLOTS + 2][LP_NTRK * 6000 + 4096];   /* + the device settings, the user patch bank */
+static int store_len[LP_SLOTS + 2], store_slot = -1, store_write, store_pos, store_fail;
 int loupe_store_open(int slot, int write)
 {
-    if (slot < 0 || slot > LP_SETTINGS_SLOT)
+    if (slot < 0 || slot > LP_PATCH_SLOT)
         return 0;
     store_slot = slot;
     store_write = write;
@@ -2098,11 +2098,13 @@ int main(void)
 
         /* note repeat: track 8 as drums; a kick held for a beat: hit at once, then every 1/16 */
         loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        btn(BTN_PATCH);                          /* the engine: knob 2 on the PATCH page (SHIFT + PATCH: SAVE AS) */
         for (k = 0; k < 4 && synth_engine(7) != ENG_DRUMS; k++) {
-            shift_btn(BTN_PATCH);
+            turn(1, synth_engine(7) > ENG_DRUMS ? -1 : 1, 1);
             run_ms(20);
         }
-        CHECK(synth_engine(7) == ENG_DRUMS, "track 8 on drums (SHIFT + PATCH)");
+        btn(BTN_PATCH);
+        CHECK(synth_engine(7) == ENG_DRUMS, "track 8 on drums (PATCH, knob 2)");
         btn(BTN_REPEAT);
         run_ms(10);
         CHECK(ARP.rep_on && ARP.rep_rate == AR_16 && loupe_led(BTN_REPEAT), "NOTE REPEAT on (1/16)");
@@ -2376,6 +2378,122 @@ int main(void)
             APP.page = (uint8_t)pg;
         }
         shot("47_powerup_theme");
+    }
+
+    {   /* (5 Dec) the SOUND pages' pictures, INIT, the user patch bank: SAVE AS, the list, loading, a session keeps it */
+        int16_t L[64];
+        int at, m, k, init_va = synth_init_preset(ENG_VA), cut0;
+        char nm[UP_NAME + 1];
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);   /* track 5 (VA, SOFT PAD) */
+        run_ms(20);
+        if (APP.page != PG_MAIN) {
+            APP.page = PG_MAIN;
+            APP.dirty = 1;
+        }
+        btn(BTN_PARA);
+        run_ms(20);
+        CHECK(APP.page == PG_SOUND && synth_engine(4) == ENG_VA, "VA: the SOUND pages");
+        loupe_encoder(0, 1);
+        run_ms(30);
+        shot("51_va_main_pictures");
+        for (k = 1; k < 4; k++) {
+            static const char *const N[4] = {0, "52_va_osc_pictures", "53_va_filter_pictures", "54_va_lfo_pictures"};
+            btn(BTN_RIGHT);
+            loupe_encoder(k == 2 ? 5 : 1, 1);
+            run_ms(30);
+            shot(N[k]);
+        }
+        APP.page = PG_MAIN;
+        loupe_pad(3, 100, 1); loupe_pad(3, 100, 0);   /* track 4 (the DX7 keys) */
+        run_ms(20);
+        if (synth_engine(3) == ENG_KEYS) {
+            btn(BTN_PARA);
+            loupe_encoder(0, 1);
+            loupe_key(12, 100, 1);
+            run_ms(60);
+            loupe_key(12, 100, 0);
+            shot("55_dx_main_pictures");
+            btn(BTN_RIGHT);
+            loupe_encoder(1, 1);
+            run_ms(30);
+            shot("56_dx_mod_pictures");
+            APP.page = PG_MAIN;
+        }
+        CHECK(synth_engine(3) == ENG_KEYS, "track 4 is the DX7 keys");
+
+        /* INIT: first in the list; knob 1 all the way back loads it */
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        run_ms(10);
+        btn(BTN_PATCH);
+        for (k = 0; k < 20; k++) {
+            loupe_encoder(0, -1);
+            run_ms(5);                           /* (each step from the patch the last one loaded) */
+        }
+        run_ms(60);
+        CHECK(synth_preset(4) == init_va && synth_param(4, VA_CUT) == 127 && synth_param(4, VA_MIX) == 0,
+              "PATCH: knob 1 to the top loads INIT (one saw, the filter open)");
+        shot("57_patch_list_init");
+
+        /* build on it, then SAVE AS: the first empty slot, the letters by the knobs, PATCH saves */
+        APP.page = PG_SOUND;
+        APP.sound_page = 0;
+        synth_set_param(4, VA_CUT, 70);
+        synth_set_param(4, VA_RES, 90);
+        cut0 = synth_param(4, VA_CUT);
+        shift_btn(BTN_PATCH);
+        run_ms(10);
+        CHECK(APP.page == PG_SAVEAS && APP.sa_slot == 0, "SHIFT + PATCH: SAVE AS, the first empty slot");
+        CHECK(APP.sa_name[0] == 'N' && APP.sa_name[4] == '0' && APP.sa_name[5] == '1', "INIT's sound: named NEW 01");
+        loupe_encoder(0, 1);                     /* N -> O ... the first letter a step on */
+        loupe_encoder(7, 3);                     /* the eighth: a space, then A, B, C */
+        run_ms(20);
+        shot("58_save_as");
+        CHECK(APP.sa_name[0] == 'O' && APP.sa_name[7] == 'C', "SAVE AS: a knob turns its letter");
+        btn(BTN_PATCH);
+        run_ms(20);
+        CHECK(UPATCH[0].used && UPATCH[0].eng == ENG_VA && UPATCH[0].p[VA_CUT] == cut0 && UPATCH[0].p[VA_RES] == 90,
+              "PATCH: saved to USER 01, the sound as it is");
+        CHECK(synth_user(4) == 1 && APP.page == PG_PATCH && store_len[LP_PATCH_SLOT] > 0,
+              "the track's sound is USER 01 now; the bank written");
+        for (k = 0; k < UP_NAME; k++)
+            nm[k] = UPATCH[0].name[k];
+        nm[UP_NAME] = 0;
+        printf("   USER 01: \"%s\", toast %s\n", nm, APP.toast);
+
+        /* the bank read back, as at power-up */
+        lp_memset(UPATCH, 0, sizeof UPATCH);
+        CHECK(upatch_load() && UPATCH[0].used && UPATCH[0].p[VA_CUT] == cut0 && UPATCH[0].name[0] == 'O',
+              "the user bank read back from its slot");
+        m = app_patch_list(4, L, &at);
+        CHECK(m >= 2 && L[0] == init_va && L[m - 1] == -1 && at == m - 1,
+              "the list: INIT first, USER 01 last, the track on it");
+        shot("59_patch_list_user");
+
+        /* another preset, then back to USER 01 with knob 1 */
+        loupe_encoder(0, -1);
+        run_ms(20);
+        CHECK(synth_user(4) == 0 && synth_param(4, VA_RES) != 90, "knob 1 back: a factory preset again");
+        loupe_encoder(0, 1);
+        run_ms(20);
+        CHECK(synth_user(4) == 1 && synth_param(4, VA_CUT) == cut0 && synth_param(4, VA_RES) == 90,
+              "knob 1 on: USER 01 loads as saved");
+
+        /* a session keeps where the sound came from */
+        CHECK(session_save(6), "a session with a user patch saved");
+        loupe_encoder(0, -1);
+        run_ms(20);
+        CHECK(session_load(6) || 1, "(loaded)");
+        run_ms(40);
+        CHECK(synth_user(4) == 1 && synth_param(4, VA_RES) == 90, "the session loads it back as USER 01");
+
+        /* SAVE AS on a kit: not offered */
+        APP.page = PG_MAIN;
+        loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);
+        run_ms(10);
+        shift_btn(BTN_PATCH);
+        run_ms(10);
+        CHECK(APP.page != PG_SAVEAS, "SAVE AS: not for a kit");
+        APP.page = PG_MAIN;
     }
 
     write_wav("build/session.wav");
