@@ -145,7 +145,7 @@ static const char *hand_extra(uint32_t type, int full)
 }
 
 /* the coefficients from the parameters (as a dv_param_t: TUNE in 1/16 semitone, DECAY TONE extra LEVEL 0..127) */
-static void hand_setup(hand_t *h, const dv_param_t *k)
+static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
 {
     const hand_def_t *d = &H_DEF[(k->type - HT_CONGA) % (HT_END - HT_CONGA)];
     uint32_t pm = h_pow2(k->tune * 4096 / 192), dm = h_pow2((k->decay - 64) * 4096 / 32);
@@ -203,8 +203,9 @@ static void hand_hit(hand_t *h, int vel)
     h->trig = 1;
 }
 
-/* a block of n samples (n <= CTL) into y, Q15 */
-static void hand_run(hand_t *h, int32_t *y, uint32_t n)
+/* a block of n samples (n <= CTL) into y, Q15. (Its own function, run from flash through the cache: the render's RAM
+ * is full; its name keeps it out of the build's RAM set, tools/build_fw.py HOT_FN) */
+static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n)
 {
     uint32_t i, rng = h->rng, t = h->n;
     int m, nm = h->nm;
