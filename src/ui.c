@@ -256,75 +256,6 @@ static void lane(int x, int y, int w, int h, const track_lp_t *t, uint16_t col)
     }
 }
 
-/* where a loop's knob, wheel and pressure moves are: a 1 px mark under its lane for each pixel with a move.
- * Kept per track until its events, pass or length change (while recording, every frame) */
-#define LANE_W 138
-static struct {
-    uint16_t nev, len;
-    uint8_t pass, ok;
-    uint8_t px[(LANE_W + 7) / 8];
-} automarks[LP_NTRK];
-
-static void auto_marks(int i, int x, int y)
-{
-    const track_lp_t *t = &LP.t[i];
-    int k;
-    if (!looper_has_loop(t) || t->state != TS_PLAY)
-        return;
-    if (!automarks[i].ok || automarks[i].nev != t->nev || automarks[i].len != t->len
-        || automarks[i].pass != t->cur_pass || t->od) {
-        lp_memset(automarks[i].px, 0, sizeof automarks[i].px);
-        for (k = 0; k < t->nev; k++) {
-            const lev_t *e = &t->ev[k];
-            int px;
-            if (!looper_is_auto(e) || e->born > t->cur_pass || (e->dead && e->dead <= t->cur_pass))
-                continue;
-            px = (int)((int32_t)e->etick * LANE_W / t->len);
-            automarks[i].px[px >> 3] |= (uint8_t)(1u << (px & 7));
-        }
-        automarks[i].nev = t->nev;
-        automarks[i].len = t->len;
-        automarks[i].pass = t->cur_pass;
-        automarks[i].ok = 1;
-    }
-    for (k = 0; k < LANE_W; k++)
-        if (automarks[i].px[k >> 3] & (1u << (k & 7)))
-            gfx_fill(x + k, y, 1, 2, t->muted ? RGB(70, 70, 74) : RGB(176, 176, 182));
-}
-
-static void track_row(int i)
-{
-    const track_lp_t *t = &LP.t[i];
-    int y = ROW_Y0 + i * ROW_H, sel = i == APP.sel, has = looper_has_loop(t) || t->state != TS_EMPTY;
-    uint16_t col = rgb565(TRACK_RGB[i]);
-    if (sel) {
-        gfx_fill(2, y, SCR_W - 4, ROW_H - 2, C_SEL);
-        gfx_frame(2, y, SCR_W - 4, ROW_H - 2, 1, C_ACC);
-    }
-    gfx_fill(6, y + 4, 4, ROW_H - 10, has ? col : RGB(51, 51, 51));
-    gfx_text(14, y + 3, &FONT_S, TRACK_NAME[i], has ? C_INK : C_DIM);
-    lane(52, y + 5, LANE_W, ROW_H - 12, t, col);
-    auto_marks(i, 52, y + ROW_H - 6);
-    if (t->q_on && looper_has_loop(t))
-        gfx_text(195, y + 3, &FONT_S, "Q", C_ACC);
-    if (t->full)
-        gfx_text(195, y + 3, &FONT_S, "!", C_REC);
-    if (t->state == TS_REC) {
-        int w = gfx_text_w(&FONT_S, "REC");
-        gfx_disc(232 - w - 5, y + 11, 3, C_REC_SOFT);
-        gfx_text_r(234, y + 3, &FONT_S, "REC", C_REC_SOFT);
-    } else if (t->state == TS_ARMED) {
-        if (blink(400))
-            gfx_text_r(234, y + 3, &FONT_S, "ARM", C_REC_SOFT);
-    } else if (t->state == TS_PLAY && t->od && looper_has_loop(t)) {
-        gfx_text_r(234, y + 3, &FONT_S, t->replace ? "RPL" : "OVR", t->replace ? C_REC_SOFT : C_OD);
-    } else if (looper_has_loop(t) && t->muted) {
-        gfx_text_r(234, y + 3, &FONT_S, "MUTE", C_MUTED);
-    } else if (looper_has_loop(t) && LP.xport == XP_PLAYING) {
-        gfx_tri_right(225, y + 6, 10, RGB(153, 153, 153));
-    }
-}
-
 /* --------------------------------------------------------------- overlays --- */
 static void popup(void)
 {
@@ -1540,6 +1471,569 @@ void loupe_screen_message(const char *title, const char *line)
     msg_line[i] = 0;
 }
 
+/* ------------------------------------------------------ the main screen ---
+ * (5 Dec, design B) The selected track as a piano roll over all eight tracks as strips. A melodic track: a row per
+ * semitone (black keys darker, the Cs labelled), its knob moves as a curve along the bottom; a drum kit: a row per
+ * drum it plays, a step grid. Brighter notes were played harder; what this overdub adds is orange (red in replace
+ * mode), a first take red. At each frame's first band the play positions are taken (so the bands agree), the
+ * selected track's notes are paired, and the strips' pictures are redrawn where their loop changed (one a frame
+ * anyway; every frame while recording). The UI only reads the looper: a pairing taken while the audio inserts an
+ * event can be off for one frame. */
+#define RL_Y 23                  /* the roll: rows RL_Y .. RL_Y + RL_H - 1 */
+#define RL_H 105
+#define RL_X1 236                /* its right edge (exclusive); its left: after the labels */
+#define AU_H 14                  /* the knob-move band at its bottom (a track with moves) */
+#define ST_Y0 131                /* the strips: 8 rows of ST_DY */
+#define ST_DY 11
+#define ST_X 10
+#define ST_W 224
+#define ST_ROWS 7                /* pitch rows in a strip */
+#define RN_MAX 512
+#define DRUM_SLOTS 16
+#define C_KEYB RGB(35, 35, 39)   /* a black key's row */
+#define C_BEAT RGB(56, 56, 62)
+#define C_GRID RGB(47, 47, 52)
+#define C_MUTE_LANE RGB(30, 30, 33)
+#define C_MUTE_NOTE RGB(78, 78, 84)
+
+typedef struct {
+    uint16_t s, e;               /* ticks; e past the axis' length: the note wraps to the start */
+    uint8_t p, v, f;             /* sounding pitch (a kit: its drum slot), velocity, RN_* */
+} rnote_t;
+enum { RN_NEW = 1 };
+typedef struct {
+    int32_t len, pos;            /* the axis (ticks) and the play position on it (-1 none) */
+    int unit, nb, rec;           /* bar or beat, how many, a first take */
+} axis_t;
+
+static rnote_t rn[RN_MAX];       /* the selected track's notes (and the strips' scratch while they are drawn) */
+static int rn_n, rl_ok, rl_lo, rl_hi, rl_nrow;
+static int8_t rl_drow[DRUM_SLOTS];   /* a kit: each slot's row (from the bottom), -1 not played */
+static axis_t rl_ax[LP_NTRK];
+static int16_t au_lane = -1;     /* the knob-move lane shown, -1 none */
+static uint8_t au_val[RL_X1];    /* its value (0..127) for each column */
+static char au_name[8];
+static struct {
+    uint32_t key;
+    uint8_t ok;
+    uint8_t bits[ST_ROWS][ST_W / 8];
+} strip_pic[LP_NTRK];
+static uint8_t strip_rr;
+
+static int drum_slot(int note) { return ((note - 36) % DRUM_SLOTS + DRUM_SLOTS) % DRUM_SLOTS; }
+
+static void track_axis(const track_lp_t *t, axis_t *a)
+{
+    a->rec = 0;
+    a->pos = -1;
+    if (t->state == TS_REC || t->state == TS_ARMED) {   /* a first take: the bars so far, as its lane grows */
+        int32_t el = LP.gtick - t->rec_start, total = t->close_at != 0x7fffffff ? t->close_at - t->rec_start : 0;
+        int bars;
+        if (el < 0)
+            el = 0;
+        bars = lp_clamp(total ? (total + LP_BAR - 1) / LP_BAR : el / LP_BAR + 1, 1, LP_MAXBARS);
+        a->rec = 1;
+        a->unit = LP_BAR;
+        a->nb = bars;
+        a->len = (int32_t)bars * LP_BAR;
+        if (total && total < LP_BAR) {
+            a->unit = LP_BEAT;
+            a->nb = lp_clamp(total / LP_BEAT, 1, 4);
+            a->len = total;
+        }
+        if (t->state == TS_REC && LP.xport == XP_PLAYING)
+            a->pos = el < a->len ? el : a->len - 1;
+        return;
+    }
+    if (looper_has_loop(t)) {
+        a->len = t->len;
+        a->unit = t->len >= LP_BAR ? LP_BAR : LP_BEAT;
+        a->nb = (a->len + a->unit - 1) / a->unit;
+        if (LP.xport == XP_PLAYING)
+            a->pos = t->pos < a->len ? t->pos : 0;
+        return;
+    }
+    a->len = LP_BAR;
+    a->unit = LP_BAR;
+    a->nb = 1;
+}
+
+/* the track's notes, each note-on paired with its note-off in loop order (a note-off before any note-on ends a note
+ * that wraps around the end; a key still down lasts to the play position) */
+static int collect_notes(int i, const axis_t *a, rnote_t *out, int max)
+{
+    const track_lp_t *t = &LP.t[i];
+    int16_t open[128];
+    int32_t woff[128];
+    int n = 0, k, nev = t->nev, drum = synth_engine(i) == ENG_DRUMS, tr = drum ? 0 : t->transpose;
+    int pass = t->cur_pass, newp = t->od ? t->sess_pass : 256;
+    if (nev > LP_MAXEV)
+        nev = LP_MAXEV;
+    for (k = 0; k < 128; k++) {
+        open[k] = -1;
+        woff[k] = -1;
+    }
+    for (k = 0; k < nev; k++) {
+        const lev_t *e = &t->ev[k];
+        int p = e->d1 & 127;
+        if (e->kind > EV_NOTEOFF || e->born > pass || (e->dead && e->dead <= pass) || e->etick >= a->len)
+            continue;
+        if (e->kind == EV_NOTEON) {
+            if (open[p] >= 0)                    /* struck again before it ended: the first ends here */
+                out[open[p]].e = e->etick;
+            open[p] = -1;
+            if (n >= max)
+                continue;
+            out[n].s = out[n].e = e->etick;
+            out[n].p = (uint8_t)(drum ? drum_slot(p) : lp_clamp(p + tr, 0, 127));
+            out[n].v = e->d2;
+            out[n].f = (uint8_t)(e->born >= newp ? RN_NEW : 0);
+            open[p] = (int16_t)n++;
+        } else if (open[p] >= 0) {
+            out[open[p]].e = e->etick;
+            open[p] = -1;
+        } else if (woff[p] < 0) {
+            woff[p] = e->etick;
+        }
+    }
+    for (k = 0; k < 128; k++) {
+        rnote_t *r;
+        if (open[k] < 0)
+            continue;
+        r = &out[open[k]];
+        if (woff[k] >= 0 && !a->rec)
+            r->e = (uint16_t)(woff[k] + a->len);
+        else if (a->pos >= 0)
+            r->e = (uint16_t)(a->pos >= r->s ? a->pos : a->pos + a->len);
+        else
+            r->e = (uint16_t)(r->s + LP_PPQN / 4);
+    }
+    return n;
+}
+
+static uint32_t strip_key(int i)
+{
+    const track_lp_t *t = &LP.t[i];
+    uint32_t h = 2166136261u;
+    int nev = t->nev;
+#define KMIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
+    KMIX(nev);
+    KMIX(t->len);
+    KMIX(t->cur_pass);
+    KMIX(t->state);
+    KMIX((uint8_t)t->transpose);
+    KMIX(t->q_on | t->q_grid << 4);
+    KMIX(t->q_str);
+    KMIX(t->swing);
+    KMIX(synth_engine(i));
+    if (nev > 0 && nev <= LP_MAXEV) {
+        KMIX(t->ev[0].etick | t->ev[0].d1 << 16);
+        KMIX(t->ev[nev - 1].etick | t->ev[nev - 1].d1 << 16);
+    }
+#undef KMIX
+    return h;
+}
+
+/* a strip's picture: ST_ROWS pitch rows (a kit: its drums in slot order), a bit per pixel */
+static void strip_build(int i)
+{
+    const axis_t *a = &rl_ax[i];
+    int n = collect_notes(i, a, rn, RN_MAX), k, lo = 127, hi = 0;
+    int8_t rank[DRUM_SLOTS];
+    lp_memset(strip_pic[i].bits, 0, sizeof strip_pic[i].bits);
+    strip_pic[i].key = strip_key(i);
+    strip_pic[i].ok = 1;
+    if (synth_engine(i) == ENG_DRUMS) {
+        int nr = 0;
+        uint16_t used = 0;
+        for (k = 0; k < n; k++)
+            used |= (uint16_t)(1u << rn[k].p);
+        for (k = 0; k < DRUM_SLOTS; k++)
+            rank[k] = (int8_t)((used >> k) & 1 ? nr++ : -1);
+        lo = 0;
+        hi = nr - 1;
+    } else {
+        for (k = 0; k < n; k++) {
+            lo = rn[k].p < lo ? rn[k].p : lo;
+            hi = rn[k].p > hi ? rn[k].p : hi;
+        }
+    }
+    for (k = 0; k < n; k++) {
+        const rnote_t *r = &rn[k];
+        int v = synth_engine(i) == ENG_DRUMS ? rank[r->p] : r->p, row, x0, x1, part;
+        if (v < 0)
+            continue;
+        row = hi > lo ? (v - lo) * (ST_ROWS - 1) / (hi - lo) : ST_ROWS / 2;
+        row = ST_ROWS - 1 - row;
+        for (part = 0; part < 2; part++) {       /* a note that wraps: its end at the start */
+            int32_t s = part ? 0 : r->s, e = part ? r->e - a->len : (r->e > a->len ? a->len : r->e);
+            if (part && r->e <= a->len)
+                break;
+            x0 = (int)(s * (ST_W + 1) / a->len);
+            x1 = (int)(e * (ST_W + 1) / a->len);
+            if (x1 <= x0)
+                x1 = x0 + 1;
+            for (; x0 < x1 && x0 < ST_W; x0++)
+                strip_pic[i].bits[row][x0 >> 3] |= (uint8_t)(1u << (x0 & 7));
+        }
+    }
+}
+
+/* the parameter a knob-move lane moves: its 4-letter label and range */
+static void lane_label(int i, int lane, char *out, int *mn, int *mx)
+{
+    int pg, k;
+    *mn = 0;
+    *mx = 127;
+    if (lane >= 256) {
+        const char *s = lane == LN_BEND ? "BEND" : lane == LN_MOD ? "MOD" : "PRES";
+        out[0] = 0;
+        scat(out, s);
+        if (lane == LN_BEND)
+            *mx = 16383;
+        return;
+    }
+    for (pg = 0; pg < synth_npages(i); pg++) {
+        const ppage_t *pp = synth_page(i, pg);
+        for (k = 0; pp && k < 8; k++) {
+            if (pp->p[k].label && pp->p[k].id == lane) {
+                out[0] = 0;
+                scat(out, pp->p[k].label);
+                *mn = pp->p[k].min;
+                *mx = pp->p[k].max > pp->p[k].min ? pp->p[k].max : pp->p[k].min + 1;
+                return;
+            }
+        }
+    }
+    out[0] = 0;
+    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : "KNOB");
+}
+
+static int ev_lane(const lev_t *e)
+{
+    return e->kind == EV_PARAM ? e->d1 : e->kind == EV_BEND ? LN_BEND : e->kind == EV_MOD ? LN_MOD
+         : e->kind == EV_PRESS ? LN_PRESS : -1;
+}
+
+/* the selected track's busiest knob-move lane as a value per column */
+static void auto_build(int i, int w)
+{
+    static uint16_t cnt[LN_COUNT];
+    const track_lp_t *t = &LP.t[i];
+    const axis_t *a = &rl_ax[i];
+    int nev = t->nev, k, best = -1, x, mn, mx, cur = -1, pass = t->cur_pass;
+    au_lane = -1;
+    if (nev > LP_MAXEV)
+        nev = LP_MAXEV;
+    lp_memset(cnt, 0, sizeof cnt);
+    for (k = 0; k < nev; k++) {
+        const lev_t *e = &t->ev[k];
+        int ln = ev_lane(e);
+        if (ln < 0 || e->born > pass || (e->dead && e->dead <= pass) || e->etick >= a->len)
+            continue;
+        if (++cnt[ln] > (best >= 0 ? cnt[best] : 0))
+            best = ln;
+    }
+    if (best < 0)
+        return;
+    lane_label(i, best, au_name, &mn, &mx);
+    for (k = 0; k < nev; k++) {                  /* the value going into the loop's start: its last move (a first
+                                                    take: its first) */
+        const lev_t *e = &t->ev[k];
+        if (ev_lane(e) != best || e->born > pass || (e->dead && e->dead <= pass) || e->etick >= a->len)
+            continue;
+        cur = e->kind == EV_PARAM ? e->d2 : e->kind == EV_BEND ? (e->d1 | e->d2 << 7) : e->d1;
+        if (a->rec)
+            break;
+    }
+    k = 0;
+    for (x = 0; x < w; x++) {
+        int32_t tk = (int32_t)x * a->len / w;
+        for (; k < nev; k++) {
+            const lev_t *e = &t->ev[k];
+            if (e->etick > tk)
+                break;
+            if (ev_lane(e) != best || e->born > pass || (e->dead && e->dead <= pass))
+                continue;
+            cur = e->kind == EV_PARAM ? e->d2 : e->kind == EV_BEND ? (e->d1 | e->d2 << 7) : e->d1;
+        }
+        au_val[x] = (uint8_t)lp_clamp((cur - mn) * 127 / (mx - mn), 0, 127);
+    }
+    au_lane = (int16_t)best;
+}
+
+/* the frame's start: positions, the strips' pictures, the selected track's notes and its rows */
+static void roll_frame(void)
+{
+    int i, k, sel = APP.sel, drum = synth_engine(sel) == ENG_DRUMS;
+    for (i = 0; i < LP_NTRK; i++)
+        track_axis(&LP.t[i], &rl_ax[i]);
+    strip_rr = (uint8_t)((strip_rr + 1) % LP_NTRK);
+    for (i = 0; i < LP_NTRK; i++) {
+        const track_lp_t *t = &LP.t[i];
+        if (!looper_has_loop(t) || t->state == TS_REC || t->state == TS_ARMED)
+            continue;                            /* (drawn as a lane) */
+        if (!strip_pic[i].ok || strip_pic[i].key != strip_key(i) || t->od || i == strip_rr)
+            strip_build(i);
+    }
+    rn_n = collect_notes(sel, &rl_ax[sel], rn, RN_MAX);
+    if (drum) {
+        uint16_t used = 0;
+        for (k = 0; k < rn_n; k++)
+            used |= (uint16_t)(1u << rn[k].p);
+        rl_nrow = 0;
+        for (k = 0; k < DRUM_SLOTS; k++)
+            rl_drow[k] = (int8_t)((used >> k) & 1 ? rl_nrow++ : -1);
+    } else {
+        int lo = 127, hi = 0;
+        for (k = 0; k < rn_n; k++) {
+            lo = rn[k].p < lo ? rn[k].p : lo;
+            hi = rn[k].p > hi ? rn[k].p : hi;
+        }
+        if (!rn_n) {
+            lo = 53;                             /* nothing yet: around C3 */
+            hi = 67;
+        }
+        lo--;
+        hi++;
+        while (hi - lo + 1 < 15) {               /* at least 15 rows: a few notes don't fill the roll */
+            if (hi < 127)
+                hi++;
+            if (hi - lo + 1 < 15 && lo > 0)
+                lo--;
+        }
+        rl_lo = lp_clamp(lo, 0, 127);
+        rl_hi = lp_clamp(hi, 0, 127);
+    }
+    auto_build(sel, RL_X1 - (drum ? 50 : 22));
+    rl_ok = 1;
+}
+
+static int roll_x(int x0, int w, const axis_t *a, int32_t tk) { return x0 + (int)(tk * (w + 1) / a->len); }
+
+/* a lane's background: its bars, a 1-pixel gap between them */
+static void bar_cells(int x0, int y, int w, int h, const axis_t *a, uint16_t c)
+{
+    int b;
+    for (b = 0; b < a->nb; b++) {
+        int bx = x0 + b * (w + 1) / a->nb, bw = x0 + (b + 1) * (w + 1) / a->nb - 1 - bx;
+        gfx_fill(bx, y, bw, h, c);
+    }
+}
+
+static void big_roll(void)
+{
+    int i = APP.sel, k, b, drum = synth_engine(i) == ENG_DRUMS;
+    const track_lp_t *t = &LP.t[i];
+    const axis_t *a = &rl_ax[i];
+    int x0 = drum ? 50 : 22, w = RL_X1 - x0, top = RL_Y, h = RL_H, span = rl_hi - rl_lo + 1, grid, lasty = -99;
+    uint16_t col = rgb565(TRACK_RGB[i]), bg = t->muted ? C_MUTE_LANE : C_LANE, nc, newc;
+    if (gfx_band_y1() <= RL_Y || gfx_band_y0() >= RL_Y + RL_H)
+        return;
+    if (!looper_has_loop(t) && t->state != TS_REC && t->state != TS_ARMED) {
+        for (k = 0; k < SCR_W - 8; k += 4) {     /* dashed outline */
+            gfx_fill(4 + k, top, 2, 1, RGB(58, 58, 62));
+            gfx_fill(4 + k, top + h - 1, 2, 1, RGB(58, 58, 62));
+        }
+        for (k = 0; k < h; k += 4) {
+            gfx_fill(4, top + k, 1, 2, RGB(58, 58, 62));
+            gfx_fill(SCR_W - 5, top + k, 1, 2, RGB(58, 58, 62));
+        }
+        gfx_text_c(SCR_W / 2, top + h / 2 - 8, &FONT_S, "NO LOOP YET", C_DIM);
+        return;
+    }
+    if (au_lane >= 0)
+        h -= AU_H + 2;
+    grid = t->q_on ? QG_TICKS[t->q_grid] : LP_PPQN / 4;
+    for (b = 0; b < a->nb; b++) {                /* the bars: key rows, beats, the grid */
+        int bx = x0 + b * (w + 1) / a->nb, bw = x0 + (b + 1) * (w + 1) / a->nb - 1 - bx, nsub = a->unit / grid, s;
+        gfx_fill(bx, top, bw, h, bg);
+        if (!drum) {
+            int p;
+            for (p = rl_lo; p <= rl_hi; p++) {
+                int m = p % 12, ya, yb;
+                if (m != 1 && m != 3 && m != 6 && m != 8 && m != 10)
+                    continue;
+                ya = top + (rl_hi - p) * h / span;
+                yb = top + (rl_hi - p + 1) * h / span;
+                gfx_fill(bx, ya, bw, yb - ya, C_KEYB);
+            }
+        } else {
+            for (k = 1; k < rl_nrow; k++)
+                gfx_fill(bx, top + k * h / rl_nrow, bw, 1, C_BG);
+        }
+        if (nsub > 1 && bw * grid / a->unit < 4)  /* too dense: the beats only */
+            nsub = a->unit == LP_BAR ? 4 : 1;
+        for (s = 1; s < nsub; s++) {
+            int32_t tk = (int32_t)s * a->unit / nsub;
+            gfx_fill(bx + (int)(tk * (bw + 1) / a->unit), top, 1, h, tk % LP_BEAT ? C_GRID : C_BEAT);
+        }
+    }
+    newc = t->replace ? C_REC : C_OD;
+    for (k = 0; k < rn_n; k++) {                 /* the notes */
+        const rnote_t *r = &rn[k];
+        int ya, yh, part;
+        if (drum) {
+            int row = rl_drow[r->p];
+            if (row < 0)
+                continue;
+            ya = top + (rl_nrow - 1 - row) * h / rl_nrow + 1;
+            yh = top + (rl_nrow - row) * h / rl_nrow - 1 - ya;
+        } else {
+            if (r->p < rl_lo || r->p > rl_hi)
+                continue;
+            ya = top + (rl_hi - r->p) * h / span;
+            yh = top + (rl_hi - r->p + 1) * h / span - ya - 1;
+            if (yh < 2)
+                yh = 2;
+        }
+        nc = t->muted ? C_MUTE_NOTE : a->rec ? C_REC : (r->f & RN_NEW) ? newc : col;
+        nc = gfx_mix(bg, nc, 110 + r->v * 146 / 127);
+        if (drum) {                              /* a hit: one grid step */
+            int xa = roll_x(x0, w, a, r->s) + 1, xb = roll_x(x0, w, a, r->s + grid) - 1;
+            gfx_fill(xa, ya, xb - xa > 2 ? xb - xa : 2, yh, nc);
+            continue;
+        }
+        for (part = 0; part < 2; part++) {
+            int32_t s = part ? 0 : r->s, e = part ? r->e - a->len : (r->e > a->len ? a->len : r->e);
+            int xa, xb;
+            if (part && r->e <= a->len)
+                break;
+            xa = roll_x(x0, w, a, s);
+            xb = roll_x(x0, w, a, e) - 1;
+            gfx_fill(xa, ya, xb - xa > 2 ? xb - xa : 2, yh, nc);
+        }
+    }
+    if (drum) {                                  /* the drums' names */
+        for (k = 0; k < DRUM_SLOTS; k++) {
+            int row = rl_drow[k], y;
+            char nm[16];
+            const char *s;
+            if (row < 0)
+                continue;
+            y = top + (rl_nrow - 1 - row) * h / rl_nrow + (h / rl_nrow) / 2 - 8;
+            if (lasty != -99 && y > lasty - 11 && y < lasty + 11)
+                continue;
+            s = synth_drum_name(i, k);
+            nm[0] = 0;
+            scat(nm, s ? s : "");
+            fit_text(nm, x0 - 6);
+            gfx_text(3, y, &FONT_S, nm, C_SOFT);
+            lasty = y;
+        }
+    } else {                                     /* the Cs */
+        int p;
+        for (p = rl_hi; p >= rl_lo; p--) {
+            char nm[6] = "C";
+            int y;
+            if (p % 12)
+                continue;
+            y = top + (rl_hi - p) * h / span + (h / span) / 2 - 8;
+            fmt_int(nm + 1, p / 12 - 2);
+            if (y < top - 3)
+                y = top - 3;
+            gfx_text(3, y, &FONT_S, nm, C_SOFT);
+        }
+    }
+    if (au_lane >= 0) {                          /* the knob moves: a line along the bottom */
+        int ab = RL_Y + RL_H, ay = ab - AU_H, x, prev = -1;
+        uint16_t lc = t->muted ? C_MUTE_NOTE : gfx_mix(RGB(24, 24, 27), col, 200);
+        gfx_fill(x0, ay, w, AU_H, RGB(24, 24, 27));
+        for (x = 0; x < w; x++) {
+            int y = ab - 2 - au_val[x] * (AU_H - 3) / 127;
+            int y0 = prev < 0 ? y : (prev < y ? prev : y), y1 = prev < 0 ? y : (prev > y ? prev : y);
+            gfx_fill(x0 + x, y0, 1, y1 - y0 + 1, lc);
+            prev = y;
+        }
+        {
+            char nm[8];
+            nm[0] = 0;
+            scat(nm, au_name);
+            fit_text(nm, x0 - 4);
+            gfx_text(3, ay - 2, &FONT_S, nm, C_SOFT);
+        }
+    }
+    if (a->pos >= 0) {                           /* the play position */
+        uint16_t pc = a->rec ? C_REC : t->od ? newc : C_INK;
+        gfx_fill(roll_x(x0, w, a, a->pos), top, 1, RL_H, pc);
+    }
+    {                                            /* the track's state, top right */
+        const char *s = 0;
+        uint16_t c = C_SOFT;
+        if (t->state == TS_REC)
+            s = "REC", c = C_REC_SOFT;
+        else if (t->state == TS_ARMED)
+            s = blink(400) ? "ARMED" : 0, c = C_REC_SOFT;
+        else if (t->od)
+            s = t->replace ? "RPL" : "OVR", c = t->replace ? C_REC_SOFT : C_OD;
+        else if (t->full)
+            s = "FULL", c = C_REC;
+        else if (t->muted)
+            s = "MUTE", c = C_MUTED;
+        if (t->state == TS_ARMED && blink(400))
+            gfx_frame(x0, top, w, h, 1, C_REC);
+        if (s) {
+            int bw = gfx_text_w(&FONT_S, s) + 10;
+            gfx_round(RL_X1 - bw - 1, top + 1, bw, 15, 3, RGB(28, 28, 32));
+            gfx_text(RL_X1 - bw + 4, top, &FONT_S, s, c);
+        }
+    }
+}
+
+static void strip(int i)
+{
+    const track_lp_t *t = &LP.t[i];
+    const axis_t *a = &rl_ax[i];
+    int yt = ST_Y0 + i * ST_DY, y = yt + 2, h = ST_ROWS, sel = i == APP.sel, row, b;
+    uint16_t col = rgb565(TRACK_RGB[i]), bg = t->muted ? C_MUTE_LANE : C_LANE;
+    if (gfx_band_y1() <= yt || gfx_band_y0() >= yt + ST_DY)
+        return;
+    if (sel) {
+        gfx_fill(2, yt, SCR_W - 4, ST_DY, C_SEL);
+        gfx_frame(2, yt, SCR_W - 4, ST_DY, 1, C_ACC);
+    }
+    gfx_fill(4, y, 4, h, looper_has_loop(t) || t->state != TS_EMPTY ? col : RGB(51, 51, 51));
+    if (t->state == TS_REC || t->state == TS_ARMED) {
+        lane(ST_X, y, ST_W, h, t, col);         /* armed, a first take: as the lanes were */
+        return;
+    }
+    if (!looper_has_loop(t) || !strip_pic[i].ok) {   /* empty: a dotted line (a dashed box was busy at 7 pixels) */
+        for (b = 0; b < ST_W; b += 4)
+            gfx_fill(ST_X + b, y + h / 2, 2, 1, RGB(52, 52, 56));
+        return;
+    }
+    bar_cells(ST_X, y, ST_W, h, a, bg);
+    if (a->pos >= 0 && !t->muted) {              /* what has played this cycle: tinted */
+        uint16_t tint = gfx_mix(C_LANE, col, 44);
+        int px = (int)(a->pos * (ST_W + 1) / a->len);
+        for (b = 0; b < a->nb; b++) {
+            int bx = b * (ST_W + 1) / a->nb, be = (b + 1) * (ST_W + 1) / a->nb - 1;
+            if (bx >= px)
+                break;
+            gfx_fill(ST_X + bx, y, (be < px ? be : px) - bx, h, tint);
+        }
+    }
+    for (row = 0; row < ST_ROWS; row++) {        /* the notes, run by run */
+        const uint8_t *bits = strip_pic[i].bits[row];
+        int x = 0;
+        uint16_t nc = t->muted ? C_MUTE_NOTE : col;
+        while (x < ST_W) {
+            int x1;
+            if (!(bits[x >> 3] & (1u << (x & 7)))) {
+                x++;
+                continue;
+            }
+            for (x1 = x + 1; x1 < ST_W && (bits[x1 >> 3] & (1u << (x1 & 7))); x1++)
+                ;
+            gfx_fill(ST_X + x, y + row, x1 - x, 1, nc);
+            x = x1;
+        }
+    }
+    if (a->pos >= 0)
+        gfx_fill(ST_X + (int)(a->pos * (ST_W + 1) / a->len), y, 1, h,
+                 t->od ? (t->replace ? C_REC : C_OD) : C_INK);
+}
+
 void ui_draw(void)
 {
     int i;
@@ -1555,6 +2049,8 @@ void ui_draw(void)
         gfx_text_c(SCR_W / 2, 140, &FONT_M, msg_line, C_INK);
         return;
     }
+    if (APP.page != PG_MAIN)
+        rl_ok = 0;
     switch (APP.page) {
     case PG_SOUND: sound_page(); break;
     case PG_LOOP: loop_page(); break;
@@ -1566,9 +2062,12 @@ void ui_draw(void)
     case PG_SESSION: session_page(); break;
     case PG_CPU: cpu_page(); break;
     default:
+        if (gfx_band_y0() == 0 || !rl_ok)        /* a frame's first band (or the page just came up) */
+            roll_frame();
         main_header();
+        big_roll();
         for (i = 0; i < LP_NTRK; i++)
-            track_row(i);
+            strip(i);
         footer_bar();
         if (LP.xport == XP_COUNTIN)
             countin();

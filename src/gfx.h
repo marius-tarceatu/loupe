@@ -19,6 +19,8 @@ typedef struct {
 #define RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
 
 void gfx_band(uint16_t *buf, int y0, int h);           /* the band being drawn (buf holds SCR_W x h pixels) */
+int gfx_band_y0(void);                                 /* its rows: y0 .. y1 - 1 */
+int gfx_band_y1(void);
 void gfx_fill(int x, int y, int w, int h, uint16_t c);
 void gfx_frame(int x, int y, int w, int h, int t, uint16_t c);   /* an outline t pixels thick */
 void gfx_round(int x, int y, int w, int h, int r, uint16_t c);   /* a filled rounded rectangle */

@@ -11,6 +11,9 @@ void gfx_band(uint16_t *buf, int y0, int h)
     g_y1 = y0 + h;
 }
 
+int gfx_band_y0(void) { return g_y0; }
+int gfx_band_y1(void) { return g_y1; }
+
 static inline void put(int x, int y, uint16_t c)
 {
     if ((unsigned)x < SCR_W && y >= g_y0 && y < g_y1)

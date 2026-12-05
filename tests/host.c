@@ -96,6 +96,46 @@ static void run_to_tick(int32_t t)
         run_frames(128);
 }
 
+/* the whole screen as it is drawn now (the main screen's checks, 5 Dec) */
+static uint16_t scr[240 * 240];
+static void grab(void)
+{
+    int y;
+    for (y = 0; y < 240; y += 16)
+        loupe_screen_band(scr + y * 240, y, 16);
+}
+static void px_rgb(int x, int y, int *r, int *g, int *b)
+{
+    uint16_t c = scr[y * 240 + x];
+    *r = ((c >> 11) & 31) * 255 / 31;
+    *g = ((c >> 5) & 63) * 255 / 63;
+    *b = (c & 31) * 255 / 31;
+}
+/* the top-most pixel of column x in rows y0 .. y1 - 1 that passes is(r, g, b), -1 none */
+static int col_find(int x, int y0, int y1, int (*is)(int, int, int))
+{
+    int y, r, g, b;
+    for (y = y0; y < y1; y++) {
+        px_rgb(x, y, &r, &g, &b);
+        if (is(r, g, b))
+            return y;
+    }
+    return -1;
+}
+static int is_bass(int r, int g, int b) { (void)b; return g > 120 && r < 160; }      /* 5DCAA5, not the white playhead */
+static int is_drums(int r, int g, int b) { return r > 200 && g > 110 && g < 190 && b > 90; }   /* F0997B, not the accent */
+static int is_red(int r, int g, int b) { return r > 170 && g < 110 && b < 110; }
+static int count_in(int x0, int y0, int x1, int y1, int (*is)(int, int, int))
+{
+    int x, y, n = 0, r, g, b;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            px_rgb(x, y, &r, &g, &b);
+            n += is(r, g, b);
+        }
+    return n;
+}
+
 static void shot(const char *name)
 {
     static uint16_t band[240 * 16];
@@ -417,6 +457,8 @@ int main(void)
     loupe_key(2, 100, 1); run_ms(40); loupe_key(2, 100, 0);
     run_to_tick(3 * LP_BEAT + 300);
     shot("03_recording");
+    grab();
+    CHECK(count_in(50, 23, 236, 128, is_red) > 200, "main screen: a first take's hits land red in the big roll");
     CHECK(LP.t[0].state == TS_REC, "track 1 records after the count-in");
     loupe_button(BTN_REC, 1);                    /* close: at the end of the bar */
     loupe_button(BTN_REC, 0);
@@ -470,6 +512,33 @@ int main(void)
     printf("   bass len %d bars, rec_start %d\n", LP.t[2].len / LP_BAR, (int)LP.t[2].rec_start);
     CHECK(LP.t[2].state == TS_PLAY && LP.t[2].len == 2 * LP_BAR, "the bass loop is two bars");
     shot("06_two_loops");
+    {   /* the big roll (5 Dec): each bass note where it plays, higher notes higher up */
+        static const int line[8] = {0, 0, 7, 0, 3, 3, 10, 5};
+        int ny[8], k, ok = 1, order;
+        grab();
+        for (k = 0; k < 8; k++) {
+            int x = 22 + (int)((k * LP_BEAT + 5) * 215L / (2 * LP_BAR));
+            ny[k] = col_find(x + 2, 23, 128, is_bass);
+            if (ny[k] < 0)
+                ny[k] = col_find(x + 4, 23, 128, is_bass);
+            ok &= ny[k] >= 0;
+        }
+        printf("   bass notes' rows: %d %d %d %d %d %d %d %d\n", ny[0], ny[1], ny[2], ny[3], ny[4], ny[5], ny[6], ny[7]);
+        CHECK(ok, "main screen: every bass note is in the big roll at its time");
+        order = ny[0] == ny[1] && ny[1] == ny[3] && ny[4] == ny[5];
+        for (k = 0; k < 8; k++) {
+            int j;
+            for (j = 0; j < 8; j++)
+                if (line[j] > line[k])
+                    order &= ny[j] < ny[k];
+        }
+        CHECK(order, "main screen: the bass notes' rows follow their pitches");
+        CHECK(col_find(22 + (int)((LP_BEAT / 2 + 5) * 215L / (2 * LP_BAR)) + 6, 23, 128, is_bass) < 0,
+              "main screen: nothing between the notes");
+        CHECK(count_in(10, 131 + 2 * 11 + 2, 234, 131 + 2 * 11 + 9, is_bass) > 10, "main screen: the bass strip shows its notes");
+        CHECK(count_in(10, 131 + 7 * 11 + 2, 234, 131 + 7 * 11 + 9, is_bass) == 0, "main screen: an empty track's strip is empty");
+        CHECK(count_in(10, 131 + 0 * 11 + 2, 234, 131 + 0 * 11 + 9, is_drums) > 4, "main screen: the drums strip shows its hits");
+    }
 
     /* 3. overdub on the drums, then undo it */
     loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);  /* select track 1 */
@@ -560,6 +629,8 @@ int main(void)
     run_ms(20);
     CHECK(LP.t[0].muted, "a bottom pad tap mutes");
     shot("13_muted");
+    grab();
+    CHECK(count_in(10, 131 + 2, 234, 131 + 9, is_drums) == 0, "main screen: a muted track's strip is greyed");
     loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
     run_ms(1000);
     loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);

@@ -21,7 +21,9 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
 - sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
-- the screen: main view, sound pages (8 knobs in a row), loop, global and preset pages, pop-ups, count-in
+- the screen: main view (the selected track as a piano roll: notes on pitch rows, a drum kit as a step grid, its knob
+  moves as a curve; all 8 tracks under it as strips), sound pages (8 knobs in a row), loop, global and preset pages,
+  pop-ups, count-in
 
 ## On the keyboard (hardware build 1)
 
