@@ -76,7 +76,7 @@ static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
     /* TAMBOURINE: jingles near 2.3, 5.6 and 8.1 kHz (bands ~30 Hz wide: rough, not whistling) rattling ~0.15 s,
      * the skin struck at 260 Hz */
     {HMOD_BEADS, 4, 7u, 2300, {1000, 2435, 3522, 113}, {150, 120, 100, 700}, {14000, 26000, 22000, 6000}, 1500,
-     32767, 0, 1500, 60, 45, 0, 0, 6800, "JINGL", "JINGLES"},
+     16000, 0, 1500, 60, 45, 0, 0, 9000, "JINGL", "JINGLES"},
     /* SPLASH: a small cymbal, noise through bands from 3.1 kHz, ~0.5 s, its crack straight out */
     {HMOD_WASH, 6, 63u, 3100, {1000, 1390, 1810, 2320, 2870, 3550}, {40, 35, 30, 28, 25, 22},
      {32767, 30000, 27000, 24000, 21000, 18000}, 0, 20000, 6000, 5000, 0, 0, 0, 0, 3200, "WASH", "WASH"},
@@ -94,40 +94,42 @@ typedef struct {
     int32_t env, env2, nk, nk2, ng, dg;                /* the noise's envelopes (Q15) and decays (Q15 a sample); the
                                                         * noise into the modes and straight out (Q15) */
     uint32_t rng, n, gl, kbg;                          /* gl: the glide left (Q16 of w), kbg its decay a block (Q16) */
+    uint32_t pinc;                                     /* the strike's phase a sample (Q32 of the pulse) */
     uint16_t plen, len, pk;                            /* the strike at rest (samples), this hit's and its peak */
     uint16_t nobj, outg, glide;                        /* BEADS: collisions (1024ths); CLAP: spacing; out Q12; glide */
     uint8_t type, model, nm, mask, trig, live, vel, pad;
 } hand_t;
 
 /* cos and sin of w (Q29 radians, 0 .. 1.8): their series in Q29, 14 terms deep (setup only) */
-static int32_t h_cos(int32_t w)
+/* (no 64-bit division on the chip: each step's 1/D as a Q32 reciprocal) */
+static int32_t h_series(int32_t w, const uint32_t *rd)
 {
-    static const int16_t D[7] = {182, 132, 90, 56, 30, 12, 2};
     int64_t x2 = ((int64_t)w * w) >> 29, t = H_ONE29;
     int i;
     for (i = 0; i < 7; i++)
-        t = H_ONE29 - ((x2 * t) >> 29) / D[i];
+        t = H_ONE29 - ((((x2 * t) >> 29) * (int64_t)rd[i]) >> 32);
     return (int32_t)t;
+}
+static int32_t h_cos(int32_t w)
+{
+    static const uint32_t R[7] = {23598721u, 32537631u, 47721859u, 76695845u, 143165577u, 357913941u, 2147483648u};
+    return h_series(w, R);                       /* 2^32 / 182, 132, 90, 56, 30, 12, 2 */
 }
 static int32_t h_sin(int32_t w)
 {
-    static const int16_t D[7] = {210, 156, 110, 72, 42, 20, 6};
-    int64_t x2 = ((int64_t)w * w) >> 29, t = H_ONE29;
-    int i;
-    for (i = 0; i < 7; i++)
-        t = H_ONE29 - ((x2 * t) >> 29) / D[i];
-    return (int32_t)((t * w) >> 29);
+    static const uint32_t R[7] = {20452225u, 27531842u, 39045157u, 59652324u, 102261126u, 214748365u, 715827883u};
+    return (int32_t)(((int64_t)h_series(w, R) * w) >> 29);   /* 2^32 / 210, 156, 110, 72, 42, 20, 6 */
 }
 /* the pole's radius for a decay to 1/e in tau (0.1 ms): e^(-1 / (tau fs)), Q30 */
 static int32_t h_radius(uint32_t tau)
 {
-    int64_t x = ((int64_t)10000 << 30) / ((int64_t)(tau ? tau : 1) * LP_SR), x2, x3, x4;
+    int64_t x = (int64_t)(243478872u / (tau ? tau : 1u)), x2, x3, x4;   /* 1 / (tau fs), Q30: 10^4 2^30 / 44100 / tau */
     if (x > H_ONE30 / 2)
         x = H_ONE30 / 2;
     x2 = (x * x) >> 30;
     x3 = (x2 * x) >> 30;
     x4 = (x3 * x) >> 30;
-    return (int32_t)(H_ONE30 - x + x2 / 2 - x3 / 6 + x4 / 24);
+    return (int32_t)(H_ONE30 - x + (x2 >> 1) - ((x3 * 715827883) >> 32) + ((x4 * 178956971) >> 32));   /* (/6, /24 as Q32) */
 }
 /* 2^(e / 4096) in Q16 for -4 .. 12 octaves */
 static uint32_t h_pow2(int32_t e)
@@ -154,14 +156,15 @@ static void hand_setup(hand_t *h, const dv_param_t *k)
     h->nm = d->nm;
     h->mask = d->mask;
     for (i = 0; i < d->nm; i++) {
-        uint64_t fq8 = ((uint64_t)d->f0 * d->ratio[i] * pm / 1000u) >> 8;   /* Hz, Q8 */
+        uint64_t fq8 = ((((uint64_t)((uint32_t)d->f0 * d->ratio[i]) * pm) >> 16) * 16777u) >> 16;   /* Hz, Q8
+                                                  * (f0 x ratio is Hz x 1000: x 256 / 1000 as 16777 / 2^16) */
         int32_t w, c, s, r;
         uint32_t tau;
         if (h->mask >> i & 1)
             fq8 = (fq8 * bm) >> 16;              /* (the bands move with TONE) */
         if (fq8 > 12000u * 256u)
             fq8 = 12000u * 256u;
-        w = (int32_t)(((int64_t)fq8 * 3373259426LL) / ((int64_t)LP_SR * 256));   /* 2 pi f / fs, Q29 */
+        w = (int32_t)((fq8 * 19581733u) >> 16);  /* 2 pi f / fs, Q29: (2 pi 2^29 / (44100 x 256)) x 2^16 */
         c = h_cos(w);
         s = h_sin(w);
         tau = (uint32_t)(((uint64_t)d->tau[i] * dm) >> 16);
@@ -181,7 +184,7 @@ static void hand_setup(hand_t *h, const dv_param_t *k)
     }
     for (; i < HM; i++)
         h->a1[i] = h->a2[i] = h->g[i] = 0;
-    h->plen = (uint16_t)lp_clamp((int32_t)(((uint64_t)d->strike * LP_SR / 1000000u * h_pow2(-(k->tone - 64) * 4096 / 32)) >> 16), d->strike ? 2 : 0, 600);
+    h->plen = (uint16_t)lp_clamp((int32_t)(((uint64_t)((uint32_t)d->strike * 441u / 10000u) * h_pow2(-(k->tone - 64) * 4096 / 32)) >> 16), d->strike ? 2 : 0, 600);
     h->ng = (int32_t)lp_clamp((int32_t)(((uint64_t)d->noise * xm) >> 16), 0, 32767);
     h->dg = (int32_t)lp_clamp((int32_t)(((uint64_t)d->direct * xm) >> 16), 0, 32767);
     if (d->model == HMOD_BEADS || d->model == HMOD_WASH)  /* (their EXTRA: the beads' number, the wash's length) */
@@ -213,6 +216,7 @@ static void hand_run(hand_t *h, int32_t *y, uint32_t n)
         len = (uint32_t)h->plen * (uint32_t)lp_clamp(256 - hard - 12 + (int)(rng >> 27), 120, 420) >> 8;
         h->len = (uint16_t)(h->plen ? (len < 2 ? 2 : len) : 0);
         h->pk = (uint16_t)(h->len ? 65534u / h->len : 0);
+        h->pinc = h->len ? 0xFFFFFFFFu / h->len : 0;
         rng = rng * 1664525u + 1013904223u;
         if (h->model == HMOD_BEADS) {
             env = 9000 + h->vel * 186;           /* the shake's energy */
@@ -253,7 +257,7 @@ static void hand_run(hand_t *h, int32_t *y, uint32_t n)
         rng = rng * 1664525u + 1013904223u;
         nz = (int32_t)rng >> 16;
         if (t < h->len)                          /* the strike: a raised cosine */
-            xs = (h->pk * (32767 - sine_i((uint32_t)((uint64_t)t * 0xFFFFFFFFu / h->len) + 0x40000000u))) >> 16;
+            xs = (h->pk * (32767 - sine_i(t * h->pinc + 0x40000000u))) >> 16;
         switch (h->model) {
         case HMOD_BEADS:                         /* a collision now and then, each louder the more energy is left */
             if ((rng >> 6 & 1023u) < h->nobj)
@@ -305,3 +309,6 @@ static void hand_run(hand_t *h, int32_t *y, uint32_t n)
         }
     }
 }
+
+_Static_assert(sizeof(hand_t) <= sizeof(dv_coef_t) + sizeof(dv_voice_t) + sizeof(dv_metal_t),
+               "a hand voice fits the drum voice's place in a lane");
