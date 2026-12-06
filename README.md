@@ -87,8 +87,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
   after the count-in, Stop) or USB / TRS (Loupe follows: the tempo from the clocks, Start and Stop from outside, the
   loops locked to the clocks; the header shows USB or TRS, blinking while no clock comes; PLAY and the tempo wait)
 - **External tracks** (PATCH, knob 2: EXT; knob 1 picks the MIDI channel): no sound here; the track's notes, its 8
-  knobs (CC 74, 71, 73, 75, 72, 91, 93, 10), bend, pressure, mod and fader (CC 7) go out as MIDI, live and from the
-  loop
+  knobs (CC 74, 71, 73, 75, 72, 91, 93, 10 to start with), bend, pressure, mod and fader (CC 7) go out as MIDI, live
+  and from the loop. **PARA twice** opens CC NUMBERS: each knob's CC number (1-119), set to whatever the other synth's
+  firmware listens to; kept with the song and across channels, not recorded
 - **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE; overwriting, loading over
   loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
   tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the

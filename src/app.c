@@ -172,6 +172,8 @@ static void run(const cmd_t *c)
                 looper_set_swing(t, c->c);   /* swing is the track's timing: set, not recorded */
             break;                           /* nor is a kit change */
         }
+        if (synth_engine(t) == ENG_EXT && c->b >= 8 && c->b < 16)
+            break;                           /* an External knob's CC number: set, not recorded */
         looper_param(t, c->b, synth_param(t, c->b), old);
         break;
     }
@@ -616,7 +618,7 @@ static void track_tap(int i)
 {
     if (i != APP.sel)
         select_track(i);
-    else if (APP.sel_at && APP.now - APP.sel_at < 300u)
+    else if (APP.sel_at && APP.now - (APP.sel_at & ~1u) < 300u)   /* (| 1 only marks it set: the same ms counts) */
         ;                                        /* (5 Dec) a second hit within 300 ms of selecting: a bounce */
     else
         push(OP_REC, i, 0, 0);
@@ -1348,7 +1350,8 @@ static void edit_param(int k, int delta)
     if (!d) {
         return;
     }
-    step = d->fmt == PF_ENUM || d->max - d->min < 64 ? 1 : APP.knob_speed;
+    step = d->fmt == PF_ENUM || d->max - d->min < 64 || (synth_engine(t) == ENG_EXT && d->id >= 8 && d->id < 16)
+         ? 1 : APP.knob_speed;                   /* (an External knob's CC number: every one reachable) */
     v = lp_clamp(synth_param(t, d->id) + delta * step, d->min, d->max);
     push(OP_PARAM, t, d->id, v);
     APP.last_knob = (uint8_t)k;

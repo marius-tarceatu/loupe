@@ -138,19 +138,81 @@ static void eng_reset(int p)
 static const uint8_t EXT_CC[8] = {74, 71, 73, 75, 72, 91, 93, 10};
 static const char *const N_EXT_CH[16] = {"CH 1", "CH 2", "CH 3", "CH 4", "CH 5", "CH 6", "CH 7", "CH 8",
                                          "CH 9", "CH 10", "CH 11", "CH 12", "CH 13", "CH 14", "CH 15", "CH 16"};
-static const ppage_t PAGE_EXT = {"CC", {
-    {"74", "CC 74 CUTOFF", 0, 0, 127, PF_INT, 0},
-    {"71", "CC 71 RESONANCE", 1, 0, 127, PF_INT, 0},
-    {"73", "CC 73 ATTACK", 2, 0, 127, PF_INT, 0},
-    {"75", "CC 75 DECAY", 3, 0, 127, PF_INT, 0},
-    {"72", "CC 72 RELEASE", 4, 0, 127, PF_INT, 0},
-    {"91", "CC 91 REVERB", 5, 0, 127, PF_INT, 0},
-    {"93", "CC 93 CHORUS", 6, 0, 127, PF_INT, 0},
-    {"10", "CC 10 PAN", 7, 0, 127, PF_INT, 0},
-}};
+
 static uint8_t ext_held[NPART][16];    /* the notes it has sent a note-on for, a bit each */
 
 static int ext_ch(int p) { return part[p].preset & 15; }
+
+/* knob k's CC (6 Dec): the number set on the CC NUMBERS page (parameters 8-15; 0, as in songs from before: the
+ * standard one), so an instrument with its own CC map (an FM-1's firmware ...) gets what it listens to */
+static int ext_cc(int p, int k)
+{
+    int c = trk[p].p[8 + (k & 7)];
+    return c >= 1 && c <= 119 ? c : EXT_CC[k & 7];
+}
+
+static void ext_num(char *b, int v)              /* (a number, 0-999) */
+{
+    int n = 0;
+    if (v >= 100)
+        b[n++] = (char)('0' + v / 100);
+    if (v >= 10)
+        b[n++] = (char)('0' + v / 10 % 10);
+    b[n++] = (char)('0' + v % 10);
+    b[n] = 0;
+}
+
+/* the two pages: CC (the knobs, labelled with their CC numbers; the usual meaning where it is a usual one) and CC
+ * NUMBERS (each knob's number, 1-119; set, not recorded) */
+static const ppage_t *ext_page(int p, int n)
+{
+    static ppage_t pg[NPART][2];
+    static char lab[NPART][8][4], nm[NPART][8][24];
+    static const char *const KL[8] = {"K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8"};
+    static const char *const KN[8] = {"KNOB 1 SENDS CC", "KNOB 2 SENDS CC", "KNOB 3 SENDS CC", "KNOB 4 SENDS CC",
+                                      "KNOB 5 SENDS CC", "KNOB 6 SENDS CC", "KNOB 7 SENDS CC", "KNOB 8 SENDS CC"};
+    static const struct { uint8_t cc; const char *what; } USUAL[] = {
+        {1, " MOD"}, {5, " PORTA"}, {7, " VOLUME"}, {10, " PAN"}, {11, " EXPR"}, {71, " RESONANCE"},
+        {72, " RELEASE"}, {73, " ATTACK"}, {74, " CUTOFF"}, {75, " DECAY"}, {91, " REVERB"}, {93, " CHORUS"}};
+    ppage_t *g = &pg[p & (NPART - 1)][n & 1];
+    int k, u;
+    g->title = n ? "CC NUMBERS" : "CC";
+    for (k = 0; k < 8; k++) {
+        pdesc_t *d = &g->p[k];
+        int c = ext_cc(p, k);
+        d->fmt = PF_INT;
+        d->names = 0;
+        if (n) {
+            d->label = KL[k];
+            d->name = KN[k];
+            d->id = (uint8_t)(8 + k);
+            d->min = 1;
+            d->max = 119;
+            continue;
+        }
+        ext_num(lab[p & (NPART - 1)][k], c);
+        nm[p & (NPART - 1)][k][0] = 'C';
+        nm[p & (NPART - 1)][k][1] = 'C';
+        nm[p & (NPART - 1)][k][2] = ' ';
+        ext_num(&nm[p & (NPART - 1)][k][3], c);
+        for (u = 0; u < (int)(sizeof USUAL / sizeof USUAL[0]); u++)
+            if (USUAL[u].cc == c) {
+                char *e = nm[p & (NPART - 1)][k];
+                int w = 0, j = 0;
+                while (e[w])
+                    w++;
+                while (USUAL[u].what[j] && w < 23)
+                    e[w++] = USUAL[u].what[j++];
+                e[w] = 0;
+            }
+        d->label = lab[p & (NPART - 1)][k];
+        d->name = nm[p & (NPART - 1)][k];
+        d->id = (uint8_t)k;
+        d->min = 0;
+        d->max = 127;
+    }
+    return g;
+}
 
 static void ext_off(int p)
 {
@@ -215,7 +277,7 @@ int synth_param(int p, int id)
 int synth_level(int p) { return part[p].level; }
 int synth_peak(int p) { return part[p].peak; }
 
-int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : part[p].eng == ENG_EXT ? 1 : 2; }
+int synth_npages(int p) { return part[p].eng == ENG_VA ? 4 : 2; }
 int synth_bass(int p) { return part[p].eng == ENG_VA && part[p].preset <= VP_WOBBLE; }
 
 int synth_kit_hand(int p) { return part[p].eng == ENG_DRUMS && trk[p].p[SP_E0] == KIT_PERC; }
@@ -265,7 +327,7 @@ const ppage_t *synth_page(int p, int n)
     if (part[p].eng == ENG_KEYS)
         return &PAGES_KEYS[lp_clamp(n, 0, 1)];
     if (part[p].eng == ENG_EXT)
-        return &PAGE_EXT;
+        return ext_page(p, n);
     return n ? &PAGE_KIT : drum_sound_page(p);
 }
 
@@ -290,6 +352,11 @@ void synth_set_engine(int p, int eng)
     part[p].eng = (uint8_t)lp_clamp(eng, 0, ENG_COUNT - 1);
     eng_reset(p);
     synth_load_preset(p, 0);
+    if (part[p].eng == ENG_EXT) {                    /* (a new External track: the standard CC numbers) */
+        int k;
+        for (k = 0; k < 8; k++)
+            trk[p].p[8 + k] = EXT_CC[k];
+    }
 }
 
 void synth_load_preset(int p, int pr)
@@ -301,7 +368,14 @@ void synth_load_preset(int p, int pr)
         ext_off(p);
     pt->preset = (uint8_t)pr;
     pt->user = 0;
-    lp_memset(t->p, 0, sizeof t->p);
+    if (pt->eng == ENG_EXT) {                        /* another channel: its CC numbers stay */
+        int16_t keep[8];
+        lp_memcpy(keep, &t->p[8], sizeof keep);
+        lp_memset(t->p, 0, sizeof t->p);
+        lp_memcpy(&t->p[8], keep, sizeof keep);
+    } else {
+        lp_memset(t->p, 0, sizeof t->p);
+    }
     if (pt->eng == ENG_VA) {                         /* (VA and KEYS start at half their presets' volume: they sat
                                                       * ~6 dB over the drums on the keyboard, 2 Dec; the balance
                                                       * among presets stays, and SHIFT + knob 2 has room to go up) */
@@ -361,8 +435,10 @@ void synth_set_param(int p, int id, int v)
         if (id < 8) {
             v = lp_clamp(v, 0, 127);
             if (v != trk[p].p[id])
-                midi_send(0xB0 | ext_ch(p), EXT_CC[id], v);
+                midi_send(0xB0 | ext_ch(p), ext_cc(p, id), v);
             trk[p].p[id] = (int16_t)v;
+        } else if (id < 16) {                        /* a knob's CC number (0: the standard one) */
+            trk[p].p[id] = (int16_t)(v >= 1 && v <= 119 ? v : EXT_CC[id - 8]);
         }
         return;
     }

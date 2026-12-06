@@ -1053,6 +1053,7 @@ int main(int argc, char **argv)
     loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub on track 1 */
     run_ms(10);
     loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* select track 7 (ends the overdub) */
+    run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
     loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* and arm it */
     run_ms(10);
     {
@@ -2110,6 +2111,7 @@ int main(int argc, char **argv)
         loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
         run_to_tick(LP_BAR + 100);
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* arm track 3 on the next bar */
         run_to_tick(2 * LP_BAR + 200);
         tap_key(12, 100, 100);
@@ -2323,6 +2325,37 @@ int main(int argc, char **argv)
             n += mo_log[k] == 0x94;
         printf("   two cycles of the External loop: %d note-ons out\n", n);
         CHECK(n == 2, "an External loop sends its notes every cycle");
+        {   /* (6 Dec) each knob's CC number, set on the second page (CC NUMBERS): what another synth's firmware
+             * listens to (an FM-1's ...); set, not recorded; kept across channels; 0 (songs from before): standard */
+            int guard = 0, v0;
+            APP.page = PG_MAIN;
+            loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+            loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+            CHECK(APP.sel == 7 && APP.page == PG_SOUND && APP.sound_page == 1 && !strcmp(synth_page(7, 1)->title, "CC NUMBERS")
+                  && synth_param(7, 8) == 74, "External: PARA again: the CC NUMBERS page (knob 1: CC 74)");
+            v0 = looper_visible_count(&LP.t[7]);
+            while (synth_param(7, 8) != 23 && guard++ < 200) {
+                loupe_encoder(0, synth_param(7, 8) > 23 ? -1 : 1);
+                run_ms(3);
+            }
+            shot("32_ext_cc_numbers");
+            CHECK(synth_param(7, 8) == 23 && looper_visible_count(&LP.t[7]) == v0, "External: knob 1 set to send CC 23");
+            loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+            loupe_button(BTN_PARA, 1); loupe_button(BTN_PARA, 0);
+            CHECK(APP.sound_page == 0 && !strcmp(synth_page(7, 0)->p[0].label, "23")
+                  && !strcmp(synth_page(7, 0)->p[0].name, "CC 23") && !strcmp(synth_page(7, 0)->p[1].name, "CC 71 RESONANCE"),
+                  "External: the CC page shows it (and the usual meaning where there is one)");
+            m0 = mo_n;
+            loupe_encoder(0, 5);
+            run_ms(10);
+            CHECK(mo_find(m0, 0xB4, 23) >= 0 && mo_find(m0, 0xB4, 74) < 0, "External: knob 1 now sends CC 23");
+            synth_load_preset(7, 2);
+            CHECK(synth_param(7, 8) == 23, "External: another channel keeps the CC numbers");
+            synth_load_preset(7, 4);
+            synth_set_param(7, 8, 0);
+            CHECK(synth_param(7, 8) == 74, "External: a song from before (no number): the standard CC");
+            APP.page = PG_MAIN;
+        }
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(50);
     }
@@ -2788,6 +2821,7 @@ int main(int argc, char **argv)
             run_ms(20);
         }
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3, empty: record from stop */
+        run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         {   /* the count-in: four clicks, the first on the press (it went missing: three heard, 2 Dec) */
             long c0 = frame_pos, bf = (long)LP_SR * 600 / LP.bpm10;
