@@ -27,6 +27,10 @@ static int32_t clk_n;                  /* following: clocks since the start (the
 static uint32_t clk_frac;              /* master, stopped: toward the next clock, ticks Q16 */
 static uint8_t clk_start;              /* master: Start and the clock at tick 0 go out with the next block */
 
+static void scene_changes(int32_t g0, int32_t g1, int32_t *from);
+static void switch_now(int i);
+static void clip_switch(int i, int s, int32_t anchor, int32_t at);
+
 /* the undo history: hist[0 .. hn) can be undone (the newest last), hist[hn .. hn + hr) redone */
 static struct { uint8_t trk, pass; } hist[LP_UNDO_STEPS];
 static uint8_t hn, hr;
@@ -244,7 +248,8 @@ static void reset_track(int i)
     track_lp_t *t = &LP.t[i];
     uint8_t q_on = t->q_on, q_grid = t->q_grid, q_str = t->q_str, replace = t->replace, muted = t->muted;
     uint8_t swing = t->swing;
-    lp_memset(t, 0, sizeof *t);
+    /* everything but the events (the scenes' kept clips are at the array's top; nev 0 empties the loop) */
+    lp_memset(&t->nev, 0, (uint32_t)(sizeof *t - (uint32_t)((char *)&t->nev - (char *)t)));
     t->swing = swing;
     t->q_on = q_on;
     t->q_grid = q_grid;
@@ -396,7 +401,7 @@ static void rec_event(int i, int32_t p, int kind, int d1, int d2)
     track_lp_t *t = &LP.t[i];
     lev_t e;
     uint16_t at, k;
-    if (t->nev >= LP_MAXEV) {
+    if (t->nev >= LP.sc[i].top) {                    /* (the rest of the array keeps the other scenes' clips) */
         t->full = 1;
         return;
     }
@@ -718,6 +723,10 @@ void looper_copy(int s, int d)
         lev_t *c;
         if (!vis(a, e))
             continue;
+        if (b->nev >= LP.sc[d].top) {
+            b->full = 1;
+            break;
+        }
         c = &b->ev[b->nev++];
         *c = *e;
         c->born = 1;
@@ -740,6 +749,7 @@ void looper_init(void)
         reset_track(i);
     }
     hn = hr = 0;
+    looper_load_scenes(0);
     LP.close_q = CQ_BAR;
     LP.countin = 1;
     LP.stop_at = (int32_t)0x80000000;
@@ -808,6 +818,13 @@ void looper_stop(int at_bar_end)
     LP.xport = XP_STOPPED;
     LP.gtick = 0;
     LP.stop_at = (int32_t)0x80000000;
+    for (i = 0; i < LP_NTRK; i++)                    /* scene changes still waiting: made (play starts there) */
+        if (LP.sc[i].next >= 0)
+            clip_switch(i, LP.sc[i].next, 0, 0);
+    if (LP.scene_next >= 0) {
+        LP.scene = (uint8_t)LP.scene_next;
+        LP.scene_next = -1;
+    }
 }
 
 /* ------------------------------------------------------------ MIDI clock --- */
@@ -893,7 +910,10 @@ void looper_rec_button(int i)
 {
     track_lp_t *t = &LP.t[i];
     int32_t g = LP.gtick, q = quantum();
-    int starting = t->state == TS_EMPTY || (t->state == TS_PLAY && !t->od) || !looper_has_loop(t);
+    int starting;
+    if (LP.sc[i].next >= 0)                          /* a change waiting: now, the take is for where it goes */
+        switch_now(i);
+    starting = t->state == TS_EMPTY || (t->state == TS_PLAY && !t->od) || !looper_has_loop(t);
     if (starting && t->state != TS_REC && t->state != TS_ARMED)
         end_others(i);
     if (!looper_has_loop(t) && t->state == TS_PLAY)
@@ -1095,7 +1115,7 @@ static void len_push(track_lp_t *t, uint16_t from, uint16_t to)
 static void add_event(track_lp_t *t, uint16_t tick, int kind, int d1, int d2)
 {
     lev_t *e;
-    if (t->nev >= LP_MAXEV) {
+    if (t->nev >= LP.sc[t - LP.t].top) {
         t->full = 1;
         return;
     }
@@ -1244,7 +1264,7 @@ void looper_set_quant(int i, int on, int grid, int strength)
 /* ---------------------------------------------------------------- block --- */
 void looper_block(void)
 {
-    int32_t g0, g1, b;
+    int32_t g0, g1, b, from[LP_NTRK];
     int i;
     LP.blocks++;
     if (LP.xport == XP_STOPPED) {
@@ -1302,6 +1322,7 @@ void looper_block(void)
         looper_stop(0);
         return;
     }
+    scene_changes(g0, g1, from);
     for (i = 0; i < LP_NTRK; i++) {
         track_lp_t *t = &LP.t[i];
         switch (t->state) {
@@ -1318,7 +1339,7 @@ void looper_block(void)
             }
             break;
         case TS_PLAY:
-            play_track(i, g0, g1);
+            play_track(i, from[i], g1);
             break;
         default:
             break;
@@ -1358,7 +1379,7 @@ void looper_load_event(int i, int tick, int kind, int d1, int d2)
 {
     track_lp_t *t = &LP.t[i];
     lev_t *e;
-    if (t->state != TS_PLAY || t->nev >= LP_MAXEV || tick < 0 || tick >= t->len || kind > EV_MOD)
+    if (t->state != TS_PLAY || t->nev >= LP.sc[i].top || tick < 0 || tick >= t->len || kind > EV_MOD)
         return;
     e = &t->ev[t->nev++];
     e->tick = e->etick = (uint16_t)tick;
@@ -1394,4 +1415,413 @@ int looper_visible_count(const track_lp_t *t)
     for (k = 0; k < t->nev; k++)
         n += vis(t, &t->ev[k]);
     return n;
+}
+
+/* ---------------------------------------------------------------- scenes --- */
+static void swap_ev(lev_t *a, lev_t *b)
+{
+    lev_t x = *a;
+    *a = *b;
+    *b = x;
+}
+static void rev_ev(lev_t *e, int a, int b)       /* e[a .. b) the other way round */
+{
+    for (b--; a < b; a++, b--)
+        swap_ev(&e[a], &e[b]);
+}
+static void rot_ev(lev_t *e, int a, int b, int k)   /* e[a .. b) rotated left by k */
+{
+    if (k <= 0 || k >= b - a)
+        return;
+    rev_ev(e, a, a + k);
+    rev_ev(e, a + k, b);
+    rev_ev(e, a, b);
+}
+static void move_ev(lev_t *e, int to, int from, int n)   /* e[from .. from + n) to e[to ..] (they may overlap) */
+{
+    int k;
+    if (to < from)
+        for (k = 0; k < n; k++)
+            e[to + k] = e[from + k];
+    else if (to > from)
+        for (k = n - 1; k >= 0; k--)
+            e[to + k] = e[from + k];
+}
+
+/* the loop the song keeps time by: the longest playing (except one track), -1 none */
+static int lead_track(int except)
+{
+    int i, best = -1;
+    for (i = 0; i < LP_NTRK; i++) {
+        const track_lp_t *t = &LP.t[i];
+        if (i == except || t->state != TS_PLAY || !looper_has_loop(t))
+            continue;
+        if (best < 0 || t->len > LP.t[best].len)
+            best = i;
+    }
+    return best;
+}
+
+/* the next boundary of a grid (period from anchor), or the one just past if only by a 1/32 (on it, played late) */
+static int32_t boundary(int32_t period, int32_t anchor)
+{
+    int32_t g = LP.gtick, prev;
+    if (g < 0)
+        return 0;                                    /* the count-in: the downbeat */
+    if (g < anchor)
+        return anchor;
+    prev = anchor + floordiv(g - anchor, period) * period;
+    return g - prev <= LATE_GRACE ? prev : prev + period;
+}
+
+/* the notes the loop is sounding end; a bend, mod or pressure it moved goes back */
+static void loop_release(int i)
+{
+    track_lp_t *t = &LP.t[i];
+    uint8_t ln[LANE_BYTES];
+    int n;
+    for (n = 0; n < 128; n++)
+        if (pmap[i][n]) {
+            out_note(i, pmap[i][n] - 1, 0, 0);
+            pmap[i][n] = 0;
+        }
+    lanes_present(t, ln);
+    if (get_bit(ln, LN_BEND))
+        out_bend(i, 8192);
+    if (get_bit(ln, LN_MOD))
+        out_mod(i, 0);
+    if (get_bit(ln, LN_PRESS))
+        out_press(i, 0);
+}
+
+/* track i to its clip in scene s, its position 0 at `anchor` (at: the tick it happens). What it played goes into the
+ * scene it leaves, flattened: a first take on the way closes here (an armed one is dropped), an overdub stops */
+static void clip_switch(int i, int s, int32_t anchor, int32_t at)
+{
+    track_lp_t *t = &LP.t[i];
+    tscene_t *sc = &LP.sc[i];
+    lev_t *ev = t->ev;
+    lclip_t b;
+    uint16_t na = 0, nb, top = sc->top, lena = 0, r;
+    int8_t tr = t->transpose;
+    int k;
+    sc->next = -1;
+    if (s < 0 || s >= LP_SCENES || s == sc->cur)
+        return;
+    if (t->state == TS_ARMED) {
+        reset_track(i);
+    } else if (t->state == TS_REC) {
+        if (at > t->rec_start && at - t->rec_start <= LP_MAXLEN) {
+            t->close_at = at;
+            finalize(i);
+        } else {
+            reset_track(i);
+        }
+    }
+    if (t->od) {
+        close_held(i);
+        t->od = 0;
+        t->pend = 0;
+    }
+    loop_release(i);
+    if (t->state == TS_PLAY && looper_has_loop(t)) {   /* the loop as it sounds, pass 1 */
+        lena = t->len;
+        for (r = 0; r < t->nev; r++) {
+            lev_t e = ev[r];
+            if (!vis(t, &e))
+                continue;
+            e.born = 1;
+            e.dead = 0;
+            e.cyc = 0;
+            ev[na++] = e;
+        }
+    }
+    b = sc->c[s];
+    nb = b.len ? b.n : 0;
+    /* [A gap S_pre B S_post] -> [B gap' A S_pre S_post], moving only events (never the gap): B to the stash's front,
+     * then down after A, the two swapped, A up to the stash */
+    if (nb) {
+        rot_ev(ev, top, b.off + nb, b.off - top);    /* [B S_pre] */
+        move_ev(ev, na, top, nb);                    /* [A B ...] */
+        rot_ev(ev, 0, na + nb, na);                  /* [B A ...] */
+        move_ev(ev, top + nb - na, nb, na);          /* [B ... A S_pre S_post] */
+        for (k = 0; k < LP_SCENES; k++)
+            if (k != s && sc->c[k].len && sc->c[k].off < b.off)
+                sc->c[k].off = (uint16_t)(sc->c[k].off + nb);
+    } else {
+        move_ev(ev, top - na, 0, na);
+    }
+    sc->top = (uint16_t)(top + nb - na);
+    sc->c[s].off = sc->c[s].n = sc->c[s].len = 0;
+    if (lena) {
+        sc->c[sc->cur].off = sc->top;
+        sc->c[sc->cur].n = na;
+        sc->c[sc->cur].len = lena;
+    } else {
+        sc->c[sc->cur].off = sc->c[sc->cur].n = sc->c[sc->cur].len = 0;
+    }
+    sc->cur = (uint8_t)s;
+    reset_track(i);                                  /* (its history ends: the clips changed hands) */
+    t->transpose = tr;
+    if (b.len) {
+        t->nev = nb;
+        t->len = b.len;
+        t->cur_pass = t->max_pass = t->rec_pass = 1;
+        t->state = TS_PLAY;
+        t->anchor = anchor;
+        rebuild(t);
+        cursor_dirty[i] = 1;
+        if (LP.xport != XP_STOPPED)
+            chase(i, at >= anchor ? tpos(t, at) : 0);
+    }
+}
+
+/* a track's waiting change, now (its record button: the take is for the scene it goes to) */
+static void switch_now(int i)
+{
+    int L = lead_track(i);
+    int32_t g = LP.xport == XP_STOPPED ? 0 : LP.gtick;
+    clip_switch(i, LP.sc[i].next, L >= 0 && LP.xport != XP_STOPPED ? LP.t[L].anchor : g, g);
+}
+
+/* a kept copy of each track's loop as scene s's clip (where s has none): s then starts as what plays */
+static void scene_copy(int s)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++) {
+        track_lp_t *t = &LP.t[i];
+        tscene_t *sc = &LP.sc[i];
+        uint16_t n, k, w;
+        if (sc->cur == s || sc->c[s].len || t->state != TS_PLAY || !looper_has_loop(t))
+            continue;
+        n = (uint16_t)looper_visible_count(t);
+        if (sc->top - t->nev < n) {
+            LP.scene_full |= (uint8_t)(1u << i);     /* no room for a second copy on this track */
+            continue;
+        }
+        w = (uint16_t)(sc->top - n);
+        sc->c[s].off = w;
+        sc->c[s].n = n;
+        sc->c[s].len = t->len;
+        for (k = 0; k < t->nev; k++) {
+            lev_t e = t->ev[k];
+            if (!vis(t, &e))
+                continue;
+            e.born = 1;
+            e.dead = 0;
+            e.cyc = 0;
+            t->ev[w++] = e;
+        }
+        sc->top = (uint16_t)(sc->top - n);
+    }
+}
+
+void looper_scene(int s, int copy)
+{
+    int i, l, moves = 0;
+    int32_t at;
+    if (s < 0 || s >= LP_SCENES)
+        return;
+    if (copy)
+        scene_copy(s);
+    if (LP.xport == XP_STOPPED) {                    /* stopped: at once (play starts every loop at 0) */
+        for (i = 0; i < LP_NTRK; i++)
+            clip_switch(i, s, 0, 0);
+        LP.scene = (uint8_t)s;
+        LP.scene_next = -1;
+        return;
+    }
+    l = lead_track(-1);
+    at = l >= 0 ? boundary(LP.t[l].len, LP.t[l].anchor) : boundary(LP_BAR, 0);
+    for (i = 0; i < LP_NTRK; i++) {
+        tscene_t *sc = &LP.sc[i];
+        if (sc->cur == s) {                          /* there already (a change of its own waiting: dropped) */
+            sc->next = -1;
+            continue;
+        }
+        sc->next = (int8_t)s;
+        sc->at = at;
+        sc->align = 0;
+        moves++;
+    }
+    if (moves) {
+        LP.scene_next = (int8_t)s;
+        LP.scene_at = at;
+    } else {
+        LP.scene = (uint8_t)s;
+        LP.scene_next = -1;
+    }
+}
+
+void looper_scene_cancel(void)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        LP.sc[i].next = -1;
+    LP.scene_next = -1;
+}
+
+void looper_track_scene(int i, int s)
+{
+    tscene_t *sc = &LP.sc[i];
+    if (s < 0 || s >= LP_SCENES)
+        return;
+    if (s == sc->cur) {                              /* where it is: its waiting change goes */
+        sc->next = -1;
+        return;
+    }
+    if (LP.xport == XP_STOPPED) {
+        clip_switch(i, s, 0, 0);
+        return;
+    }
+    sc->next = (int8_t)s;
+    sc->at = boundary(LP_BAR, 0);
+    sc->align = 1;
+}
+
+/* a kept clip out of the array: the clips below it move up into its place */
+static void drop_clip(int i, int s)
+{
+    tscene_t *sc = &LP.sc[i];
+    lev_t *ev = LP.t[i].ev;
+    lclip_t c = sc->c[s];
+    int k, j;
+    if (!c.len)
+        return;
+    for (j = c.off - 1; j >= (int)sc->top; j--)
+        ev[j + c.n] = ev[j];
+    for (k = 0; k < LP_SCENES; k++)
+        if (k != s && sc->c[k].len && sc->c[k].off < c.off)
+            sc->c[k].off = (uint16_t)(sc->c[k].off + c.n);
+    sc->top = (uint16_t)(sc->top + c.n);
+    sc->c[s].off = sc->c[s].n = sc->c[s].len = 0;
+}
+
+void looper_scene_clear(int s)
+{
+    int i;
+    if (s < 0 || s >= LP_SCENES)
+        return;
+    for (i = 0; i < LP_NTRK; i++) {
+        tscene_t *sc = &LP.sc[i];
+        if (sc->cur == s)
+            looper_clear(i);
+        else
+            drop_clip(i, s);
+        if (sc->next == s)
+            sc->next = -1;
+    }
+    if (LP.scene_next == s)
+        LP.scene_next = -1;
+}
+
+int looper_track_scene_used(int i, int s)
+{
+    const tscene_t *sc = &LP.sc[i];
+    if (s < 0 || s >= LP_SCENES)
+        return 0;
+    return sc->cur == s ? looper_has_loop(&LP.t[i]) || LP.t[i].state == TS_REC : sc->c[s].len != 0;
+}
+
+int looper_scene_used(int s)
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        if (looper_track_scene_used(i, s))
+            return 1;
+    return 0;
+}
+
+int looper_scenes_in_use(void)
+{
+    int i, s;
+    if (LP.scene || LP.scene_next >= 0)
+        return 1;
+    for (i = 0; i < LP_NTRK; i++) {
+        if (LP.sc[i].cur || LP.sc[i].next >= 0)
+            return 1;
+        for (s = 0; s < LP_SCENES; s++)
+            if (LP.sc[i].c[s].len)
+                return 1;
+    }
+    return 0;
+}
+
+/* a block: the changes due in it, each track's at its tick (its loop played up to there first); the position 0 of
+ * what comes in: the change (a scene) or the loops' (a track alone, in time) */
+static void scene_changes(int32_t g0, int32_t g1, int32_t *from)
+{
+    int i;
+    if (LP.scene_next >= 0 && g1 >= LP.scene_at) {
+        LP.scene = (uint8_t)LP.scene_next;
+        LP.scene_next = -1;
+    }
+    for (i = 0; i < LP_NTRK; i++) {
+        tscene_t *sc = &LP.sc[i];
+        track_lp_t *t = &LP.t[i];
+        int32_t at = sc->at, anchor = at;
+        from[i] = g0;
+        if (sc->next < 0 || g1 < at)
+            continue;
+        if (at > g0 && t->state == TS_PLAY)
+            play_track(i, g0, at);
+        if (sc->align) {
+            int l = lead_track(i);
+            if (l >= 0)
+                anchor = LP.t[l].anchor;
+        }
+        clip_switch(i, sc->next, anchor, at);
+        from[i] = at;                                /* (a change a 1/32 late: what it missed plays now) */
+    }
+}
+
+void looper_load_scenes(int song)
+{
+    int i, s;
+    for (i = 0; i < LP_NTRK; i++) {
+        tscene_t *sc = &LP.sc[i];
+        for (s = 0; s < LP_SCENES; s++)
+            sc->c[s].off = sc->c[s].n = sc->c[s].len = 0;
+        sc->top = LP_MAXEV;
+        sc->cur = (uint8_t)lp_clamp(song, 0, LP_SCENES - 1);
+        sc->next = -1;
+        sc->align = 0;
+        sc->at = 0;
+    }
+    LP.scene = (uint8_t)lp_clamp(song, 0, LP_SCENES - 1);
+    LP.scene_next = -1;
+}
+
+void looper_load_track_scene(int i, int cur)
+{
+    LP.sc[i].cur = (uint8_t)lp_clamp(cur, 0, LP_SCENES - 1);
+}
+
+int looper_load_clip(int i, int s, int len, int n)
+{
+    tscene_t *sc = &LP.sc[i];
+    if (s < 0 || s >= LP_SCENES || s == sc->cur || sc->c[s].len || len < LP_BEAT / 2 || len > LP_MAXLEN || n < 0
+        || n > sc->top - LP.t[i].nev)
+        return 0;
+    sc->top = (uint16_t)(sc->top - n);
+    sc->c[s].off = sc->top;
+    sc->c[s].n = (uint16_t)n;
+    sc->c[s].len = (uint16_t)len;
+    return 1;
+}
+
+void looper_load_clip_event(int i, int s, int k, int tick, int kind, int d1, int d2)
+{
+    const lclip_t *c = &LP.sc[i].c[s];
+    lev_t *e;
+    if (s < 0 || s >= LP_SCENES || !c->len || k < 0 || k >= c->n)
+        return;
+    e = &LP.t[i].ev[c->off + k];
+    e->tick = e->etick = (uint16_t)(tick >= 0 && tick < c->len ? tick : 0);
+    e->kind = (uint8_t)(kind <= EV_MOD ? kind : EV_PARAM);
+    e->d1 = (uint8_t)d1;
+    e->d2 = (uint8_t)d2;
+    e->born = 1;
+    e->dead = 0;
+    e->cyc = 0;
 }

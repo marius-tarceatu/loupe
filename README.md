@@ -35,6 +35,25 @@ first (the flash backup, the install, the first tests, the way back).
 
 On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLOBE page shows the audio's CPU share.
 
+## Scenes
+
+Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a bridge ...) and plays one of them.
+
+- **PAD BANK** goes LOOPS -> SCENES -> PLAY. In SCENES the bottom pads are the scenes (the song's white, the ones
+  with loops lit, the one coming blinking with the beat), the top pads the tracks (a tap: select / record, as ever)
+- **a scene pad** moves every track to its loop in that scene at the end of the phrase (when the longest loop
+  playing comes round), all starting together; a track with nothing there goes quiet (the part you play live). Tapped
+  again before then: cancelled. Stopped: at once
+- **a track pad held + a scene pad**: that track alone moves, at the next bar and in time with the rest, so you can
+  record its part for the chorus while the verse plays (its pad records, as ever), then hold + tap scene 1 to put it
+  back until the chorus comes
+- **SHIFT + an empty scene pad**: the scene starts as a copy of what plays (keep the drums, change the rest);
+  **hold a scene pad 2 s**: cleared
+- the screen: the header shows the song's scene (S2; S1>2 while 2 is coming), a strip shows its track's scene number
+  when it is on another one
+- a track's loops in all its scenes share its 1024 events; a track's undo history ends where it changes scene; the
+  song saves every scene (format 3: older firmware won't load such a song)
+
 ## Effects, arpeggiator and more (step 7)
 
 - **FX page** (FX): the selected track's reverb and delay sends (recorded like its knobs; a drum kit's delay send is
@@ -113,7 +132,7 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
   - PERC (General MIDI's hand percussion): C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
     F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; the next octave the same but D# clave,
     E woodblock, G splash, A triangle
-- PAD BANK turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
+- PAD BANK (to PLAY) turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
 - reverb and delay sends are kept and act once the FX arrive (step 7)
 
 ## VA synth (step 3)

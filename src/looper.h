@@ -26,6 +26,13 @@
  * value at the play position. A lane no pass has any more goes back to where it was before its first move (`base`;
  * bend to the middle, mod and pressure to 0).
  *
+ * Scenes (6 Dec), as Ableton's: each track has a clip a scene (8), and plays one of them; a scene launched moves every
+ * track to its clip there at the end of the phrase (the longest loop playing comes round), all starting together;
+ * one track can move alone (at the next bar, in time with the rest), to record a part for a scene while another
+ * plays. A track's kept clips share its event array with the loop playing: they fill its top (ev[top ..]), the loop
+ * the bottom, and a change is two rotations in place (no copy, no second buffer); a clip changing hands is flattened
+ * (its visible events, pass 1), so the track's undo history ends there.
+ *
  * Threading: everything here runs in the audio context (lp_block). The control side talks to it through
  * commands (looper_cmd_*), queued by app.c and applied at the start of a block. The UI only reads. */
 #ifndef LOUPE_LOOPER_H
@@ -74,8 +81,24 @@ typedef struct {
     uint8_t nlenh;
 } track_lp_t;
 
+#define LP_SCENES 8
+typedef struct { uint16_t off, n, len; } lclip_t;   /* a kept clip: ev[off .. off + n) of its track, its length */
+typedef struct {
+    lclip_t c[LP_SCENES];        /* each scene's clip (len 0: none); the one of the scene playing unused (the loop) */
+    uint16_t top;                /* the kept clips fill ev[top .. LP_MAXEV): the loop has ev[0 .. top) */
+    uint8_t cur;                 /* the scene the track plays */
+    int8_t next;                 /* the scene it moves to at `at` (-1 none) */
+    uint8_t align;               /* (moving alone: in time with the loops playing; with a scene: from its start) */
+    int32_t at;
+} tscene_t;
+
 typedef struct {
     track_lp_t t[LP_NTRK];
+    tscene_t sc[LP_NTRK];
+    uint8_t scene;               /* the scene last launched (the song's) */
+    int8_t scene_next;           /* launched, starting at scene_at (-1 none) */
+    uint8_t scene_full;          /* tracks a scene copy found no room on (bits; the app tells, then clears) */
+    int32_t scene_at;
     int32_t gtick;               /* global tick */
     uint32_t gfrac;              /* its fraction, Q16 */
     uint16_t bpm10;              /* tempo, BPM x 10 */
@@ -140,7 +163,15 @@ void looper_set_swing(int trk, int swing);      /* 0..127 */
 void looper_set_tempo(int bpm10);
 void looper_set_transpose(int trk, int semis);  /* -24..24: what sounds moves at once (notes held end where they began) */
 void looper_copy(int src, int dst);             /* dst becomes src's loop (as it sounds now, one pass, in phase with
-                                                 * it) and settings; dst's own loop and history go */
+                                                 * it) and settings; dst's own loop and history go (its other
+                                                 * scenes' clips stay) */
+/* scenes: launched, every track to its clip in scene s at the end of the phrase (at once while stopped; copy: s
+ * empty gets the loops playing first, so it starts as the scene playing); a track alone to its clip in s at the next
+ * bar (its own record button: at once); a scene cleared (the loops playing it emptied, the kept clips dropped) */
+void looper_scene(int s, int copy);
+void looper_scene_cancel(void);                 /* the changes waiting: none */
+void looper_track_scene(int trk, int s);
+void looper_scene_clear(int s);
 uint32_t looper_tick_inc(void);                 /* ticks a block, Q16 (the tempo, led or followed) */
 
 /* queries (any context) */
@@ -148,11 +179,18 @@ int looper_bar_beat(int *bar, int *beat);        /* 1-based; returns 0 while sto
 int looper_track_bars(const track_lp_t *t);      /* length in bars, rounded up */
 int looper_visible_count(const track_lp_t *t);
 int looper_auto_lanes(const track_lp_t *t);      /* automation lanes with visible moves */
+int looper_track_scene_used(int trk, int s);     /* the track has a loop in scene s (playing it or kept) */
+int looper_scene_used(int s);                    /* any track has */
+int looper_scenes_in_use(void);                  /* anything beyond scene 1 (a kept clip, a scene, a change) */
 
 /* loading a session (the audio held): a track's loop from scratch, its events one by one (pass 1, no history) */
 void looper_load_begin(int trk, int len);       /* len 0: an empty track */
 void looper_load_event(int trk, int tick, int kind, int d1, int d2);
 void looper_load_end(int trk);                  /* after its quantize settings are set */
+void looper_load_scenes(int song);              /* no kept clips, every track on scene `song` (before the tracks) */
+void looper_load_track_scene(int trk, int cur);
+int looper_load_clip(int trk, int s, int len, int n);  /* a kept clip (after the track's loop): 0 if it can't be */
+void looper_load_clip_event(int trk, int s, int k, int tick, int kind, int d1, int d2);
 static inline int looper_is_auto(const lev_t *e) { return e->kind >= EV_PARAM; }
 static inline int looper_has_loop(const track_lp_t *t) { return t->len && t->cur_pass; }
 static inline int looper_recording(const track_lp_t *t) { return t->state == TS_REC || (t->state == TS_PLAY && t->od); }

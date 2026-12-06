@@ -1126,11 +1126,15 @@ int main(int argc, char **argv)
             for (slot = 0; slot < 16; slot++) {
                 long t1;
                 int pk;
-                loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                while (APP.padmode != PM_PLAY) {   /* (PAD BANK: LOOPS, SCENES, PLAY) */
+                    loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                }
                 t1 = frame_pos;
                 loupe_pad(slot < 8 ? slot + 8 : slot - 8, 120, 1);   /* play mode: sound 1 bottom left */
                 loupe_pad(slot < 8 ? slot + 8 : slot - 8, 0, 0);
-                loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                while (APP.padmode != PM_LOOPS) {
+                    loupe_button(BTN_PADBANK, 1); loupe_button(BTN_PADBANK, 0);
+                }
                 run_ms(220);
                 pk = peak_in(t1, frame_pos);
                 if (pk < 600) {
@@ -3530,6 +3534,280 @@ int main(int argc, char **argv)
             CHECK(LP.t[T].len == 8 * LP_BAR, "16 bars: halving gives 8");
             APP.page = PG_MAIN;
         }
+    }
+    {   /* scenes (6 Dec), Ableton's way: a track moves alone to its clip in another scene (at the next bar, in time)
+         * while the rest plays; a part recorded there; back; the scene launched: every track at the phrase end,
+         * together, a track with nothing there quiet (the part played live); cancel; a copy; the song keeps them;
+         * cleared by a hold; and every clip survives any order of changes (the rotations) */
+        int T, k, m0, ok, sum;
+        looper_stop(0);
+        run_ms(20);
+        APP.page = PG_MAIN;
+        for (T = 0; T < LP_NTRK; T++) {
+            looper_clear(T);
+            looper_mute(T, 0);
+        }
+        looper_load_scenes(0);
+        for (T = 0; T < 4; T++) {                 /* External on channels 1-4: what plays is in the MIDI out */
+            synth_set_engine(T, ENG_EXT);
+            synth_load_preset(T, T);
+            APP.oct[T] = 0;
+            looper_set_transpose(T, 0);
+            looper_set_quant(T, 0, QG_16, 100);
+            looper_set_swing(T, 0);
+        }
+        looper_load_begin(0, LP_BAR);             /* the verse: track 1 a beat of 60, track 2 two bars of 61 a bar, */
+        for (k = 0; k < 4; k++) {
+            looper_load_event(0, k * LP_BEAT, EV_NOTEON, 60, 100);
+            looper_load_event(0, k * LP_BEAT + 100, EV_NOTEOFF, 60, 0);
+        }
+        looper_load_end(0);
+        looper_load_begin(1, 2 * LP_BAR);
+        for (k = 0; k < 2; k++) {
+            looper_load_event(1, k * LP_BAR, EV_NOTEON, 61, 100);
+            looper_load_event(1, k * LP_BAR + 200, EV_NOTEOFF, 61, 0);
+        }
+        looper_load_end(1);
+        looper_load_begin(3, LP_BAR);             /* track 4 a bar of 63 (the part played live in the chorus) */
+        looper_load_event(3, 0, EV_NOTEON, 63, 100);
+        looper_load_event(3, 300, EV_NOTEOFF, 63, 0);
+        looper_load_end(3);
+        APP.padmode = PM_LOOPS;
+        btn(BTN_PADBANK);
+        CHECK(APP.padmode == PM_SCENES && !strcmp(APP.toast, "PADS: SCENES") && loupe_led(BTN_PADBANK),
+              "scenes: PAD BANK from LOOPS goes to SCENES");
+        btn(BTN_PLAY);
+        run_to_tick(100);
+        loupe_pad(1, 100, 1);                     /* track 2's pad held, scene 2's tapped */
+        run_ms(5);
+        shot("70_scenes_track_held");
+        loupe_pad(9, 100, 1);
+        loupe_pad(9, 0, 0);
+        loupe_pad(1, 0, 0);
+        run_ms(5);
+        CHECK(APP.sel == 1 && LP.sc[1].next == 1 && LP.sc[1].at == LP_BAR && !strcmp(APP.toast, "PERC TO SCENE 2, NEXT BAR")
+              && LP.sc[0].next < 0 && LP.scene_next < 0, "scenes: a track pad held + a scene pad: that track alone, next bar");
+        CHECK(LP.t[1].state == TS_PLAY, "scenes: (and its release recorded nothing)");
+        m0 = mo_n;
+        run_to_tick(2 * LP_BAR - 10);
+        CHECK(LP.sc[1].cur == 1 && LP.t[1].state == TS_EMPTY && LP.sc[1].c[0].len == 2 * LP_BAR && LP.sc[1].c[0].n == 4,
+              "scenes: it moved to its empty clip in scene 2, its verse part kept");
+        CHECK(mo_find(m0, 0x91, 61) < 0 && mo_find(m0, 0x90, 60) >= 0, "scenes: it went quiet; the others played on");
+        shot("71_scenes_track_moved");
+        loupe_pad(1, 100, 1);                     /* its pad: records (into scene 2's clip) */
+        loupe_pad(1, 0, 0);
+        run_ms(5);
+        CHECK(LP.t[1].state == TS_ARMED && LP.t[1].rec_start == 2 * LP_BAR, "scenes: its pad records there");
+        run_to_tick(2 * LP_BAR + LP_BEAT);
+        tap_key(5, 100, 100);                     /* note 53, beat 2 */
+        run_to_tick(3 * LP_BAR - LP_BEAT);
+        loupe_pad(1, 100, 1);
+        loupe_pad(1, 0, 0);
+        run_to_tick(3 * LP_BAR + 20);
+        CHECK(LP.t[1].state == TS_PLAY && LP.t[1].len == LP_BAR && looper_visible_count(&LP.t[1]) == 2,
+              "scenes: a one-bar chorus part recorded in scene 2 while the verse played");
+        loupe_pad(1, 100, 1);                     /* back to the verse */
+        loupe_pad(8, 100, 1);
+        loupe_pad(8, 0, 0);
+        loupe_pad(1, 0, 0);
+        m0 = mo_n;
+        run_to_tick(4 * LP_BAR + 100);
+        CHECK(LP.sc[1].cur == 0 && LP.t[1].len == 2 * LP_BAR && LP.sc[1].c[1].len == LP_BAR && LP.sc[1].c[1].n == 2,
+              "scenes: back to the verse at the next bar, the chorus part kept");
+        CHECK(LP.t[1].anchor == 0 && mo_find(m0, 0x91, 61) >= 0, "scenes: in time with the others (its bar 1 on bar 5)");
+        loupe_pad(0, 100, 1);                     /* track 1 to scene 2 too: its chorus part (loaded here) */
+        loupe_pad(9, 100, 1);
+        loupe_pad(9, 0, 0);
+        loupe_pad(0, 0, 0);
+        run_to_tick(5 * LP_BAR + 50);
+        CHECK(LP.sc[0].cur == 1 && LP.t[0].state == TS_EMPTY, "scenes: (track 1 on scene 2)");
+        looper_load_begin(0, LP_BAR);
+        for (k = 0; k < 2; k++) {
+            looper_load_event(0, k * 2 * LP_BEAT, EV_NOTEON, 70, 100);
+            looper_load_event(0, k * 2 * LP_BEAT + 100, EV_NOTEOFF, 70, 0);
+        }
+        looper_load_end(0);
+        loupe_pad(0, 100, 1);
+        loupe_pad(8, 100, 1);
+        loupe_pad(8, 0, 0);
+        loupe_pad(0, 0, 0);
+        run_to_tick(6 * LP_BAR + 100);
+        CHECK(LP.sc[0].cur == 0 && LP.sc[0].c[1].len == LP_BAR && LP.sc[0].c[1].n == 4 && LP.sc[3].cur == 0,
+              "scenes: (track 1 back on the verse, its chorus part kept; track 4 never moved)");
+        loupe_pad(9, 100, 1);                     /* scene 2 launched */
+        loupe_pad(9, 0, 0);
+        run_ms(5);
+        CHECK(LP.scene_next == 1 && LP.scene_at == 8 * LP_BAR && !strcmp(APP.toast, "SCENE 2 AT THE PHRASE END"),
+              "scenes: scene 2 launched waits for the phrase end (the 2-bar part's: bar 9)");
+        shot("72_scenes_launched");
+        {
+            uint32_t a = loupe_pad_rgb(9), b;
+            run_ms(260);
+            b = loupe_pad_rgb(9);
+            CHECK(a != b && loupe_pad_rgb(8) == 0xFFFFFF, "scenes: its pad blinks with the beat; the song's scene's is white");
+        }
+        m0 = mo_n;
+        run_to_tick(8 * LP_BAR - 30);
+        CHECK(LP.scene == 0 && mo_find(m0, 0x90, 60) >= 0 && mo_find(m0, 0x93, 63) >= 0, "scenes: the verse plays on until then");
+        m0 = mo_n;
+        run_to_tick(8 * LP_BAR + LP_BEAT + 100);
+        for (ok = 1, T = 0; T < LP_NTRK; T++)
+            ok &= LP.sc[T].cur == 1 && LP.sc[T].next < 0;
+        CHECK(LP.scene == 1 && LP.scene_next < 0 && ok, "scenes: at the phrase end every track is on scene 2");
+        CHECK(mo_find(m0, 0x90, 70) >= 0 && mo_find(m0, 0x91, 53) >= 0, "scenes: the chorus parts come in together");
+        CHECK(mo_find(m0, 0x90, 60) < 0 && mo_find(m0, 0x93, 63) < 0 && LP.t[3].state == TS_EMPTY,
+              "scenes: the verse parts stop; track 4, with nothing in scene 2, quiet (to play live)");
+        CHECK(LP.t[0].anchor == 8 * LP_BAR && LP.t[1].anchor == 8 * LP_BAR, "scenes: all from their start at the change");
+        CHECK(looper_undo_peek() < 0, "scenes: undo doesn't reach back past a change");
+        shot("73_scenes_chorus");
+        loupe_pad(8, 100, 1);                     /* scene 1, then tapped again: cancelled */
+        loupe_pad(8, 0, 0);
+        run_ms(5);
+        CHECK(LP.scene_next == 0 && LP.scene_at == 9 * LP_BAR, "scenes: back to 1 waits for the end of the chorus' bar");
+        loupe_pad(8, 100, 1);
+        loupe_pad(8, 0, 0);
+        run_ms(5);
+        CHECK(LP.scene_next < 0 && LP.sc[0].next < 0 && !strcmp(APP.toast, "SCENE 1: CANCELLED"),
+              "scenes: the scene waiting tapped again: cancelled");
+        run_to_tick(9 * LP_BAR + 200);           /* (past the 1/32 that counts as on the bar) */
+        CHECK(LP.scene == 1, "scenes: (the chorus plays on)");
+        loupe_button(BTN_BT, 1);                  /* SHIFT + scene 3 (empty): a copy of what plays */
+        loupe_pad(10, 100, 1);
+        loupe_pad(10, 0, 0);
+        loupe_button(BTN_BT, 0);
+        run_ms(5);
+        CHECK(LP.sc[0].c[2].len == LP_BAR && LP.sc[0].c[2].n == 4 && LP.sc[1].c[2].n == 2 && LP.scene_next == 2,
+              "scenes: SHIFT + an empty scene: a copy of what plays there, launched");
+        loupe_button(BTN_BT, 1);
+        loupe_pad(8, 100, 1);
+        loupe_pad(8, 0, 0);
+        loupe_button(BTN_BT, 0);
+        run_ms(5);
+        CHECK(!strcmp(APP.toast, "SCENE 1 ISN'T EMPTY") && LP.scene_next == 2, "scenes: (not over one that has loops)");
+        run_to_tick(10 * LP_BAR + 50);
+        CHECK(LP.scene == 2 && LP.t[0].nev == 4 && LP.sc[0].c[1].n == 4 && LP.sc[0].c[0].n == 8,
+              "scenes: on the copy; the verse and the chorus kept");
+        CHECK(session_save(7) && store_data[7][4] == 3, "scenes: a song with scenes saves (format 3)");
+        looper_scene_clear(0);
+        looper_scene_clear(1);
+        k = session_load(7);
+        for (ok = 1, T = 0; T < LP_NTRK; T++)
+            ok &= LP.sc[T].cur == 2;
+        CHECK(k && ok && LP.scene == 2 && LP.sc[0].c[0].n == 8 && LP.sc[1].c[0].n == 4 && LP.sc[3].c[0].n == 2
+              && LP.sc[0].c[1].n == 4 && LP.sc[1].c[1].n == 2 && LP.sc[1].c[1].len == LP_BAR && LP.t[0].nev == 4,
+              "scenes: the song keeps every scene's clips and where each track is");
+        {
+            const lev_t *e = &LP.t[0].ev[LP.sc[0].c[1].off];
+            CHECK(e[0].kind == EV_NOTEON && e[0].d1 == 70 && e[0].tick == 0 && e[2].tick == 2 * LP_BEAT,
+                  "scenes: (a kept clip's notes as they were)");
+        }
+        store_len[7] = 0;
+        loupe_pad(9, 100, 1);                     /* scene 2 held: cleared at 2 s (its release launches nothing) */
+        run_ms(800);
+        CHECK(!strcmp(APP.toast, "KEEP HOLDING: CLEARS SCENE 2") && looper_scene_used(1), "scenes: a scene pad held: a warning first");
+        run_ms(1400);
+        loupe_pad(9, 0, 0);
+        run_ms(5);
+        CHECK(!looper_scene_used(1) && LP.scene == 2 && LP.scene_next < 0 && LP.sc[0].c[0].n == 8,
+              "scenes: held 2 s: that scene cleared, the others kept");
+        loupe_pad(1, 100, 1);                     /* a track's change waiting, then its pad: at once, armed there */
+        loupe_pad(8, 100, 1);
+        loupe_pad(8, 0, 0);
+        loupe_pad(1, 0, 0);
+        run_ms(400);
+        loupe_pad(1, 100, 1);
+        loupe_pad(1, 0, 0);
+        run_ms(5);
+        CHECK(LP.sc[1].cur == 0 && LP.sc[1].next < 0 && LP.t[1].state == TS_PLAY && LP.t[1].od,
+              "scenes: its record button with a change waiting: the change at once, the take there");
+        loupe_pad(1, 100, 1);
+        loupe_pad(1, 0, 0);
+        loupe_pad(9, 100, 1);                     /* launched, then stopped before it came: made at the stop */
+        loupe_pad(9, 0, 0);
+        run_ms(5);
+        looper_stop(0);
+        run_ms(10);
+        CHECK(LP.scene == 1 && LP.sc[2].cur == 1 && LP.scene_next < 0, "scenes: a change waiting when it stops: made");
+        loupe_pad(8, 100, 1);                     /* stopped: at once */
+        loupe_pad(8, 0, 0);
+        run_ms(5);
+        CHECK(LP.scene == 0 && LP.sc[0].cur == 0 && LP.scene_next < 0 && LP.t[0].nev == 8,
+              "scenes: stopped, a scene comes at once");
+        {   /* the moves: 2000 random changes, loads and clears on one track; every clip as it was */
+            static uint16_t ex[LP_SCENES][130];
+            static int exn[LP_SCENES];
+            uint32_t r = 12345;
+            int it, s, bad = 0;
+            T = 5;
+            looper_clear(T);
+            looper_load_scenes(0);
+            for (s = 0; s < LP_SCENES; s++)
+                exn[s] = 0;
+            for (it = 0; it < 2000 && !bad; it++) {
+                int cur;
+                r = r * 1103515245u + 12345u;
+                cur = LP.sc[T].cur;
+                if (!exn[cur] && (r >> 8) % 3 == 0) {        /* an empty clip: a loop loaded */
+                    int n = 1 + (int)((r >> 12) % 120);
+                    looper_load_begin(T, LP_BAR);
+                    for (k = 0; k < n; k++) {
+                        ex[cur][k] = (uint16_t)(k * 15);
+                        looper_load_event(T, k * 15, EV_NOTEON, (cur * 13 + k) & 127, 1 + k % 100);
+                    }
+                    looper_load_end(T);
+                    exn[cur] = n;
+                } else if ((r >> 8) % 17 == 0) {             /* a scene cleared */
+                    s = (int)((r >> 16) % LP_SCENES);
+                    looper_scene_clear(s);
+                    exn[s] = 0;
+                } else {
+                    looper_track_scene(T, (int)((r >> 16) % LP_SCENES));
+                }
+                cur = LP.sc[T].cur;
+                sum = LP.t[T].nev;
+                if (LP.t[T].nev != exn[cur])
+                    bad = 1;
+                for (k = 0; k < LP.t[T].nev && !bad; k++)
+                    bad = LP.t[T].ev[k].tick != ex[cur][k] || LP.t[T].ev[k].d1 != ((cur * 13 + k) & 127);
+                for (s = 0; s < LP_SCENES && !bad; s++) {
+                    const lclip_t *c = &LP.sc[T].c[s];
+                    if (s == cur)
+                        continue;
+                    if ((c->len != 0) != (exn[s] != 0) || (c->len && c->n != exn[s]))
+                        bad = 2;
+                    for (k = 0; k < c->n && !bad; k++)
+                        bad = LP.t[T].ev[c->off + k].tick != ex[s][k] || LP.t[T].ev[c->off + k].d1 != ((s * 13 + k) & 127) ? 3 : 0;
+                    if (c->len && (c->off < LP.sc[T].top || c->off + c->n > LP_MAXEV))
+                        bad = 4;
+                    sum += c->n;
+                }
+                if (!bad && LP_MAXEV - LP.sc[T].top + LP.t[T].nev != sum)
+                    bad = 5;
+            }
+            if (bad)
+                printf("   rotations: wrong at step %d (%d)\n", it, bad);
+            CHECK(!bad, "scenes: 2000 random changes, loads and clears on a track: every clip intact");
+        }
+        {   /* room: a track's loop and its kept clips share its 1024 events */
+            T = 6;
+            looper_clear(T);
+            looper_load_scenes(0);
+            looper_load_begin(T, LP_BAR);
+            for (k = 0; k < 500; k++)
+                looper_load_event(T, k * 3, EV_NOTEON, 40, 90);
+            looper_load_end(T);
+            looper_scene(1, 1);                   /* (stopped: copied and on it at once) */
+            CHECK(LP.sc[T].cur == 1 && LP.sc[T].c[0].n == 500 && LP.t[T].nev == 500, "scenes: a 500-event loop copied");
+            looper_scene(2, 1);
+            run_ms(5);
+            CHECK(!LP.sc[T].c[2].len && LP.sc[T].cur == 2 && LP.t[T].state == TS_EMPTY && !strcmp(APP.toast, "T7 FULL: NOT COPIED"),
+                  "scenes: no room for a third: not copied, and it says so");
+            looper_clear(T);
+            looper_load_scenes(0);
+        }
+        APP.padmode = PM_LOOPS;
+        for (T = 0; T < 4; T++)
+            synth_set_engine(T, ENG_VA);
     }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;

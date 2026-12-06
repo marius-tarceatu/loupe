@@ -5,7 +5,7 @@
 
 // buttons, in the firmware's order (src/loupe.h BTN_*): printed name, what Loupe does with it
 const BUTTONS = [
-  ['PAD BANK', 'pads: loops / play'], ['FADER BANK', 'faders 1-4 / 5-8'], ['◀', 'track / page'], ['▶', 'track / page'],
+  ['PAD BANK', 'pads: loops / scenes / play'], ['FADER BANK', 'faders 1-4 / 5-8'], ['◀', 'track / page'], ['▶', 'track / page'],
   ['OCT −', 'octave · ⇧transpose'], ['OCT +', 'octave · ⇧transpose'], ['ARP', 'arp · ⇧settings'],
   ['NOTE REPEAT', 'repeat · ⇧rate'], ['SCALE', 'undo · ⇧redo'],
   ['CHORD', 'metronome · ⇧tap'], ['GLOBE', 'global'], ['BT', 'shift'], ['PATCH', 'presets · ⇧engine'],

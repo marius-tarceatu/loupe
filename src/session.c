@@ -13,7 +13,9 @@
  *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
  *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), 0 x 5; the events, each
- *                tick (2), kind, d1, d2
+ *                tick (2), kind, d1, d2 (the loop each track plays)
+ *   scenes (v3, 6 Dec: written when anything is beyond scene 1): the song's scene, 0; then each track: the scene it
+ *                plays, its kept clips (count); each clip: its scene, len (2), events (2), the events as above
  *   the FNV-1a hash of everything before it (4)
  * Version 1 (step 6) is read too: no effects (the defaults; sends 0), no transpose, no arp.
  * A slot that doesn't match (magic, version, sizes, hash) is not loaded, and nothing changes.
@@ -28,7 +30,7 @@
 #include "session.h"
 #include "arp.h"
 
-#define S_VERSION 2
+#define S_VERSION 3            /* (written as 2 when the song has no scenes: older firmware loads it) */
 
 /* the stream: 256 bytes at a time through the platform's storage, hashed as it goes */
 static uint8_t sb[256];
@@ -140,7 +142,7 @@ int session_save(int slot)
     for (i = 0; i < LP_NTRK; i++)
         loops += has_loop(&LP.t[i]);
     w_put((const uint8_t *)"LOUP", 4);
-    w_u8(S_VERSION);
+    w_u8(looper_scenes_in_use() ? 3 : 2);
     w_u8(LP_NTRK);
     w_u8(loops);
     w_u16(LP.bpm10);
@@ -211,6 +213,33 @@ int session_save(int slot)
                 w_u8(e->d2);
             }
     }
+    if (looper_scenes_in_use()) {                /* the scenes: where each track is, the clips it keeps */
+        w_u8(LP.scene);
+        w_u8(0);
+        for (i = 0; i < LP_NTRK; i++) {
+            const tscene_t *sc = &LP.sc[i];
+            int s, nk = 0;
+            for (s = 0; s < LP_SCENES; s++)
+                nk += s != sc->cur && sc->c[s].len;
+            w_u8(sc->cur);
+            w_u8(nk);
+            for (s = 0; s < LP_SCENES; s++) {
+                const lclip_t *cl = &sc->c[s];
+                if (s == sc->cur || !cl->len)
+                    continue;
+                w_u8(s);
+                w_u16(cl->len);
+                w_u16(cl->n);
+                for (k = 0; k < cl->n; k++) {
+                    const lev_t *e = &LP.t[i].ev[cl->off + k];
+                    w_u16(e->tick);
+                    w_u8(e->kind);
+                    w_u8(e->d1);
+                    w_u8(e->d2);
+                }
+            }
+        }
+    }
     h[0] = (uint8_t)shash;
     h[1] = (uint8_t)(shash >> 8);
     h[2] = (uint8_t)(shash >> 16);
@@ -234,13 +263,15 @@ int session_erase(int slot)
 static int parse(int slot, int apply)
 {
     uint8_t h[16], fx[16];
-    int i, k, ok, v;
+    int i, k, ok, v, nact[LP_NTRK];
     if (!m_src && !loupe_store_open(slot, 0))
         return 0;
     s_begin();
-    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && (h[4] == 1 || h[4] == 2)
+    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 3
          && h[5] == LP_NTRK;
     v = ok ? h[4] : 0;
+    if (ok && apply)
+        looper_load_scenes(0);                   /* (no kept clips: the tracks' loops load into empty arrays) */
     if (ok && v >= 2)
         ok = r_get(fx, 16);
     if (ok && apply) {
@@ -269,12 +300,13 @@ static int parse(int slot, int apply)
         }
     }
     for (i = 0; ok && i < LP_NTRK; i++) {
-        uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], tx[16] = {0, 0, 64, 0, AM_UP, AR_16, 1, 60, 0}, nb[2];
+        uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], tx[16] = {0, 0, 64, 0, AM_UP, AR_16, 1, 60, 0}, nb[2] = {0, 0};
         int len, n;
         ok = r_get(th, 12) && r_get(prm, SP_COUNT) && r_get(dr, (int)sizeof dr) && (v < 2 || r_get(tx, 16))
              && r_get(nb, 2);
         len = th[9] | th[10] << 8;
         n = nb[0] | nb[1] << 8;
+        nact[i] = n;
         if (!ok || th[0] >= ENG_COUNT || len > LP_MAXLEN || n > LP_MAXEV)
             ok = 0;
         if (ok && apply) {
@@ -321,6 +353,42 @@ static int parse(int slot, int apply)
             looper_load_end(i);
         }
     }
+    if (ok && v >= 3) {                          /* the scenes */
+        uint8_t sg[2];
+        ok = r_get(sg, 2) && sg[0] < LP_SCENES;
+        if (ok && apply)
+            looper_load_scenes(sg[0]);
+        for (i = 0; ok && i < LP_NTRK; i++) {
+            uint8_t tc[2];
+            int c, used = nact[i], seen = 0;
+            ok = r_get(tc, 2) && tc[0] < LP_SCENES && tc[1] < LP_SCENES;
+            if (ok && apply)
+                looper_load_track_scene(i, tc[0]);
+            for (c = 0; ok && c < tc[1]; c++) {
+                uint8_t ch[5];
+                int s, len, n;
+                ok = r_get(ch, 5);
+                s = ch[0];
+                len = ch[1] | ch[2] << 8;
+                n = ch[3] | ch[4] << 8;
+                used += n;
+                ok = ok && s < LP_SCENES && s != tc[0] && !(seen >> s & 1) && len >= LP_BEAT / 2 && len <= LP_MAXLEN
+                     && used <= LP_MAXEV;
+                seen |= 1 << (s & 7);
+                if (ok && apply)
+                    ok = looper_load_clip(i, s, len, n);
+                for (k = 0; ok && k < n; k++) {
+                    uint8_t e[5];
+                    int tick;
+                    ok = r_get(e, 5);
+                    tick = e[0] | e[1] << 8;
+                    ok = ok && tick < len && e[2] <= EV_MOD;
+                    if (ok && apply)
+                        looper_load_clip_event(i, s, k, tick, e[2], e[3], e[4]);
+                }
+            }
+        }
+    }
     if (ok) {                                    /* the hash of everything read */
         uint32_t want = shash;
         uint8_t hb[4];
@@ -364,7 +432,7 @@ void session_info(int slot, slot_info_t *out)
     if (!loupe_store_open(slot, 0))
         return;
     s_begin();
-    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && (h[4] == 1 || h[4] == 2)) {
+    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 3) {
         out->used = 1;
         out->loops = h[6];
         out->bpm10 = (uint16_t)(h[7] | h[8] << 8);

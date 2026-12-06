@@ -107,7 +107,7 @@ enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
     OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY,
-    OP_UPATCH
+    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -236,6 +236,10 @@ static void run(const cmd_t *c)
     case OP_ARP: arp_set(t, c->b, c->c); break;
     case OP_REPEAT: arp_repeat(c->a, c->b); break;
     case OP_TRANS: looper_set_transpose(t, c->b - 64); break;
+    case OP_SCENE: looper_scene(c->a, c->b); break;         /* a: the scene, b: 1 a copy of what plays first */
+    case OP_SCENE_CANCEL: looper_scene_cancel(); break;
+    case OP_TSCENE: looper_track_scene(t, c->b); break;     /* a: the track, b: the scene */
+    case OP_SCENE_CLEAR: looper_scene_clear(c->a); break;
     case OP_COPY: {                          /* a: from, b: to */
         int d = c->b;
         arp_stop(d);
@@ -545,6 +549,7 @@ void loupe_init(void)
     APP.dirty = 1;
     APP.sel = 0;
     APP.sess_pending = APP.load_slot = APP.cur_slot = -1;
+    APP.hold_trk = -1;
     susp_req = susp_ack = 0;
 }
 
@@ -605,6 +610,101 @@ void loupe_key(int index, int vel, int down)
     }
 }
 
+/* a top pad: the track selected, or (selected) its record button */
+static void track_tap(int i)
+{
+    if (i != APP.sel)
+        select_track(i);
+    else if (APP.sel_at && APP.now - APP.sel_at < 300u)
+        ;                                        /* (5 Dec) a second hit within 300 ms of selecting: a bounce */
+    else
+        push(OP_REC, i, 0, 0);
+}
+
+/* ---------------------------------------------------------------- scenes --- */
+static void scene_msg(const char *a, int n, const char *b)
+{
+    char m[40], d[8];
+    m[0] = 0;
+    cat(m, a, (int)sizeof m);
+    fmt_int(d, n);
+    cat(m, d, (int)sizeof m);
+    cat(m, b, (int)sizeof m);
+    toast(m);
+}
+
+/* a scene pad tapped: the scene launched (at the phrase's end); SHIFT: an empty one as a copy of what plays; the one
+ * waiting tapped again: not */
+static void scene_tap(int s)
+{
+    int sh = APP.shift, stopped = LP.xport == XP_STOPPED;
+    if (sh) {
+        APP.shift_used = 1;
+        if (!APP.shift_held)
+            APP.shift = 0;
+        if (looper_scene_used(s)) {
+            scene_msg("SCENE ", s + 1, " ISN'T EMPTY");
+            return;
+        }
+        push(OP_SCENE, s, 1, 0);
+        scene_msg("SCENE ", s + 1, stopped ? ": A COPY" : ": A COPY, PHRASE END");
+        return;
+    }
+    if (LP.scene_next == s) {
+        push(OP_SCENE_CANCEL, 0, 0, 0);
+        scene_msg("SCENE ", s + 1, ": CANCELLED");
+        return;
+    }
+    push(OP_SCENE, s, 0, 0);
+    if (!looper_scene_used(s))
+        scene_msg("SCENE ", s + 1, stopped ? " (EMPTY)" : " (EMPTY) AT PHRASE END");
+    else
+        scene_msg("SCENE ", s + 1, stopped ? "" : " AT THE PHRASE END");
+}
+
+/* SCENES pads: the top row the tracks (a tap on release: select / record; held, a scene pad moves that track
+ * alone), the bottom row the 8 scenes (a tap launches; held 2 s, cleared) */
+static void scene_pad(int i, int down)
+{
+    if (i < 8) {
+        if (down) {
+            APP.hold_trk = (int8_t)i;
+            APP.hold_used = 0;
+        } else if (APP.hold_trk == i) {
+            APP.hold_trk = -1;
+            if (!APP.hold_used)
+                track_tap(i);
+        }
+        return;
+    }
+    if (down && APP.hold_trk >= 0) {             /* a track held: it alone */
+        int t = APP.hold_trk, s = i - 8;
+        char m[40];
+        APP.hold_used = 1;
+        if (t != APP.sel)
+            select_track(t);
+        push(OP_TSCENE, t, s, 0);
+        m[0] = 0;
+        cat(m, TRACK_NAME[t], (int)sizeof m);
+        if (LP.sc[t].cur == s) {
+            cat(m, " STAYS ON SCENE ", (int)sizeof m);
+            scene_msg(m, s + 1, "");
+        } else {
+            cat(m, " TO SCENE ", (int)sizeof m);
+            scene_msg(m, s + 1, LP.xport == XP_STOPPED ? "" : ", NEXT BAR");
+        }
+        return;
+    }
+    if (down) {
+        APP.pad_down[i] = APP.now | 1u;
+        APP.pad_long[i] = 0;
+    } else {
+        if (APP.pad_down[i] && !APP.pad_long[i])
+            scene_tap(i - 8);
+        APP.pad_down[i] = 0;
+    }
+}
+
 void loupe_pad(int i, int vel, int down)
 {
     if (i < 0 || i >= LP_NPADS)
@@ -619,7 +719,11 @@ void loupe_pad(int i, int vel, int down)
             copy_pad(i);
         return;
     }
-    if (APP.padmode) {                           /* play mode: the pads play the selected track; as on drum pads,
+    if (APP.padmode == PM_SCENES) {
+        scene_pad(i, down);
+        return;
+    }
+    if (APP.padmode == PM_PLAY) {                /* play mode: the pads play the selected track; as on drum pads,
                                                   * the bottom row first (sound 1, the kick, bottom left) */
         int n = i < 8 ? i + 8 : i - 8;
         int note = synth_engine(APP.sel) == ENG_DRUMS ? 36 + n : LP_KEY_LOW + APP.oct[APP.sel] * 12 + n;
@@ -627,15 +731,8 @@ void loupe_pad(int i, int vel, int down)
         return;
     }
     if (i < 8) {                                 /* top row: select; the selected track's pad records */
-        if (!down)
-            return;
-        if (i != APP.sel) {
-            select_track(i);
-        } else if (APP.sel_at && APP.now - APP.sel_at < 300u) {
-            /* (5 Dec) a second hit within 300 ms of selecting: a press that bounced, not a record */
-        } else {
-            push(OP_REC, i, 0, 0);
-        }
+        if (down)
+            track_tap(i);
         return;
     }
     i -= 8;                                      /* bottom row: tap mutes, hold clears */
@@ -652,7 +749,7 @@ void loupe_pad(int i, int vel, int down)
 void loupe_pad_pressure(int i, int v)
 {
     (void)i;
-    if (APP.padmode)
+    if (APP.padmode == PM_PLAY)
         push(OP_PRESS, APP.sel, lp_clamp(v, 0, 127), 0);
 }
 
@@ -1167,9 +1264,10 @@ void loupe_button(int id, int down)
         APP.dirty = 1;
         break;
     }
-    case BTN_PADBANK:
-        APP.padmode ^= 1u;
-        toast(APP.padmode ? "PADS: PLAY" : "PADS: LOOPS");
+    case BTN_PADBANK:                            /* LOOPS -> SCENES -> PLAY */
+        APP.padmode = (uint8_t)(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY : PM_LOOPS);
+        APP.hold_trk = -1;
+        toast(APP.padmode == PM_PLAY ? "PADS: PLAY" : APP.padmode == PM_SCENES ? "PADS: SCENES" : "PADS: LOOPS");
         break;
     case BTN_FADERBANK:
         if (s) {                                 /* SHIFT + FADER BANK: the CPU page (again: back) */
@@ -1561,8 +1659,33 @@ void loupe_control(uint32_t now)
         settings_save(&st);
         APP.settings_at = 0;
     }
-    for (i = 8; i < 16; i++) {                   /* bottom pads held: clear */
-        if (APP.pad_down[i] && !APP.pad_long[i] && now - APP.pad_down[i] > 700u) {
+    if (LP.scene_full) {                         /* a scene copy that didn't fit on a track */
+        uint8_t f = LP.scene_full;
+        char m[40];
+        LP.scene_full = 0;
+        for (i = 0; i < LP_NTRK && !(f >> i & 1); i++)
+            ;
+        m[0] = 0;
+        cat(m, TRACK_NAME[i], (int)sizeof m);
+        cat(m, " FULL: NOT COPIED", (int)sizeof m);
+        toast(m);
+    }
+    for (i = 8; i < 16; i++) {                   /* bottom pads held: clear (a track; SCENES: a scene, at 2 s) */
+        uint32_t held = now - APP.pad_down[i];
+        if (!APP.pad_down[i])
+            continue;
+        if (APP.padmode == PM_SCENES) {
+            int s = i - 8;
+            if (!APP.pad_long[i] && held > 700u) {
+                APP.pad_long[i] = 1;
+                if (looper_scene_used(s))
+                    scene_msg("KEEP HOLDING: CLEARS SCENE ", s + 1, "");
+            } else if (APP.pad_long[i] == 1 && held > 2000u && looper_scene_used(s)) {
+                APP.pad_long[i] = 2;
+                push(OP_SCENE_CLEAR, s, 0, 0);
+                scene_msg("SCENE ", s + 1, " CLEARED");
+            }
+        } else if (!APP.pad_long[i] && held > 700u) {
             APP.pad_long[i] = 1;
             push(OP_CLEAR, i - 8, 0, 0);
             toast("TRACK CLEARED");
@@ -1651,7 +1774,26 @@ uint32_t loupe_pad_rgb(int i)
             return blink(150) ? 0xFF8A1E : 0x301808;
         return blink(500) ? TRACK_RGB[i] : scale_rgb(TRACK_RGB[i], 40);
     }
-    if (APP.padmode) {                           /* play mode: the sound being edited lit */
+    if (APP.padmode == PM_SCENES && i >= 8) {    /* the scenes: the song's white, the one coming blinking with the
+                                                  * beat, the others lit if they have loops; a track pad held: its */
+        int s = i - 8;
+        uint32_t ac = THEME_RGB[APP.theme % LP_NTHEMES];
+        if (APP.hold_trk >= 0) {
+            int h = APP.hold_trk;
+            uint32_t c = TRACK_RGB[h];
+            if (LP.sc[h].next == s)
+                return blink(200) ? c : scale_rgb(c, 50);
+            if (LP.sc[h].cur == s)
+                return looper_track_scene_used(h, s) ? 0xFFFFFF : scale_rgb(c, 150);
+            return looper_track_scene_used(h, s) ? scale_rgb(c, 110) : 0x060606;
+        }
+        if (LP.scene_next == s)
+            return beat_blink(1) ? ac : scale_rgb(ac, 50);
+        if (LP.scene == s)
+            return looper_scene_used(s) ? 0xFFFFFF : scale_rgb(ac, 150);
+        return looper_scene_used(s) ? scale_rgb(ac, 110) : 0x060606;
+    }
+    if (APP.padmode == PM_PLAY) {                /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];
         int n = i < 8 ? i + 8 : i - 8;
         if (synth_engine(APP.sel) == ENG_DRUMS && n == synth_edit_slot(APP.sel))
@@ -1697,7 +1839,7 @@ int loupe_led(int b)
     case BTN_FX: return synth_fx(FXG_BYPASS) ? blink(800) : APP.page == PG_FX;
     case BTN_ARP: return ARP.s[APP.sel].on || APP.page == PG_ARP;
     case BTN_REPEAT: return ARP.rep_on;
-    case BTN_PADBANK: return APP.padmode;
+    case BTN_PADBANK: return APP.padmode != PM_LOOPS;
     case BTN_FADERBANK: return APP.fbank;
     case BTN_OCTDN: return oct_led(0);
     case BTN_OCTUP: return oct_led(1);

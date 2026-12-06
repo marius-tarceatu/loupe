@@ -19,7 +19,9 @@ typedef struct {
     synth_prof_t prof;           /* the CPU page: the last second's measure (synth_prof_take) */
     uint32_t prof_at;
     uint8_t page, sound_page;
-    uint8_t padmode;             /* 0 loop, 1 drum */
+    uint8_t padmode;             /* PM_*: what the pads do (PAD BANK) */
+    int8_t hold_trk;             /* SCENES: the track pad held (a scene pad then moves that track alone), -1 none */
+    uint8_t hold_used;           /* (it moved: its release does nothing else) */
     uint8_t fbank;               /* faders: 0 tracks 1-4, 1 tracks 5-8 */
     int8_t oct[LP_NTRK];         /* each track's octave on the keys (OCT); a bass sound starts at -1 and the octave
                                   * follows the sound: a bass patch picked takes it down one, another sound back up */
@@ -58,6 +60,9 @@ typedef struct {
     uint16_t vdd_mv;                 /* the cores' supply (loupe_set_rails): 0 unknown */
     uint8_t usb_khz;             /* the USB audio the computer is reading: 44 or 48 (kHz), 0 none */
 } app_t;
+
+enum { PM_LOOPS, PM_PLAY, PM_SCENES };   /* the pads: the tracks (select, record, mute); the sound; the tracks
+                                          * and the 8 scenes (6 Dec) */
 
 #define LP_NTHEMES 8
 extern const char *const THEME_NAME[LP_NTHEMES];

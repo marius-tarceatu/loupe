@@ -116,6 +116,24 @@ static void main_header(void)
         gfx_text_r(x, 0, &FONT_M, "STOP", C_ACC_INK);
         x -= gfx_text_w(&FONT_M, "STOP") + 6;
     }
+    if (looper_scenes_in_use() || APP.padmode == PM_SCENES) {   /* the scene: S1; S1>2 while 2 waits (blinking) */
+        char sb[12] = "S", d[4];
+        int w;
+        fmt_int(d, LP.scene + 1);
+        scat(sb, d);
+        if (LP.scene_next >= 0) {
+            scat(sb, ">");
+            fmt_int(d, LP.scene_next + 1);
+            scat(sb, d);
+        }
+        w = gfx_text_w(&FONT_S, sb) + 8;
+        if (x - w >= 144) {
+            int wait = LP.scene_next >= 0 && blink(500);
+            gfx_round(x - w, 3, w, 14, 3, wait ? C_ACC_DIM : C_ACC_INK);
+            gfx_text(x - w + 4, 2, &FONT_S, sb, wait ? C_ACC_INK : C_ACC);
+            x -= w + 3;
+        }
+    }
     if (LP.met_on) {                              /* the metronome badge (where it fits right of the dots) */
         int w = gfx_text_w(&FONT_S, "MET") + 8;
         if (x - w >= 144) {
@@ -141,6 +159,14 @@ static void footer_bar(void)
     const track_lp_t *tr = &LP.t[t];
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    if (APP.padmode == PM_SCENES && APP.hold_trk >= 0) {   /* a track pad held: a scene pad moves it alone */
+        b[0] = 0;
+        scat(b, TRACK_NAME[APP.hold_trk]);
+        scat(b, ": TAP A SCENE FOR IT ALONE");
+        gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, rgb565(TRACK_RGB[APP.hold_trk]));
+        gfx_text_c(SCR_W / 2, FOOT_Y + 1, &FONT_M, b, C_BG);
+        return;
+    }
     if (APP.copy_on) {                            /* copy track: where to? */
         b[0] = 0;
         scat(b, "COPY ");
@@ -2035,6 +2061,29 @@ static void big_roll(void)
     }
 }
 
+static int track_has_clips(int i)
+{
+    int s;
+    for (s = 0; s < LP_SCENES; s++)
+        if (looper_track_scene_used(i, s))
+            return 1;
+    return 0;
+}
+
+/* a scene's number in 3 x 5 pixels (the strips are 7 high) */
+static void digit35(int x, int y, int d, uint16_t c)
+{
+    static const uint8_t G[8][5] = {{2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 7, 1, 7}, {5, 5, 7, 1, 1},
+                                    {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 1, 1}, {7, 5, 7, 5, 7}};
+    int r, k;
+    if (d < 1 || d > 8)
+        return;
+    for (r = 0; r < 5; r++)
+        for (k = 0; k < 3; k++)
+            if (G[d - 1][r] & (4 >> k))
+                gfx_fill(x + k, y + r, 1, 1, c);
+}
+
 static void strip(int i)
 {
     const track_lp_t *t = &LP.t[i];
@@ -2048,6 +2097,12 @@ static void strip(int i)
         gfx_frame(2, yt, SCR_W - 4, ST_DY, 1, C_ACC);
     }
     gfx_fill(4, y, 4, h, looper_has_loop(t) || t->state != TS_EMPTY ? col : RGB(51, 51, 51));
+    if ((LP.sc[i].cur != LP.scene || LP.sc[i].next >= 0) && track_has_clips(i)) {   /* on another scene than the
+                                                  * song, or moving (a track with loops): its number */
+        int moving = LP.sc[i].next >= 0, on = !moving || blink(400);
+        gfx_fill(3, y, 6, h, on ? col : RGB(51, 51, 51));
+        digit35(4, y + 1, (moving ? LP.sc[i].next : LP.sc[i].cur) + 1, C_BG);
+    }
     if (t->state == TS_REC || t->state == TS_ARMED) {
         lane(ST_X, y, ST_W, h, t, col);         /* armed, a first take: as the lanes were */
         return;
