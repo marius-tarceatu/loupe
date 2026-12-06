@@ -25,6 +25,7 @@ typedef struct {
                                   * SHIFT copies their loops there */
     uint8_t hold_used;           /* (bits: held while a scene pad acted: their release does nothing else) */
     uint8_t fbank;               /* faders: 0 tracks 1-4, 1 tracks 5-8 */
+    uint8_t oct_held;            /* OCT- (1) and OCT+ (2) held: both together reset the octave (SHIFT: transpose) */
     int8_t oct[LP_NTRK];         /* each track's octave on the keys (OCT); a bass sound starts at -1 and the octave
                                   * follows the sound: a bass patch picked takes it down one, another sound back up */
     uint8_t met_level;

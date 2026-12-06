@@ -3454,6 +3454,40 @@ int main(int argc, char **argv)
         APP.sel = (uint8_t)sel0;
         (void)on;
     }
+    {   /* OCT- and OCT+ together (6 Dec): the octave back where the track starts (0; a bass sound -1); with SHIFT, the
+         * loop's transpose back to 0 */
+        int sel0 = APP.sel, T = 6, k;
+        APP.sel = (uint8_t)T;
+        APP.page = PG_MAIN;
+        APP.oct[T] = 2;
+        loupe_button(BTN_OCTDN, 1);              /* (one down first: 1) */
+        loupe_button(BTN_OCTUP, 1);              /* the other while it's held: reset */
+        loupe_button(BTN_OCTUP, 0);
+        loupe_button(BTN_OCTDN, 0);
+        run_ms(5);
+        CHECK(APP.oct[T] == -synth_bass(T) && !strcmp(APP.pop_label, "OCTAVE RESET") && !APP.oct_held,
+              "OCT- and OCT+ together: the octave reset");
+        loupe_button(BTN_OCTUP, 1);              /* one alone still steps */
+        loupe_button(BTN_OCTUP, 0);
+        CHECK(APP.oct[T] == 1 - synth_bass(T), "(one alone still steps)");
+        looper_load_begin(T, LP_BAR);
+        looper_load_event(T, 0, EV_NOTEON, 60, 100);
+        looper_load_event(T, 200, EV_NOTEOFF, 60, 0);
+        looper_load_end(T);
+        looper_set_transpose(T, 5);
+        loupe_button(BTN_BT, 1);
+        loupe_button(BTN_OCTUP, 1);
+        loupe_button(BTN_OCTDN, 1);
+        loupe_button(BTN_OCTDN, 0);
+        loupe_button(BTN_OCTUP, 0);
+        loupe_button(BTN_BT, 0);
+        run_ms(5);
+        k = LP.t[T].transpose;
+        CHECK(k == 0 && APP.oct[T] == 1 - synth_bass(T), "SHIFT + both: the loop's transpose back to 0 (the octave untouched)");
+        looper_clear(T);
+        APP.oct[T] = 0;
+        APP.sel = (uint8_t)sel0;
+    }
     {   /* the LOOP page in the GLOBE page's style (5 Dec; after the checksum, so it keeps) */
         int q0, g, x, y, sw0, tr0, T = -1, i;
         for (i = 0; i < LP_NTRK && T < 0; i++)     /* a melodic track with a loop */

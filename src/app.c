@@ -981,7 +981,8 @@ static void copy_start(void)
     APP.dirty = 1;
 }
 
-static void transpose(int t, int d)
+/* the selected loop moved by d semitones (reset: back to 0) */
+static void transpose(int t, int d, int reset)
 {
     const track_lp_t *tr = &LP.t[t];
     char b[24], n[8];
@@ -994,7 +995,7 @@ static void transpose(int t, int d)
         toast("RECORD A LOOP FIRST");
         return;
     }
-    v = lp_clamp(tr->transpose + d, -24, 24);
+    v = reset ? 0 : lp_clamp(tr->transpose + d, -24, 24);
     push(OP_TRANS, t, v + 64, 0);
     scopy(b, TRACK_NAME[t], sizeof b);
     cat(b, " TRANSPOSE", sizeof b);
@@ -1168,6 +1169,10 @@ void loupe_button(int id, int down)
         APP.dirty = 1;
         return;
     }
+    if (id == BTN_OCTDN || id == BTN_OCTUP) {     /* (held: both together reset) */
+        uint8_t bit = (uint8_t)(id == BTN_OCTUP ? 2u : 1u);
+        APP.oct_held = (uint8_t)(down ? APP.oct_held | bit : APP.oct_held & ~bit);
+    }
     if (!down)
         return;
     if (s) {                                     /* a button used SHIFT: a tapped one is spent */
@@ -1293,8 +1298,15 @@ void loupe_button(int id, int down)
     case BTN_OCTDN:
     case BTN_OCTUP: {
         char b[8];
-        if (s) {                                 /* the selected loop, a semitone */
-            transpose(t, id == BTN_OCTUP ? 1 : -1);
+        int both = (APP.oct_held & 3u) == 3u;    /* (6 Dec) OCT- and OCT+ together: reset */
+        if (s) {                                 /* the selected loop, a semitone (both: back to 0) */
+            transpose(t, id == BTN_OCTUP ? 1 : -1, both);
+            break;
+        }
+        if (both) {                              /* where the track starts: 0 (a bass sound: -1) */
+            APP.oct[t] = (int8_t)-synth_bass(t);
+            fmt_int(b, APP.oct[t]);
+            pop("OCTAVE RESET", b, -1);
             break;
         }
         APP.oct[t] = (int8_t)lp_clamp(APP.oct[t] + (id == BTN_OCTUP ? 1 : -1), -3, 3);   /* the selected track's */
@@ -1458,7 +1470,7 @@ void loupe_encoder(int k, int delta)
                 toast("KNOB MOVES CLEARED");
             }
         } else if (k == 7)
-            transpose(t, delta > 0 ? 1 : -1);
+            transpose(t, delta > 0 ? 1 : -1, 0);
         break;
     case PG_FX: {
         static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};

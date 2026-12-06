@@ -74,7 +74,7 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - **octave** (OCT- / OCT+): each track keeps its own, saved with the song. A bass sound starts an octave down
   wherever it is (the BASS track from power-up); picking a bass patch takes the track down one, another sound brings
   it back, and what you set on top stays. The buttons show it: lit one octave away, blinking with the beat at two,
-  twice a beat at three
+  twice a beat at three. **OCT- and OCT+ together** reset it (to 0, a bass to -1); with SHIFT, the loop's transpose
 - **transpose** (SHIFT + OCT, or the loop page's knob 8): the selected loop moves by semitones (up to two octaves
   either way) without losing anything; what you play into it while transposed lands where it sounds
 - **GLOBE**: the metronome's auto-off (it goes off as a first take closes) and the **theme** (yellow, white, teal,
