@@ -1,5 +1,9 @@
 # Loupe on the keyboard: back up, install, test, go back
 
+> **The simple way:** the Install page, https://marius-tarceatu.github.io/loupe/install.html (Chrome or Edge): the
+> same update protocol as this guide's installer, from the browser, for installing, updating and going back. This guide
+> is the careful way, with a complete flash backup first.
+>
 > **SMK-37 Elite:** Loupe runs on it since the boot-guard fix (2026-12-01, docs/ELITE_BOOT.md). Updating an
 > Elite that already runs Loupe: section 10 (written in the boot mode, the way that has been tried on it).
 

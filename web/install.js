@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The Install page: Loupe onto an SMK-37 (or an update of it, or M-VAVE's V016 back) from the browser, over Web MIDI.
+// The update protocol is Skiff's (fm1ota.js, fm1pkg.js: the keyboard asks for the package piece by piece, the page
+// answers; the keyboard's own update loader writes it, never the calibration). The packages come with the site
+// (firmware/packages.json, written by the pages workflow from the newest firmware build of main).
+import { Updater, IS_OTA, sameModel, packageFor, needsStockUpdate, stockRefusal } from './fm1ota.js';
+import { productOf, logicalImage, validateStockPackage, sha256hex } from './fm1pkg.js';
+
+const $ = (id) => document.getElementById(id);
+let manifest = null, entries = [], midi = null, writing = false, stock = null;
+const images = new Map();
+
+function say(msg, kind) {
+  const s = $('status');
+  s.textContent = msg;
+  s.className = kind || 'muted';
+}
+const log = (t) => { $('log').textContent += t + '\n'; };
+const lock = (on) => {
+  writing = on;
+  // (the page's state on <body>: data-busy while it talks to the keyboard, data-runs counts what it finished)
+  document.body.dataset.busy = on ? '1' : '';
+  if (!on) document.body.dataset.runs = String(+(document.body.dataset.runs || 0) + 1);
+  $('connect').disabled = on;
+  $('install').disabled = on || !$('install').dataset.ready;
+  $('stock-go').disabled = on || !stock;
+  $('stock-file').disabled = on;
+};
+window.addEventListener('beforeunload', (e) => {
+  if (writing) { e.preventDefault(); e.returnValue = 'Writing: do not close the page.'; }
+});
+
+// what an identity says ("SMK-37 Elite_016", "SMK-37 Elite_800", "ota-SMK-37 Elite_800") in words
+function running(id) {
+  if (IS_OTA(id)) return 'update mode (an install was cut off: Install carries it on)';
+  const v = id.version;
+  if (v === 0) return 'its recovery screen';
+  if (v < 100) return `M-VAVE's firmware V${String(v).padStart(3, '0')}`;
+  if (v >= 700 && v < 800) return `Skiff or Felucca (${id.text})`;
+  if (v === 800) return 'Loupe, a development build';
+  if (v > 800 && v < 900) return `Loupe ${Math.floor(v / 10) % 10}.${v % 10}`;
+  return `another firmware (${id.text})`;
+}
+const modelName = (id) => id.model.replace(/^ota-/i, '');
+
+// ------------------------------------------------------------- the packages ---
+async function loadManifest() {
+  try {
+    const r = await fetch('firmware/packages.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    manifest = await r.json();
+  } catch (e) {
+    $('build').textContent = "Loupe's packages aren't on this site yet.";
+    return;
+  }
+  entries = manifest.packages.map((p) => ({ ...p, pkg: 'firmware/' + p.file }));
+  const when = manifest.date ? new Date(manifest.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  $('build').textContent = (manifest.version === 'DEV' ? 'Development build' : `Loupe ${manifest.version}`)
+    + (when ? `, ${when}` : '') + (manifest.commit ? ` (${manifest.commit.slice(0, 7)})` : '');
+  if (manifest.commit) {
+    const a = document.createElement('a');
+    a.href = `https://github.com/marius-tarceatu/loupe/tree/${manifest.commit}`;
+    a.textContent = manifest.commit.slice(0, 7);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    $('src-commit').append(' (this build: ', a, ')');
+  }
+  for (const p of entries) {
+    const t = document.createElement('span');
+    t.className = 'tag' + (p.tested ? ' on' : '');
+    t.textContent = p.model + (p.tested ? ': tried' : ': not tried yet');
+    t.title = p.tested ? 'Loupe runs on this model' : 'Built for it, but not tried on one yet: back up its flash first';
+    $('models').append(t);
+  }
+}
+
+async function imageFor(entry) {
+  if (images.has(entry.product)) return images.get(entry.product);
+  const r = await fetch(entry.pkg, { cache: 'no-store' });
+  if (!r.ok) throw Object.assign(new Error(`${entry.pkg}: HTTP ${r.status}`), { code: 'loadfail' });
+  const pkg = new Uint8Array(await r.arrayBuffer());
+  if ((entry.size && pkg.length !== entry.size) || (entry.sha256 && (await sha256hex(pkg)) !== entry.sha256)
+      || productOf(pkg) !== entry.product)
+    throw Object.assign(new Error(entry.product), { code: 'badpkg' });
+  const image = logicalImage(pkg);
+  images.set(entry.product, image);
+  return image;
+}
+
+// ---------------------------------------------------------------- messages ---
+const MSG = {
+  nomidi: 'This browser has no Web MIDI. Open the page in Chrome or Edge on a computer.',
+  denied: 'MIDI (SysEx) access was not allowed. Allow MIDI for this page (the icon in the address bar) and try again.',
+  notfound: 'No SMK-37 found. Check the USB cable (a data cable, straight into the computer), close other apps and '
+    + 'pages that use its MIDI, and try again.',
+  model: 'The keyboard is another model than this package is for.',
+  stopped: 'It stopped before writing anything. Replug the USB cable and press Install again.',
+  unfinished: "The write didn't finish. The keyboard stays in update mode: replug the USB cable (straight into the "
+    + 'computer), switch it on and press the button again: it carries on.',
+  lost: 'The USB connection was lost. Plug it back in and press Install again: it carries on.',
+  noloader: 'The keyboard in update mode was not found. Replug the cable straight into the computer and press '
+    + 'Install again (it stays in update mode until it is finished).',
+  noreturn: 'The keyboard did not come back. Switch it off, unplug it, plug it in and switch it on.',
+  mismatch: 'Written, but the keyboard reports another firmware: ',
+  badreq: 'The keyboard asked for something outside the package. Nothing more was sent: press Install again.',
+  loadfail: "Couldn't load the package: ",
+  badpkg: 'The package on this site is damaged. Reload the page and try again.',
+  stockSmkHead: "Nothing was written. This keyboard's start-up part isn't M-VAVE's V016 one, so V016 can't go back on "
+    + 'it from here. Loupe runs as before.',
+};
+const sayErr = (e) => {
+  const k = e && e.code;
+  say(k && MSG[k] ? MSG[k] + (k === 'mismatch' || k === 'loadfail' ? (e.detail || e.message) : '') : 'Error: ' + (e && e.message), 'err');
+  log(String((e && e.stack) || e));
+};
+
+// the bar: the check the running firmware makes takes the first 5 %, the loader's write the rest
+const stepper = () => (k, a) => {
+  log(`${k} ${a ?? ''}`);
+  if (k === 'start') say('Starting…');
+  if (k === 'verify') { say('Checking the package…'); $('bar').value = Math.min(5, a * 5 / 80); }
+  if (k === 'loader') say('Switching to update mode… (the screen says UPDATE MODE)');
+  if (k === 'write') { say(`Writing… ${Math.round(a)} % (keep it plugged in and switched on)`); $('bar').value = 5 + a * 0.95; }
+  if (k === 'dropped') say('The connection dropped. The keyboard stays in update mode: plug it back in (or switch it '
+    + 'on) and it carries on. Waiting…', 'err');
+  if (k === 'resume') say(`Carrying on with the write (try ${a})…`);
+  if (k === 'reboot') say('Restarting…');
+  if (k === 'done') $('bar').value = 100;
+};
+
+async function access() {
+  if (!navigator.requestMIDIAccess) { say(MSG.nomidi, 'err'); return null; }
+  if (midi) return midi;
+  try {
+    midi = await navigator.requestMIDIAccess({ sysex: true });
+  } catch (e) {
+    say(MSG.denied, 'err');
+    return null;
+  }
+  return midi;
+}
+
+// ----------------------------------------------------------------- connect ---
+async function connect() {
+  const m = await access();
+  if (!m) return;
+  lock(true);
+  say('Looking for the keyboard…');
+  try {
+    const dev = await new Updater(m, log).find();
+    if (!dev) { say(MSG.notfound, 'err'); showDevice(null); return; }
+    dev.link.close();
+    showDevice(dev.id);
+  } catch (e) {
+    sayErr(e);
+  } finally {
+    lock(false);
+  }
+}
+
+function showDevice(id) {
+  const btn = $('install');
+  delete btn.dataset.ready;
+  btn.disabled = true;
+  $('dev').classList.toggle('hidden', !id);
+  if (!id) {
+    for (const k of ['dev-model', 'dev-fw', 'dev-pkg']) $(k).textContent = '';
+    $('install-note').textContent = 'Connect first.';
+    return;
+  }
+  const model = modelName(id), entry = packageFor(entries, id.model);
+  $('dev-model').textContent = model;
+  $('dev-fw').textContent = running(id);
+  if (!manifest) {
+    $('dev-pkg').textContent = 'not on this site yet';
+    $('install-note').textContent = '';
+    say("This site has no packages yet.", 'err');
+    return;
+  }
+  if (!entry) {
+    $('dev-pkg').textContent = 'none';
+    $('install-note').textContent = '';
+    say(`There's no Loupe for this keyboard (it reports ${id.text}). If it runs another custom firmware, put M-VAVE's `
+      + 'V016 back with that firmware\'s own way first, then come back.', 'err');
+    return;
+  }
+  $('dev-pkg').textContent = `${entry.file}` + (entry.tested ? '' : ' (not tried on this model yet)');
+  if (!IS_OTA(id) && needsStockUpdate(id)) {
+    $('install-note').textContent = '';
+    say(`This keyboard runs M-VAVE's firmware older than V016. Update it to V016 with M-VAVE's own updater first, then `
+      + 'install Loupe.', 'err');
+    return;
+  }
+  btn.dataset.ready = '1';
+  btn.disabled = writing;
+  btn.textContent = IS_OTA(id) ? 'Finish the install' : id.version >= 800 && id.version < 900 ? 'Update Loupe' : 'Install Loupe';
+  $('install-note').textContent = entry.tested ? `on this ${model}` : `on this ${model}: not tried on one yet, back up its flash first`;
+  say('Ready.', 'muted');
+}
+
+// ----------------------------------------------------------------- install ---
+async function install() {
+  if (writing) return;
+  const m = await access();
+  if (!m) return;
+  if (!confirm('Install Loupe now?\n\nIt takes about two minutes. Keep the keyboard plugged in and switched on, and '
+    + 'keep this page open until it says it is done.')) return;
+  lock(true);
+  $('bar').value = 0;
+  try {
+    const up = new Updater(m, log);
+    const dev = await up.find();
+    if (!dev) { say(MSG.notfound, 'err'); return; }
+    dev.link.close();
+    const entry = packageFor(entries, dev.id.model);
+    if (!entry) { showDevice(dev.id); return; }
+    if (!IS_OTA(dev.id) && needsStockUpdate(dev.id)) { showDevice(dev.id); return; }
+    say('Loading the package…');
+    const image = await imageFor(entry);
+    const step = stepper();
+    if (IS_OTA(dev.id)) {
+      if (!(await up.resume(image, step, entry.product))) { say(MSG.unfinished, 'err'); return; }
+    } else {
+      await up.install(image, entry.product, step);
+    }
+    say('Done: Loupe is installed. The keyboard shows LOUPE, then its main screen.', 'ok');
+    const back = await up.find((id) => !IS_OTA(id));
+    if (back) { back.link.close(); showDevice(back.id); say('Done: Loupe is installed. Enjoy!', 'ok'); }
+  } catch (e) {
+    sayErr(e);
+  } finally {
+    lock(false);
+  }
+}
+
+// ---------------------------------------------------------- back to stock ---
+$('stock-file').addEventListener('change', async () => {
+  const file = $('stock-file').files[0];
+  stock = null;
+  lock(writing);
+  $('stock-note').textContent = '';
+  if (!file) return;
+  try {
+    stock = await validateStockPackage(new Uint8Array(await file.arrayBuffer()));
+    $('stock-note').textContent = `Checked: M-VAVE's ${stock.product.replace('_0', ' V0')}.`;
+  } catch (e) {
+    $('stock-note').textContent = "That file can't be used: " + e.message;
+  }
+  lock(writing);
+});
+
+async function backToStock() {
+  if (!stock || writing) return;
+  const m = await access();
+  if (!m) return;
+  const sel = stock, model = sel.product.split('_')[0];
+  lock(true);
+  $('bar').value = 0;
+  try {
+    const up = new Updater(m, log);
+    const dev = await up.find();
+    if (!dev) { say(MSG.notfound, 'err'); return; }
+    dev.link.close();
+    if (!sameModel(dev.id.model, model)) {
+      say(`That file is for the ${model}; the keyboard is an ${modelName(dev.id)}.`, 'err');
+      return;
+    }
+    if (dev.id.text === sel.product) { say('The keyboard already runs that firmware.', 'ok'); return; }
+    if (!confirm(`Put M-VAVE's firmware back?\n\nThe Loupe songs on the keyboard will be lost: save them first with the `
+      + 'Library if you want them. It takes about two minutes; keep it plugged in and switched on.')) return;
+    const step = stepper();
+    if (IS_OTA(dev.id)) {
+      if (!(await up.resume(sel.image, step, sel.product))) { say(MSG.unfinished, 'err'); return; }
+    } else {
+      try {
+        await up.install(sel.image, sel.product, step);
+      } catch (e) {
+        const k = stockRefusal(sel.product, e);
+        if (k === 'stockSmkHead') { say(MSG.stockSmkHead, 'err'); log(String(e.stack || e)); return; }
+        throw e;
+      }
+    }
+    say("Done: M-VAVE's firmware is back.", 'ok');
+  } catch (e) {
+    sayErr(e);
+  } finally {
+    lock(false);
+  }
+}
+
+$('connect').addEventListener('click', connect);
+$('install').addEventListener('click', install);
+$('stock-go').addEventListener('click', backToStock);
+if (!navigator.requestMIDIAccess) say(MSG.nomidi, 'err');
+loadManifest();

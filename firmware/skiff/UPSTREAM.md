@@ -18,6 +18,7 @@ What is here and why:
 | `loader/` | the update loader the package carries (it writes the app area; never the calibration) |
 | `tools/fm1pkg_make.py`, `tools/lz4blk.py` | the `.fwsc` package |
 | `tools/fm1_install.py` | the command-line installer (also the flash backup's first step) |
+| `web/fm1ota.js`, `web/fm1pkg.js` (in Loupe's `web/`) | the Install page's update protocol and package checks (Skiff's `web/`) |
 
 Local changes (marked "Loupe, local change" in the files):
 
@@ -37,6 +38,10 @@ Local changes (marked "Loupe, local change" in the files):
 - `hal/smk_input.h`: a pad's release takes 4 low samples in a row (~10 ms; was 2), then the pad may not hit again for
   10 samples (~24 ms): one press that wobbled at the threshold counted twice, selecting a track and recording it
   (2026-12-05).
+
+- `web/fm1ota.js`: the installer also probes MIDI ports named "Loupe".
+- `web/fm1pkg.js`: M-VAVE's SMK-37 Elite V016 file (pinned by its SHA-256) is accepted for the way back, with the
+  Pro's; the refusal names both.
 
 Everything else is byte for byte Skiff's. To take a newer Skiff: copy the same files from its tree, apply the local
 changes again, run `tools/check_fw.sh`, build, and test on a keyboard.

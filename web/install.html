@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Loupe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=__VERSION__">
+<style>
+  .hidden { display: none !important; }
+  main.ins { max-width: 760px; margin: 0 auto; padding: 8px 20px 48px; }
+  .ins h1 { color: var(--accent); font-size: 30px; margin: 18px 0 6px; letter-spacing: .3px; }
+  .ins h2 { font-size: 16px; margin: 0 0 10px; }
+  .ins .lead { font-size: 16px; margin: 0 0 22px; }
+  .ins .card { background: var(--body); border: 1px solid var(--body-edge); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  .ins .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .ins .chip:disabled { opacity: .45; cursor: default; }
+  .ins .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 650; padding: 9px 18px; }
+  .ins .chip.warn { border-color: #6b4a1c; }
+  .ins ul { margin: 0; padding-left: 20px; }
+  .ins li { margin: 4px 0; }
+  .ins .dev { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 14px 0 4px; }
+  .ins .dev b { color: var(--muted); font-weight: 500; }
+  .ins progress { width: 100%; height: 8px; margin: 16px 0 6px; accent-color: var(--accent); }
+  .ins #status { min-height: 21px; }
+  .ins #status.err { color: #ff8a7a; }
+  .ins #status.ok { color: #86f0a0; }
+  .ins details summary { cursor: pointer; font-weight: 600; }
+  .ins details[open] summary { margin-bottom: 10px; }
+  .ins pre { color: var(--muted); font-size: 12px; white-space: pre-wrap; margin: 8px 0 0; max-height: 220px; overflow: auto; }
+  .ins .models { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .ins .tag { border: 1px solid #383943; border-radius: 999px; padding: 2px 10px; font-size: 12px; color: var(--muted); }
+  .ins .tag.on { border-color: var(--accent); color: var(--accent); }
+  .ins a { color: var(--ink); }
+  .ins .fine { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">install &middot; put Loupe on your SMK-37, or go back</span></div>
+  <div class="actions"><a class="chip" href="./">Emulator</a> <a class="chip" href="library.html">Library</a> <a class="chip" href="screen.html">Screen</a></div>
+</header>
+
+<main class="ins">
+  <h1>Install Loupe</h1>
+  <p class="lead">Loupe turns the M-VAVE SMK-37 into an 8-track MIDI looper with its own sounds. Install it from this
+    page in a couple of minutes, and come back here to update it or to put M-VAVE's firmware back.</p>
+
+  <section class="card">
+    <h2>1. Connect</h2>
+    <div class="row">
+      <button id="connect" class="chip primary" type="button">Connect to the keyboard</button>
+      <span id="build" class="muted small"></span>
+    </div>
+    <div id="dev" class="dev hidden">
+      <b>Keyboard</b><span id="dev-model"></span>
+      <b>Running</b><span id="dev-fw"></span>
+      <b>Loupe for it</b><span id="dev-pkg"></span>
+    </div>
+    <div class="models" id="models"></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Install</h2>
+    <div class="row">
+      <button id="install" class="chip primary" type="button" disabled>Install Loupe</button>
+      <span class="muted small" id="install-note">Connect first.</span>
+    </div>
+    <progress id="bar" max="100" value="0"></progress>
+    <div id="status" class="muted">Works in Chrome or Edge on a computer.</div>
+    <details class="fine" style="margin-top:8px"><summary>Details</summary><pre id="log"></pre></details>
+  </section>
+
+  <section class="card">
+    <h2>Before you install</h2>
+    <ul>
+      <li><b>Chrome or Edge on a computer</b> (Windows, macOS or Linux); allow MIDI when the browser asks.</li>
+      <li>A <b>USB-C data cable</b> (some only charge), plugged <b>straight into the computer</b>, not a hub.</li>
+      <li><b>Close</b> anything else that uses the keyboard's MIDI: a DAW, M-VAVE's editor, Loupe's Library or Screen
+        page.</li>
+      <li>From M-VAVE's firmware, the keyboard needs <b>V016</b>. An older one: update it with M-VAVE's own updater
+        first.</li>
+      <li>While it writes (about two minutes) keep it <b>plugged in and switched on</b>. If the cable or the power is
+        cut, it stays in update mode: plug it back in, switch it on, press Install again and it carries on.</li>
+      <li>Already on Loupe? Your songs and settings stay: an update only writes the firmware.</li>
+      <li>The installer never writes the keyboard's own key and pad calibration. If you want a complete copy of the
+        flash first anyway (the careful way, for Windows), there is a
+        <a href="https://github.com/marius-tarceatu/loupe/blob/main/docs/HARDWARE.md" target="_blank" rel="noopener">step-by-step guide</a>.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <details id="back">
+      <summary>Back to M-VAVE's firmware</summary>
+      <p class="muted">Download <b>V016</b> for your keyboard from
+        <a href="https://www.m-vave.com/download" target="_blank" rel="noopener">M-VAVE's downloads</a>, then pick the
+        unmodified <b>.fwsc</b> file here. It is checked in this browser; nothing is uploaded. Loupe's songs on the
+        keyboard are lost when M-VAVE's firmware goes back on (they live where its settings go): save them first with the
+        <a href="library.html">Library</a>.</p>
+      <div class="row">
+        <input id="stock-file" type="file" accept=".fwsc">
+        <button id="stock-go" class="chip warn" type="button" disabled>Install M-VAVE's firmware</button>
+      </div>
+      <p class="muted small" id="stock-note" style="margin-top:10px"></p>
+    </details>
+  </section>
+
+  <p class="fine">Loupe is free software (GPL-3.0), with no warranty: it is custom firmware, and you use it at your own
+    risk. Source: <a href="https://github.com/marius-tarceatu/loupe" target="_blank" rel="noopener">github.com/marius-tarceatu/loupe</a><span id="src-commit"></span>.
+    Problems: <a href="https://github.com/marius-tarceatu/loupe/issues" target="_blank" rel="noopener">GitHub issues</a>.<br>
+    The keyboard side (the hardware layer, the update loader) and this page's update protocol come from
+    <a href="https://github.com/illuminus5/skiff" target="_blank" rel="noopener">Skiff</a> by illuminus5, built on
+    Felucca by Leo Kuroshita (@kurogedelic), <a href="https://hugelton.com" target="_blank" rel="noopener">Hügelton Instruments</a>,
+    and genkigenki's SMK-37 layer (GPL-3.0). The packages also hold three JieLi AC79 SDK files, uboot.boot,
+    cfg_tool.bin and eq_cfg_hw.bin (JieLi Technology, Apache-2.0).
+    Licences: <a href="firmware/LICENSE">GPL-3.0</a>, <a href="firmware/Apache-2.0.txt">Apache-2.0</a>.<br>
+    M-VAVE, SMK-37 and MKE-P37 are trademarks of their owners; Loupe is not made or supported by M-VAVE.
+    Version __VERSION__.</p>
+</main>
+
+<script type="module" src="install.js?v=__VERSION__"></script>
+</body>
+</html>

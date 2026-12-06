@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# The browser emulator: tested, built and published to GitHub Pages on every push to main.
+# The site (the browser emulator, the Library, Screen and Install pages): tested, built and published to GitHub Pages
+# once the firmware build of a push to main has passed, with that build's packages for the Install page.
+# By hand (Actions tab > emulator > Run workflow): main's newest passed firmware build.
 # One-time setup: repository Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: emulator
 
 on:
-  push:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -19,17 +24,42 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     steps:
+      - name: The firmware build to publish
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -z "$RUN" ]; then
+            read -r RUN SHA < <(gh run list -R "$GITHUB_REPOSITORY" -w build -b main -e push -s success -L 1 \
+              --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Firmware build $RUN, commit $SHA"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          ref: ${{ steps.run.outputs.sha }}
       - name: Tools (clang, wasm-ld)
         run: |
           which wasm-ld || { sudo apt-get update && sudo apt-get install -y lld; }
           clang --version | head -1
       - name: Host tests
         run: ./tools/test.sh
-      - name: Build the emulator
+      - name: Build the emulator and the pages
         run: ./tools/build_web.sh
+      - name: The firmware packages, for the Install page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ steps.run.outputs.run }}" -R "$GITHUB_REPOSITORY" -n packages -D "$RUNNER_TEMP/packages"
+          node tools/site_packages.mjs "$RUNNER_TEMP/packages" build/web "${{ steps.run.outputs.sha }}" \
+            "$(git show -s --format=%cI HEAD)"
+          ls -l build/web/firmware
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa   # v3.0.1
         with:
           path: build/web

@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The Install page (web/install.html, install.js) in headless Chrome against a simulated keyboard on Web MIDI: the
+// update protocol as an SMK-37 speaks it (identity, then "the keyboard asks, the page answers" reads; its update
+// loader; the restart), with Loupe-like packages written into the site by tools/site_packages.mjs.
+// Not part of tools/test.sh (it needs Playwright and Chrome):
+//
+//   node tests/install_page.mjs        (CHROME=<path> for another Chrome; LOUPE_STOCK=<SMK-37_Elite_016.fwsc>)
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import { logicalImage, productOf } from '../web/fm1pkg.js';
+
+let chromium;
+try {
+  ({ chromium } = await import('playwright'));
+} catch {
+  try {
+    const root = execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
+    ({ chromium } = await import(join(root, 'playwright/index.mjs')));
+  } catch {
+    console.log('install page: skipped (no Playwright)');
+    process.exit(0);
+  }
+}
+
+const ROOT = new URL('..', import.meta.url).pathname;
+let fails = 0;
+const check = (ok, what) => { console.log((ok ? 'ok: ' : 'FAIL: ') + what); if (!ok) fails++; };
+
+// a package as the site would carry it: the identity's marker bytes after the first 20 blocks of 48 (fm1pkg.js), the
+// rest a pattern (the page never looks inside: the keyboard does)
+function fakePackage(product, size = 0x3000, seed = 3) {
+  const b = Uint8Array.from({ length: size }, (_, i) => (i * 7 + seed) & 0xFF);
+  for (let n = 20; (n + 1) * 48 <= size; n++) b[n * 48 + 47] = 0;   // (no 0x7D: no more blocks)
+  for (let i = 0; i < 20; i++) b[i * 48 + 47] = i < product.length ? (product.charCodeAt(i) + i + 1) & 0xFF : 0x7D;
+  if (productOf(b) !== product) throw new Error('fakePackage ' + product);
+  return b;
+}
+
+const tmp = mkdtempSync(join(tmpdir(), 'loupe-install-'));
+const pk = join(tmp, 'packages'), site = join(tmp, 'site');
+mkdirSync(pk);
+const PKG = {
+  elite: fakePackage('SMK-37 Elite_800', 0x3000, 3),
+  pro: fakePackage('SMK-37 Pro_800', 0x3000, 5),
+  mke: fakePackage('MKE-P37_800', 0x3000, 9),
+};
+writeFileSync(join(pk, 'loupe-smk37-elite.fwsc'), PKG.elite);
+writeFileSync(join(pk, 'loupe-smk37-pro.fwsc'), PKG.pro);
+writeFileSync(join(pk, 'loupe-smk37-mke.fwsc'), PKG.mke);
+writeFileSync(join(pk, 'loupe-smk37-elite-diag.fwsc'), fakePackage('SMK-37 Elite_800', 0x3000, 11));
+execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), pk, site, 'abcdef0123456789', '2026-12-06T21:00:00Z'], { stdio: 'inherit' });
+const man = JSON.parse(readFileSync(join(site, 'firmware/packages.json'), 'utf8'));
+check(man.version === 'DEV' && man.packages.length === 3 && man.packages[0].product === 'SMK-37 Elite_800'
+  && man.packages.every((p) => /^[0-9a-f]{64}$/.test(p.sha256) && p.size === 0x3000)
+  && existsSync(join(site, 'firmware/LICENSE')) && existsSync(join(site, 'firmware/Apache-2.0.txt'))
+  && !existsSync(join(site, 'firmware/loupe-smk37-elite-diag.fwsc')),
+  'site_packages: three packages, their identities, sizes and digests, the licences (not the diagnostic build)');
+
+const STOCK = process.env.LOUPE_STOCK || '/root/src/smk37_open/sdk/firmware/SMK37-Elite-V16.fwsc';
+const stockImage = existsSync(STOCK) ? Array.from(logicalImage(new Uint8Array(readFileSync(STOCK)))) : null;
+
+// the site: web/ as it is, firmware/ from site_packages.mjs
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const server = createServer((req, res) => {
+  const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '');
+  const file = path.startsWith('firmware/') ? join(site, path) : join(ROOT, 'web', path || 'install.html');
+  if (path.includes('..') || !existsSync(file)) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' });
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const url = `http://127.0.0.1:${server.address().port}/install.html`;
+
+// the simulated keyboard, in the page: one at a time on the "USB"; F.boot(identity, port name) plugs it in as that
+function fakeKeyboard() {
+  const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const pack7 = (data) => {
+    const out = []; let acc = 0, nb = 0;
+    for (const b of data) { acc |= b << nb; nb += 8; while (nb >= 7) { out.push(acc & 0x7F); acc >>>= 7; nb -= 7; } }
+    if (nb) out.push(acc & 0x7F);
+    return out;
+  };
+  const unpack7 = (s) => {
+    const out = []; let acc = 0, nb = 0;
+    for (const b of s) { acc |= (b & 0x7F) << nb; nb += 7; while (nb >= 8) { out.push(acc & 0xFF); acc >>>= 8; nb -= 8; } }
+    return out;
+  };
+  const HS = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
+  const UP = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
+  const access = { inputs: new Map(), outputs: new Map(), onstatechange: null, sysexEnabled: true };
+  const F = window.__fake = { access, identity: null, bad: 0, served: 0, writes: 0, expect: null, drops: [],
+    refuseAfter: 0, loader: null, back: null, backName: null, waiting: null, queue: [] };
+  const ota = () => /^ota-/.test(F.identity || '');
+  F.unplug = () => {
+    for (const m of [access.inputs, access.outputs]) { for (const p of m.values()) p.state = 'disconnected'; m.clear(); }
+  };
+  F.boot = (identity, name) => {
+    F.unplug();
+    F.identity = identity; F.waiting = null; F.queue = [];
+    const id = Math.random().toString(36).slice(2);
+    const input = { id: 'i' + id, name, state: 'connected', onmidimessage: null, open: async () => {} };
+    const output = { id: 'o' + id, name, state: 'connected', open: async () => {}, send: (d) => {
+      if (output.state !== 'connected') throw new Error('InvalidStateError');
+      setTimeout(() => rx(Array.from(d)), 1);
+    } };
+    F.input = input;
+    access.inputs.set(input.id, input);
+    access.outputs.set(output.id, output);
+  };
+  const tx = (bytes) => {
+    const i = F.input;
+    setTimeout(() => { if (i.state === 'connected' && i.onmidimessage) i.onmidimessage({ data: Uint8Array.from(bytes) }); }, 1);
+  };
+  function next() {
+    const r = F.queue.shift();
+    if (!r) return;
+    F.waiting = r;
+    const [addr, len] = r;
+    const u = [0, 0x59, 0x30, 0, 0, 0, 0, addr & 0xFF, (addr >>> 8) & 0xFF, (addr >>> 16) & 0xFF, (addr >>> 24) & 0xFF,
+      len & 0xFF, len >> 8, 0];
+    let s = 0;
+    for (let i = 6; i < 14; i++) s += u[i];
+    u.push(~s & 0xFF);
+    tx([0xF0, ...pack7(u), 0xF7]);
+  }
+  function rx(d) {
+    if (eq(d, HS)) {
+      const t = [...new TextEncoder().encode(F.identity)];
+      tx([0xF0, ...pack7([0, 0x59, 0x11, 0, 0, 0, ...t, ...new Array(28 - t.length).fill(0)]), 0xF7]);
+    } else if (eq(d, UP)) {
+      // the running firmware checks parts of the package, then stages the loader (0xE0000000); the loader reads
+      // it all and writes it, then restarts (0xF0000000)
+      F.queue = ota() ? [...Array.from({ length: 6 }, (_, k) => [k * 512, 512]), [0xF0000000, 8]]
+        : [[0, 64], [0x40, 160], ...Array.from({ length: 8 }, (_, k) => [0x1000 + k * 256, 256]), [0xE0000000, 8]];
+      next();
+    } else if (F.waiting) {
+      const u = unpack7(d.slice(1, -1));
+      const [addr, len] = F.waiting;
+      const fin = addr >= 0xE0000000;
+      const got = u.slice(14, 14 + (fin ? 8 : len));
+      const want = fin ? [...new TextEncoder().encode('success'), 0]
+        : F.expect ? Array.from(F.expect.subarray(addr, addr + len)) : got;
+      if (!eq(got, want)) F.bad++;
+      F.waiting = null;
+      F.served++;
+      if (ota() && !fin) F.writes++;
+      if (!ota() && F.refuseAfter && F.served >= F.refuseAfter) return;   // turned the package away: no more reads
+      const di = F.drops.indexOf(F.writes);
+      if (ota() && !fin && di >= 0) {                                     // the cable pulled mid-write, plugged back
+        F.drops.splice(di, 1);
+        const id = F.identity;
+        F.unplug();
+        setTimeout(() => F.boot(id, 'Felucca Update'), 300);
+        return;
+      }
+      if (addr === 0xE0000000) setTimeout(() => F.boot(F.loader, 'Felucca Update'), 300);
+      else if (addr === 0xF0000000) setTimeout(() => F.boot(F.back, F.backName), 300);
+      else next();
+    }
+  }
+  Object.defineProperty(Navigator.prototype, 'requestMIDIAccess', { configurable: true, value: async (o) => {
+    if (!o || !o.sysex) throw new DOMException('SysEx needed', 'SecurityError');
+    return access;
+  } });
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: true });
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+page.on('dialog', (d) => d.accept());
+await page.addInitScript(fakeKeyboard);
+await page.goto(url);
+await page.waitForFunction(() => document.getElementById('build').textContent.length > 0);
+
+const text = (sel) => page.$eval(sel, (e) => e.textContent);
+const state = () => page.evaluate(() => {
+  const F = window.__fake, $ = (id) => document.getElementById(id);
+  return { identity: F.identity, bad: F.bad, writes: F.writes, status: $('status').textContent, cls: $('status').className,
+    bar: +$('bar').value, fw: $('dev-fw').textContent, pkg: $('dev-pkg').textContent, btn: $('install').textContent,
+    can: !$('install').disabled, note: $('install-note').textContent, log: $('log').textContent,
+    stockNote: $('stock-note').textContent, stockCan: !$('stock-go').disabled };
+});
+// a keyboard as it is plugged in: what it runs and reports, what it reports after an install (back), the package
+// the reads must match (expect)
+const plug = (o) => page.evaluate((o) => {
+  const F = window.__fake;
+  Object.assign(F, { bad: 0, served: 0, writes: 0, drops: o.drops || [], refuseAfter: o.refuseAfter || 0,
+    expect: o.expect ? Uint8Array.from(o.expect) : null, loader: o.loader || null, back: o.back || null,
+    backName: o.backName || null });
+  document.getElementById('log').textContent = '';
+  if (o.identity) F.boot(o.identity, o.name); else F.unplug();
+}, o);
+// click and wait until the page has finished with the keyboard
+const run = async (sel, ms = 120000) => {
+  const n = await page.evaluate(() => +(document.body.dataset.runs || 0));
+  await page.click(sel);
+  await page.waitForFunction((n) => +(document.body.dataset.runs || 0) > n, n, { timeout: ms });
+  return state();
+};
+const img = (k) => Array.from(logicalImage(PKG[k]));
+const LOUPE = { name: 'Loupe SMK-37', loader: 'ota-SMK-37 Elite_800', back: 'SMK-37 Elite_800', backName: 'Loupe SMK-37' };
+
+try {
+  const build = await text('#build');
+  const tags = await page.$$eval('#models .tag', (t) => t.map((x) => x.textContent));
+  check(/Development build/.test(build) && /abcdef0/.test(build) && /abcdef0/.test(await text('#src-commit'))
+    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: not tried yet,MKE-P37: not tried yet',
+    `page: the build and the models it has (${build}; ${tags.join(', ')})`);
+
+  await plug({});
+  let s = await run('#connect');
+  check(/No SMK-37 found/.test(s.status) && !s.can, 'connect: no keyboard -> what to check');
+
+  await plug({ identity: 'SMK-37 Elite_016', name: 'SMK-37 Elite', expect: img('elite'), ...LOUPE, name: 'SMK-37 Elite' });
+  s = await run('#connect');
+  check(s.fw === "M-VAVE's firmware V016" && s.can && s.btn === 'Install Loupe' && s.pkg === 'loupe-smk37-elite.fwsc'
+    && s.note === 'on this SMK-37 Elite', `connect: a stock Elite V016 (${s.fw}; ${s.btn})`);
+  const t0 = Date.now();
+  s = await run('#install');
+  check(/^Done: Loupe is installed/.test(s.status) && s.cls === 'ok' && s.bar === 100 && s.identity === 'SMK-37 Elite_800'
+    && s.bad === 0 && s.writes === 6 && /verify/.test(s.log) && /reboot/.test(s.log),
+    `install from stock V016: checked, written, back as Loupe (${((Date.now() - t0) / 1000).toFixed(1)} s, ${s.status})`);
+  check(s.btn === 'Update Loupe' && s.fw === 'Loupe, a development build', 'after it: the keyboard shown as Loupe, Update');
+
+  await plug({ identity: 'SMK-37 Elite_800', ...LOUPE, expect: img('elite'), drops: [3] });
+  s = await run('#install');
+  check(/^Done/.test(s.status) && s.bad === 0 && s.writes === 9 && /dropped/.test(s.log) && /resume 2/.test(s.log)
+    && s.identity === 'SMK-37 Elite_800', 'update from Loupe, the cable pulled mid-write: waits, carries on, done');
+
+  await plug({ identity: 'ota-SMK-37 Elite_800', name: 'Felucca Update', ...LOUPE, expect: img('elite') });
+  s = await run('#connect');
+  check(/update mode/.test(s.fw) && s.btn === 'Finish the install' && s.can, `an install cut off: ${s.fw}`);
+  s = await run('#install');
+  check(/^Done/.test(s.status) && s.bad === 0 && s.writes === 6 && s.identity === 'SMK-37 Elite_800',
+    'finish the install from update mode');
+
+  await plug({ identity: 'SMK-37 Pro_016', name: 'SMK-37 Pro', expect: img('pro'), loader: 'ota-SMK-37 Pro_800',
+    back: 'SMK-37 Pro_800', backName: 'Loupe SMK-37' });
+  s = await run('#connect');
+  check(s.pkg === 'loupe-smk37-pro.fwsc (not tried on this model yet)' && /not tried on one yet/.test(s.note) && s.can,
+    `an SMK-37 Pro: its own package, said untried (${s.note})`);
+  s = await run('#install');
+  check(/^Done/.test(s.status) && s.bad === 0 && s.identity === 'SMK-37 Pro_800', 'an SMK-37 Pro gets the Pro package');
+
+  await plug({ identity: 'SMK-37 Elite_015', name: 'SMK-37 Elite' });
+  s = await run('#connect');
+  check(/older than V016/.test(s.status) && !s.can, 'an Elite on V015: update it to V016 first, no install');
+
+  await plug({ identity: 'FM-1_016', name: 'FM-1' });
+  s = await run('#connect');
+  check(/no Loupe for this keyboard/.test(s.status) && !s.can, 'an FM-1: no Loupe for it');
+
+  await plug({ identity: 'SMK-37 Elite_727', name: 'Felucca' });
+  s = await run('#connect');
+  check(/^Skiff or Felucca/.test(s.fw) && s.can && s.btn === 'Install Loupe', `from Skiff: ${s.fw}`);
+
+  await plug({ identity: 'SMK-37 Elite_016', name: 'SMK-37 Elite', ...LOUPE, back: 'SMK-37 Elite_727', expect: img('elite') });
+  s = await run('#install');
+  check(/reports another firmware: SMK-37 Elite_727/.test(s.status) && s.cls === 'err', `written, another identity back: ${s.status}`);
+
+  // the way back
+  await page.click('#back summary');
+  await page.setInputFiles('#stock-file', { name: 'loupe.fwsc', mimeType: 'application/octet-stream', buffer: Buffer.from(PKG.elite) });
+  await page.waitForFunction(() => document.getElementById('stock-note').textContent.length > 0);
+  s = await state();
+  check(/can't be used/.test(s.stockNote) && !s.stockCan, `the way back: a Loupe package is turned away (${s.stockNote})`);
+  if (!stockImage) console.log('the way back with M-VAVE\'s file: skipped (no SMK-37_Elite_016.fwsc: LOUPE_STOCK)');
+  else {
+    await page.setInputFiles('#stock-file', STOCK);
+    await page.waitForFunction(() => /Checked/.test(document.getElementById('stock-note').textContent));
+    s = await state();
+    check(s.stockNote === "Checked: M-VAVE's SMK-37 Elite V016." && s.stockCan, s.stockNote);
+
+    await plug({ identity: 'SMK-37 Pro_800', name: 'Loupe SMK-37' });
+    s = await run('#stock-go');
+    check(/for the SMK-37 Elite; the keyboard is an SMK-37 Pro/.test(s.status), 'the way back: an Elite file, a Pro keyboard: nothing');
+
+    await plug({ identity: 'SMK-37 Elite_800', name: 'Loupe SMK-37', refuseAfter: 5, expect: stockImage });
+    s = await run('#stock-go');
+    check(/start-up part isn't M-VAVE's V016/.test(s.status) && s.identity === 'SMK-37 Elite_800',
+      'the way back: the keyboard turns V016 away (its head): said, Loupe stays');
+
+    await plug({ identity: 'SMK-37 Elite_800', name: 'Loupe SMK-37', loader: 'ota-SMK-37 Elite_800', back: 'SMK-37 Elite_016',
+      backName: 'SMK-37 Elite', expect: stockImage });
+    s = await run('#stock-go');
+    check(/M-VAVE's firmware is back/.test(s.status) && s.bad === 0 && s.writes === 6 && s.identity === 'SMK-37 Elite_016',
+      'the way back: M-VAVE\'s V016 written, the keyboard back on it');
+
+    await plug({ identity: 'SMK-37 Elite_016', name: 'SMK-37 Elite' });
+    s = await run('#stock-go');
+    check(/already runs that firmware/.test(s.status), 'the way back on a keyboard already on V016: nothing to do');
+  }
+  check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join('; ') : ''));
+} catch (e) {
+  check(false, 'install page: ' + (e.stack || e));
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(fails ? `install page: ${fails} FAILED` : 'install page: all ok');
+process.exit(fails ? 1 : 0);

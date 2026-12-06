@@ -3,8 +3,19 @@
 An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loops on the keys and pads,
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
-**Status: early development.** Steps 1 to 7 (the looper core, drums, the VA synth, the DX7 keys, quantize and knob recording, sync and saving, effects and the theme menu) run in the browser emulator. The first hardware build is ready to try on a keyboard, after a flash backup ([docs/HARDWARE.md](docs/HARDWARE.md)). Builds
-named `loupe-pipeline-test-*` (before December 2026) only checked the toolchain: never install those.
+**Status: development builds.** Loupe runs on the SMK-37 Elite and in the browser emulator; the SMK-37 Pro and
+MKE-P37 packages are built but not tried on a keyboard yet. Builds named `loupe-pipeline-test-*` (before December
+2026) only checked the toolchain: never install those.
+
+## Install
+
+**https://marius-tarceatu.github.io/loupe/install.html** (Chrome or Edge on a computer, the keyboard on a USB data
+cable): **Connect**, then **Install Loupe**. It takes about two minutes and works from M-VAVE's firmware V016 (an
+older one: update it with M-VAVE's own updater first), from Loupe (an update keeps your songs and settings) or from
+another firmware that keeps the update path (Skiff, Felucca). The same page puts M-VAVE's firmware back: pick
+M-VAVE's unmodified V016 file (save your songs with the Library first). The page always has the newest build of
+`main`. It never writes the keyboard's calibration; for a complete flash backup first, and the command-line way, see
+[docs/HARDWARE.md](docs/HARDWARE.md).
 
 ## Try it in the browser
 
@@ -30,8 +41,9 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
 `./build.sh` builds a package for each SMK-37 model (`build/loupe-smk37-elite.fwsc`, `-pro`, `-mke`) on Skiff's
 board layer (`firmware/skiff/`, see its UPSTREAM.md): the screen, keys, pads, knobs, faders, wheels, sound, USB MIDI
 and USB audio, MIDI OUT on the TRS jack, sessions on the flash, and the update path the installers use. Each build
-on GitHub attaches them under **Artifacts**. Not tried on a keyboard yet: **[docs/HARDWARE.md](docs/HARDWARE.md)**
-first (the flash backup, the install, the first tests, the way back).
+on GitHub attaches them under **Artifacts**; the Install page (above) carries main's newest. The careful way, with a
+flash backup first: **[docs/HARDWARE.md](docs/HARDWARE.md)** (the backup, the install, the first tests, the way
+back).
 
 On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLOBE page shows the audio's CPU share.
 
@@ -183,6 +195,8 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
 | `firmware/` | the SMK-37 platform (`loupe_fw.c`) and Skiff's board layer it runs on (`skiff/`) |
 | `docs/HARDWARE.md` | backing up, installing, testing and going back on a keyboard |
+| `web/install.html`, `install.js`, `fm1ota.js`, `fm1pkg.js` | the Install page (the update protocol and package code from Skiff; `tests/install_page.mjs` runs it against a simulated keyboard) |
+| `tools/site_packages.mjs` | puts a build's packages on the site for the Install page (the pages workflow runs it) |
 | `build.sh`, `tools/build_fw.py` | the firmware build (one package per SMK-37 model); `tools/check_fw.sh` checks its sources on a host |
 
 ## Building
@@ -197,8 +211,10 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 Loupe stands on open-source work: [Felucca](https://github.com/hugelton/Felucca) and Felucca-Engines by Leo Kuroshita
 (Hügelton Instruments; the reverb and delay are Felucca's), msfa from [Dexed](https://github.com/asb2m10/dexed) by Google Inc. and Pascal Gauthier (the
 keys' FM, in Felucca's integer port), genkigenki's SMK-37 port, and [Skiff](https://github.com/illuminus5/skiff), whose SMK-37 hardware
-layer and update loader the firmware will build on. Font: Barlow Condensed (SIL Open Font License).
+layer, update loader and browser installer code Loupe builds on. Font: Barlow Condensed (SIL Open Font License).
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE). Third-party parts keep their own licenses (`third_party/*`).
+GPL-3.0-only. See [LICENSE](LICENSE). Third-party parts keep their own licenses (`third_party/*`). The firmware
+packages also carry three JieLi AC79 SDK files (uboot.boot, cfg_tool.bin, eq_cfg_hw.bin), under the Apache License 2.0
+([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)), which the Install page ships beside them.
