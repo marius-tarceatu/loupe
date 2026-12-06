@@ -96,6 +96,7 @@ typedef struct {
     track_lp_t t[LP_NTRK];
     tscene_t sc[LP_NTRK];
     uint8_t scene;               /* the scene last launched (the song's) */
+    uint8_t scene_prev;          /* the one before it (where clearing the song's scene goes back to) */
     int8_t scene_next;           /* launched, starting at scene_at (-1 none) */
     uint8_t scene_full;          /* tracks a scene copy found no room on (bits; the app tells, then clears) */
     int32_t scene_at;
@@ -169,9 +170,11 @@ void looper_copy(int src, int dst);             /* dst becomes src's loop (as it
  * empty gets the loops playing first, so it starts as the scene playing); a track alone to its clip in s at the next
  * bar (its own record button: at once); a scene cleared (the loops playing it emptied, the kept clips dropped) */
 void looper_scene(int s, int copy);
+void looper_scene_copy(int s, int tracks);      /* these tracks' loops (bits) kept as their clips in scene s (where
+                                                 * they have none there); nothing moves */
 void looper_scene_cancel(void);                 /* the changes waiting: none */
 void looper_track_scene(int trk, int s);
-void looper_scene_clear(int s);
+void looper_scene_clear(int s);                /* (the song's scene: then back to the one before, at once) */
 uint32_t looper_tick_inc(void);                 /* ticks a block, Q16 (the tempo, led or followed) */
 
 /* queries (any context) */

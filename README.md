@@ -47,8 +47,10 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - **a track pad held + a scene pad**: that track alone moves, at the next bar and in time with the rest, so you can
   record its part for the chorus while the verse plays (its pad records, as ever), then hold + tap scene 1 to put it
   back until the chorus comes
-- **SHIFT + an empty scene pad**: the scene starts as a copy of what plays (keep the drums, change the rest);
-  **hold a scene pad 2 s**: cleared
+- **track pads held + SHIFT + a scene pad**: just those tracks' loops are copied into that scene (each where it has
+  none there); nothing moves, so a scene can start with only the drums (two or more held: they move or copy together)
+- **SHIFT + an empty scene pad**: the scene starts as a copy of everything playing, and comes at the phrase end;
+  **hold a scene pad 2 s**: cleared (the scene playing: the song goes back to the scene before it, at once, in time)
 - the screen: the header shows the song's scene (S2; S1>2 while 2 is coming), a strip shows its track's scene number
   when it is on another one
 - a track's loops in all its scenes share its 1024 events; a track's undo history ends where it changes scene; the

@@ -159,10 +159,19 @@ static void footer_bar(void)
     const track_lp_t *tr = &LP.t[t];
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
-    if (APP.padmode == PM_SCENES && APP.hold_trk >= 0) {   /* a track pad held: a scene pad moves it alone */
+    if (APP.padmode == PM_SCENES && APP.hold_trk >= 0) {   /* track pads held: a scene pad moves them alone, with
+                                                  * SHIFT copies them there */
+        int t, n = 0;
+        for (t = 0; t < LP_NTRK; t++)
+            n += APP.hold_mask >> t & 1;
         b[0] = 0;
-        scat(b, TRACK_NAME[APP.hold_trk]);
-        scat(b, ": TAP A SCENE FOR IT ALONE");
+        if (n > 1) {
+            fmt_int(b, n);
+            scat(b, " TRACKS");
+        } else {
+            scat(b, TRACK_NAME[APP.hold_trk]);
+        }
+        scat(b, APP.shift ? ": TAP A SCENE TO COPY TO" : ": A SCENE (SHIFT: A COPY)");
         gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, rgb565(TRACK_RGB[APP.hold_trk]));
         gfx_text_c(SCR_W / 2, FOOT_Y + 1, &FONT_M, b, C_BG);
         return;

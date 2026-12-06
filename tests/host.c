@@ -3805,6 +3805,90 @@ int main(int argc, char **argv)
             looper_clear(T);
             looper_load_scenes(0);
         }
+        {   /* (6 Dec, a report: clearing a copied scene took the original too; it was there, but the song stayed on
+             * the cleared scene, silent) a verse on scene 1, copied to scene 2 (SHIFT + its pad), scene 2 cleared:
+             * while the copy waits, once it plays (back to scene 1, playing), and stopped */
+            int v, mode, m1;
+            for (mode = 0; mode < 3; mode++) {
+                int len = mode == 0 ? 4 * LP_BAR : LP_BAR;
+                looper_stop(0);
+                run_ms(20);
+                for (T = 0; T < LP_NTRK; T++)
+                    looper_clear(T);
+                looper_load_scenes(0);
+                for (T = 0; T < 2; T++) {
+                    looper_load_begin(T, len);
+                    for (k = 0; k < 4; k++) {
+                        looper_load_event(T, k * LP_BEAT, EV_NOTEON, 60 + T, 100);
+                        looper_load_event(T, k * LP_BEAT + 100, EV_NOTEOFF, 60 + T, 0);
+                    }
+                    looper_load_end(T);
+                }
+                if (mode < 2) {
+                    btn(BTN_PLAY);
+                    run_ms(300);
+                }
+                loupe_button(BTN_BT, 1);
+                loupe_pad(9, 100, 1);
+                loupe_pad(9, 0, 0);
+                loupe_button(BTN_BT, 0);
+                run_ms(mode == 1 ? 2500 : 20);
+                if (mode == 1)
+                    CHECK(LP.scene == 1 && LP.t[0].state == TS_PLAY, "scenes: (the copy plays)");
+                loupe_pad(9, 100, 1);
+                run_ms(2200);
+                loupe_pad(9, 0, 0);
+                run_ms(20);
+                m1 = mo_n;
+                run_ms(mode < 2 ? 2100 : 20);
+                v = looper_track_scene_used(0, 0) && looper_track_scene_used(1, 0) && !looper_scene_used(1)
+                    && LP.scene == 0 && LP.scene_next < 0 && LP.sc[0].cur == 0 && LP.sc[1].cur == 0
+                    && LP.t[0].state == TS_PLAY && (mode != 1 || mo_find(m1, 0x90, 60) >= 0);
+                printf("   copy then clear (%s): scene %d, track 1 on %d, scene 1 %d %d, scene 2 %d, '%s'\n",
+                       mode == 0 ? "waiting" : mode == 1 ? "playing" : "stopped", LP.scene + 1, LP.sc[0].cur + 1,
+                       looper_track_scene_used(0, 0), looper_track_scene_used(1, 0), looper_scene_used(1), APP.toast);
+                CHECK(v, mode == 0 ? "scenes: a copy cleared while it waits: the original plays on"
+                         : mode == 1 ? "scenes: the copy playing cleared: back to the original, playing at once"
+                                     : "scenes: a copy cleared, stopped: back on the original");
+                if (mode == 1)
+                    CHECK(!strcmp(APP.toast, "SCENE 2 CLEARED: BACK TO 1"), "scenes: (and it says so)");
+            }
+            /* just some tracks: tracks held + SHIFT + a scene: their loops copied there, nothing moves; launched, the
+             * scene has only them */
+            loupe_pad(0, 100, 1);
+            loupe_button(BTN_BT, 1);
+            loupe_pad(10, 100, 1);
+            loupe_pad(10, 0, 0);
+            loupe_button(BTN_BT, 0);
+            loupe_pad(0, 0, 0);
+            run_ms(20);
+            CHECK(LP.sc[0].c[2].len == LP_BAR && LP.sc[0].c[2].n == 8 && !LP.sc[1].c[2].len && LP.scene == 0
+                  && LP.scene_next < 0 && LP.sc[0].cur == 0 && !strcmp(APP.toast, "DRUMS COPIED TO SCENE 3"),
+                  "scenes: a track pad held + SHIFT + a scene: just that track's loop copied there, nothing moves");
+            CHECK(LP.t[0].state == TS_PLAY && APP.sel == 1, "scenes: (its release recorded nothing, selected nothing)");
+            btn(BTN_PLAY);                        /* (stopped by now: playing again) */
+            run_ms(300);
+            loupe_pad(10, 100, 1);
+            loupe_pad(10, 0, 0);
+            m1 = mo_n;
+            run_ms(2400);
+            CHECK(LP.scene == 2 && LP.t[0].state == TS_PLAY && LP.t[1].state == TS_EMPTY && mo_find(m1, 0x90, 60) >= 0,
+                  "scenes: launched, only the drums play there");
+            loupe_pad(0, 100, 1);                 /* two held: both alone to scene 4 */
+            loupe_pad(1, 100, 1);
+            loupe_pad(11, 100, 1);
+            loupe_pad(11, 0, 0);
+            loupe_pad(1, 0, 0);
+            loupe_pad(0, 0, 0);
+            run_ms(5);
+            CHECK(LP.sc[0].next == 3 && LP.sc[1].next == 3 && LP.scene_next < 0
+                  && !strcmp(APP.toast, "DRUMS + PERC TO SCENE 4, NEXT BAR"), "scenes: two track pads held: both move alone");
+            looper_stop(0);
+            run_ms(20);
+            for (T = 0; T < LP_NTRK; T++)
+                looper_clear(T);
+            looper_load_scenes(0);
+        }
         APP.padmode = PM_LOOPS;
         for (T = 0; T < 4; T++)
             synth_set_engine(T, ENG_VA);

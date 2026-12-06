@@ -822,6 +822,8 @@ void looper_stop(int at_bar_end)
         if (LP.sc[i].next >= 0)
             clip_switch(i, LP.sc[i].next, 0, 0);
     if (LP.scene_next >= 0) {
+        if (LP.scene != LP.scene_next)
+            LP.scene_prev = LP.scene;
         LP.scene = (uint8_t)LP.scene_next;
         LP.scene_next = -1;
     }
@@ -1584,15 +1586,16 @@ static void switch_now(int i)
     clip_switch(i, LP.sc[i].next, L >= 0 && LP.xport != XP_STOPPED ? LP.t[L].anchor : g, g);
 }
 
-/* a kept copy of each track's loop as scene s's clip (where s has none): s then starts as what plays */
-static void scene_copy(int s)
+/* a kept copy of each track's loop (of these tracks: bits) as scene s's clip (where s has none): s then starts as
+ * what plays */
+static void scene_copy(int s, int tracks)
 {
     int i;
     for (i = 0; i < LP_NTRK; i++) {
         track_lp_t *t = &LP.t[i];
         tscene_t *sc = &LP.sc[i];
         uint16_t n, k, w;
-        if (sc->cur == s || sc->c[s].len || t->state != TS_PLAY || !looper_has_loop(t))
+        if (!(tracks >> i & 1) || sc->cur == s || sc->c[s].len || t->state != TS_PLAY || !looper_has_loop(t))
             continue;
         n = (uint16_t)looper_visible_count(t);
         if (sc->top - t->nev < n) {
@@ -1623,10 +1626,12 @@ void looper_scene(int s, int copy)
     if (s < 0 || s >= LP_SCENES)
         return;
     if (copy)
-        scene_copy(s);
+        scene_copy(s, 0xFF);
     if (LP.xport == XP_STOPPED) {                    /* stopped: at once (play starts every loop at 0) */
         for (i = 0; i < LP_NTRK; i++)
             clip_switch(i, s, 0, 0);
+        if (LP.scene != s)
+            LP.scene_prev = LP.scene;
         LP.scene = (uint8_t)s;
         LP.scene_next = -1;
         return;
@@ -1648,9 +1653,17 @@ void looper_scene(int s, int copy)
         LP.scene_next = (int8_t)s;
         LP.scene_at = at;
     } else {
+        if (LP.scene != s)
+            LP.scene_prev = LP.scene;
         LP.scene = (uint8_t)s;
         LP.scene_next = -1;
     }
+}
+
+void looper_scene_copy(int s, int tracks)
+{
+    if (s >= 0 && s < LP_SCENES)
+        scene_copy(s, tracks);
 }
 
 void looper_scene_cancel(void)
@@ -1699,7 +1712,7 @@ static void drop_clip(int i, int s)
 
 void looper_scene_clear(int s)
 {
-    int i;
+    int i, back;
     if (s < 0 || s >= LP_SCENES)
         return;
     for (i = 0; i < LP_NTRK; i++) {
@@ -1713,6 +1726,20 @@ void looper_scene_clear(int s)
     }
     if (LP.scene_next == s)
         LP.scene_next = -1;
+    back = LP.scene_prev;
+    if (s == LP.scene && back != s && looper_scene_used(back)) {
+        /* the song's scene cleared: back to the one before at once, in time (with a loop still playing elsewhere,
+         * or from the bar it's in), not silence */
+        int l = lead_track(-1);
+        int32_t g = LP.xport == XP_STOPPED ? 0 : LP.gtick < 0 ? 0 : LP.gtick;
+        int32_t anchor = l >= 0 ? LP.t[l].anchor : floordiv(g, LP_BAR) * LP_BAR;
+        for (i = 0; i < LP_NTRK; i++)
+            if (LP.sc[i].cur == s)
+                clip_switch(i, back, anchor, g);
+        LP.scene_next = -1;
+        LP.scene_prev = (uint8_t)s;
+        LP.scene = (uint8_t)back;
+    }
 }
 
 int looper_track_scene_used(int i, int s)
@@ -1753,6 +1780,8 @@ static void scene_changes(int32_t g0, int32_t g1, int32_t *from)
 {
     int i;
     if (LP.scene_next >= 0 && g1 >= LP.scene_at) {
+        if (LP.scene != LP.scene_next)
+            LP.scene_prev = LP.scene;
         LP.scene = (uint8_t)LP.scene_next;
         LP.scene_next = -1;
     }
@@ -1788,7 +1817,7 @@ void looper_load_scenes(int song)
         sc->align = 0;
         sc->at = 0;
     }
-    LP.scene = (uint8_t)lp_clamp(song, 0, LP_SCENES - 1);
+    LP.scene = LP.scene_prev = (uint8_t)lp_clamp(song, 0, LP_SCENES - 1);
     LP.scene_next = -1;
 }
 

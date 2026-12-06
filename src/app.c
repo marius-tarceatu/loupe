@@ -107,7 +107,7 @@ enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
     OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY,
-    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR
+    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR, OP_SCENE_COPY
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -240,6 +240,7 @@ static void run(const cmd_t *c)
     case OP_SCENE_CANCEL: looper_scene_cancel(); break;
     case OP_TSCENE: looper_track_scene(t, c->b); break;     /* a: the track, b: the scene */
     case OP_SCENE_CLEAR: looper_scene_clear(c->a); break;
+    case OP_SCENE_COPY: looper_scene_copy(c->a, c->b); break; /* a: the scene, b: the tracks (bits) */
     case OP_COPY: {                          /* a: from, b: to */
         int d = c->b;
         arp_stop(d);
@@ -662,37 +663,88 @@ static void scene_tap(int s)
         scene_msg("SCENE ", s + 1, stopped ? "" : " AT THE PHRASE END");
 }
 
-/* SCENES pads: the top row the tracks (a tap on release: select / record; held, a scene pad moves that track
- * alone), the bottom row the 8 scenes (a tap launches; held 2 s, cleared) */
+/* the held tracks' names for a message: "DRUMS", "DRUMS + BASS", "3 TRACKS" */
+static void held_names(char *m, int size, uint8_t mask)
+{
+    int t, n = 0;
+    for (t = 0; t < LP_NTRK; t++)
+        n += mask >> t & 1;
+    m[0] = 0;
+    if (n > 2) {
+        fmt_int(m, n);
+        cat(m, " TRACKS", size);
+        return;
+    }
+    for (t = 0; t < LP_NTRK; t++)
+        if (mask >> t & 1) {
+            if (m[0])
+                cat(m, " + ", size);
+            cat(m, TRACK_NAME[t], size);
+        }
+}
+
+/* a scene pad with track pads held: those tracks alone to that scene (next bar); SHIFT: their loops copied there
+ * (each where it has none; nothing moves, so a scene can start with just the drums) */
+static void scene_held(int s)
+{
+    uint8_t m = APP.hold_mask;
+    int t, n = 0;
+    char b[40];
+    APP.hold_used |= m;
+    held_names(b, (int)sizeof b, m);
+    if (APP.shift) {
+        APP.shift_used = 1;
+        if (!APP.shift_held)
+            APP.shift = 0;
+        push(OP_SCENE_COPY, s, m, 0);
+        cat(b, " COPIED TO SCENE ", (int)sizeof b);
+        scene_msg(b, s + 1, "");
+        return;
+    }
+    for (t = 0; t < LP_NTRK; t++)
+        if (m >> t & 1) {
+            push(OP_TSCENE, t, s, 0);
+            n++;
+            if (n == 1 && t != APP.sel)
+                select_track(t);                 /* (the first: the keys play it, its pad records) */
+        }
+    if (n == 1 && LP.sc[APP.sel].cur == s) {
+        cat(b, " STAYS ON SCENE ", (int)sizeof b);
+        scene_msg(b, s + 1, "");
+    } else {
+        cat(b, " TO SCENE ", (int)sizeof b);
+        scene_msg(b, s + 1, LP.xport == XP_STOPPED ? "" : ", NEXT BAR");
+    }
+}
+
+/* SCENES pads: the top row the tracks (a tap on release: select / record; held, a scene pad moves those tracks
+ * alone, SHIFT + a scene pad copies their loops there), the bottom row the 8 scenes (a tap launches; held 2 s,
+ * cleared) */
 static void scene_pad(int i, int down)
 {
     if (i < 8) {
+        uint8_t bit = (uint8_t)(1u << i);
         if (down) {
+            APP.hold_mask |= bit;
+            APP.hold_used &= (uint8_t)~bit;
             APP.hold_trk = (int8_t)i;
-            APP.hold_used = 0;
-        } else if (APP.hold_trk == i) {
-            APP.hold_trk = -1;
-            if (!APP.hold_used)
+        } else if (APP.hold_mask & bit) {
+            int t;
+            APP.hold_mask &= (uint8_t)~bit;
+            if (!(APP.hold_used & bit))
                 track_tap(i);
+            APP.hold_used &= (uint8_t)~bit;
+            if (APP.hold_trk == i) {
+                APP.hold_trk = -1;
+                for (t = 0; t < LP_NTRK; t++)
+                    if (APP.hold_mask >> t & 1)
+                        APP.hold_trk = (int8_t)t;
+            }
         }
         return;
     }
-    if (down && APP.hold_trk >= 0) {             /* a track held: it alone */
-        int t = APP.hold_trk, s = i - 8;
-        char m[40];
-        APP.hold_used = 1;
-        if (t != APP.sel)
-            select_track(t);
-        push(OP_TSCENE, t, s, 0);
-        m[0] = 0;
-        cat(m, TRACK_NAME[t], (int)sizeof m);
-        if (LP.sc[t].cur == s) {
-            cat(m, " STAYS ON SCENE ", (int)sizeof m);
-            scene_msg(m, s + 1, "");
-        } else {
-            cat(m, " TO SCENE ", (int)sizeof m);
-            scene_msg(m, s + 1, LP.xport == XP_STOPPED ? "" : ", NEXT BAR");
-        }
+    if (down && APP.hold_mask) {                 /* tracks held: they alone */
+        scene_held(i - 8);
         return;
     }
     if (down) {
@@ -1267,6 +1319,7 @@ void loupe_button(int id, int down)
     case BTN_PADBANK:                            /* LOOPS -> SCENES -> PLAY */
         APP.padmode = (uint8_t)(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY : PM_LOOPS);
         APP.hold_trk = -1;
+        APP.hold_mask = APP.hold_used = 0;
         toast(APP.padmode == PM_PLAY ? "PADS: PLAY" : APP.padmode == PM_SCENES ? "PADS: SCENES" : "PADS: LOOPS");
         break;
     case BTN_FADERBANK:
@@ -1683,7 +1736,17 @@ void loupe_control(uint32_t now)
             } else if (APP.pad_long[i] == 1 && held > 2000u && looper_scene_used(s)) {
                 APP.pad_long[i] = 2;
                 push(OP_SCENE_CLEAR, s, 0, 0);
-                scene_msg("SCENE ", s + 1, " CLEARED");
+                if (s == LP.scene && LP.scene_prev != s && looper_scene_used(LP.scene_prev)) {
+                    char m[40], d[4];
+                    m[0] = 0;
+                    cat(m, "SCENE ", (int)sizeof m);
+                    fmt_int(d, s + 1);
+                    cat(m, d, (int)sizeof m);
+                    cat(m, " CLEARED: BACK TO ", (int)sizeof m);
+                    scene_msg(m, LP.scene_prev + 1, "");
+                } else {
+                    scene_msg("SCENE ", s + 1, " CLEARED");
+                }
             }
         } else if (!APP.pad_long[i] && held > 700u) {
             APP.pad_long[i] = 1;
