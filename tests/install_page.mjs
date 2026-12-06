@@ -40,8 +40,8 @@ function fakePackage(product, size = 0x3000, seed = 3) {
 }
 
 const tmp = mkdtempSync(join(tmpdir(), 'loupe-install-'));
-const pk = join(tmp, 'packages'), site = join(tmp, 'site');
-mkdirSync(pk);
+const dl = join(tmp, 'packages'), pk = join(dl, 'build'), site = join(tmp, 'site');   // (as the build's download)
+mkdirSync(pk, { recursive: true });
 const PKG = {
   elite: fakePackage('SMK-37 Elite_800', 0x3000, 3),
   pro: fakePackage('SMK-37 Pro_800', 0x3000, 5),
@@ -51,7 +51,7 @@ writeFileSync(join(pk, 'loupe-smk37-elite.fwsc'), PKG.elite);
 writeFileSync(join(pk, 'loupe-smk37-pro.fwsc'), PKG.pro);
 writeFileSync(join(pk, 'loupe-smk37-mke.fwsc'), PKG.mke);
 writeFileSync(join(pk, 'loupe-smk37-elite-diag.fwsc'), fakePackage('SMK-37 Elite_800', 0x3000, 11));
-execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), pk, site, 'abcdef0123456789', '2026-12-06T21:00:00Z'], { stdio: 'inherit' });
+execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), dl, site, 'abcdef0123456789', '2026-12-06T21:00:00Z'], { stdio: 'inherit' });
 const man = JSON.parse(readFileSync(join(site, 'firmware/packages.json'), 'utf8'));
 check(man.version === 'DEV' && man.packages.length === 3 && man.packages[0].product === 'SMK-37 Elite_800'
   && man.packages.every((p) => /^[0-9a-f]{64}$/.test(p.sha256) && p.size === 0x3000)

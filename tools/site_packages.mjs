@@ -5,7 +5,7 @@
 //
 //   node tools/site_packages.mjs <the build's packages folder> <site folder> <commit> [date]
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { productOf } from '../web/fm1pkg.js';
 
@@ -20,18 +20,20 @@ const FILES = [
   { file: 'loupe-smk37-pro.fwsc', model: 'SMK-37 Pro', tested: false },
   { file: 'loupe-smk37-mke.fwsc', model: 'MKE-P37', tested: false },
 ];
+// (the build's "packages" download keeps the packages under build/, beside SHA256SUMS)
+const from = (f) => [join(src, f), join(src, 'build', f)].find((p) => existsSync(p)) || join(src, f);
 const out = join(site, 'firmware');
 mkdirSync(out, { recursive: true });
 const packages = [];
 let version = null;
 for (const f of FILES) {
-  const bytes = readFileSync(join(src, f.file));
+  const bytes = readFileSync(from(f.file));
   const product = productOf(bytes);
   if (!product || product.split('_')[0] !== f.model) throw new Error(`${f.file}: identity ${product}, not ${f.model}`);
   const v = parseInt(product.split('_')[1], 10);
   if (version !== null && v !== version) throw new Error(`${f.file}: version ${v}, the others ${version}`);
   version = v;
-  copyFileSync(join(src, f.file), join(out, f.file));
+  copyFileSync(from(f.file), join(out, f.file));
   packages.push({ model: f.model, product, file: f.file, size: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'), tested: f.tested });
 }
