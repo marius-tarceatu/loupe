@@ -2153,6 +2153,179 @@ static void strip(int i)
                  t->od ? (t->replace ? C_REC : C_OD) : C_INK);
 }
 
+/* ------------------------------------------------------ the start screen ---
+ * (8 Dec, from the mock-ups Marius picked) The eight tracks' strips record in, one after another, while LOUPE draws in
+ * above them: its O is a loop sign of two arrows (the DAW kind), each line drawn from its plain end to its arrow tip
+ * and each arrowhead from its base to its tip, at an even pace over the same 1.24 s as the strips; then "by Marius
+ * Tarceatu" and the version. The sign is in the theme's accent. Drawn from the time alone, taken at each frame's first
+ * band so a frame's bands agree. */
+#ifndef LOUPE_VERSION
+#define LOUPE_VERSION "DEV"
+#endif
+#define SP_T0 150                /* the strips and the sign start (ms in) */
+#define SP_TD 1240               /* and take this long: the last strip starts 7 x 70 ms after the first, takes 750 */
+#define SP_BASE 66               /* the name's baseline */
+#define SP_SLOT 44               /* the O's width */
+/* the loop sign in 1/16 px from the O's left edge and its top line: the arrow whose line runs along the bottom, up
+ * the left side and along the top (its tip pointing right); the other is the same turned half a turn about the
+ * sign's centre (SG_CX2 / 2, SG_CY2 / 2) */
+#define SG_L 56                  /* the left side's centre line (3.5 px in) */
+#define SG_RR 154                /* the corners' radius */
+#define SG_BOT 476               /* the bottom line (the top: 0) */
+#define SG_HW 42                 /* half the line's width (5.25 px) */
+#define SG_TAIL 56               /* the bottom piece, before the corner */
+#define SG_ARC 242               /* a corner's length (a quarter of 2 pi x SG_RR) */
+#define SG_SIDE (SG_BOT - 2 * SG_RR)
+#define SG_RUN 200               /* the top piece, after the corner */
+#define SG_LINE (SG_TAIL + 2 * SG_ARC + SG_SIDE + SG_RUN)
+#define SG_HL 195                /* the arrowhead: base to tip, */
+#define SG_HH 76                 /* half its base */
+#define SG_CX2 704               /* twice the centre */
+#define SG_CY2 476
+
+static int sp_ms;                /* the frame's time */
+
+static int sp_eout(int t, int t0, int len)       /* 0..256 from t0 over len ms, easing out */
+{
+    int x = t <= t0 ? 0 : t >= t0 + len ? 256 : (t - t0) * 256 / len, u = 256 - x;
+    return 256 - u * u / 256 * u / 256;
+}
+
+static void sp_quarter(int f, int *c, int *s)    /* cos, sin (Q12) of f / 256 of a quarter turn */
+{
+    static const int16_t SIN[17] = {0, 401, 799, 1189, 1567, 1931, 2276, 2598, 2896, 3166, 3406, 3612, 3784, 3920,
+                                    4017, 4076, 4096};
+    int i = f >> 4, r = f & 15;
+    if (i >= 16) {
+        *s = 4096;
+        *c = 0;
+        return;
+    }
+    *s = SIN[i] + ((SIN[i + 1] - SIN[i]) * r >> 4);
+    *c = SIN[16 - i] + ((SIN[15 - i] - SIN[16 - i]) * r >> 4);
+}
+
+typedef struct {
+    int tail, side, run, head;   /* how much of each straight piece is drawn */
+    int a1, a2;                  /* of each corner (0..SG_ARC), */
+    int u1x, u1y, u2x, u2y;      /* and where its drawn part ends (a direction, Q12) */
+} sp_prog_t;
+
+static int sp_part(int d, int at, int len) { return d <= at ? 0 : d >= at + len ? len : d - at; }
+
+static void sp_progress(sp_prog_t *p, int d)     /* d: how far along line and arrowhead (0..SG_LINE + SG_HL) */
+{
+    int c, s;
+    p->tail = sp_part(d, 0, SG_TAIL);
+    p->a1 = sp_part(d, SG_TAIL, SG_ARC);
+    p->side = sp_part(d, SG_TAIL + SG_ARC, SG_SIDE);
+    p->a2 = sp_part(d, SG_TAIL + SG_ARC + SG_SIDE, SG_ARC);
+    p->run = sp_part(d, SG_TAIL + 2 * SG_ARC + SG_SIDE, SG_RUN);
+    p->head = sp_part(d, SG_LINE, SG_HL);
+    sp_quarter(p->a1 * 256 / SG_ARC, &c, &s);    /* the bottom-left corner: from straight down round to the left */
+    p->u1x = -s;
+    p->u1y = c;
+    sp_quarter(p->a2 * 256 / SG_ARC, &c, &s);    /* the top-left corner: from the left round to straight up */
+    p->u2x = -c;
+    p->u2y = -s;
+}
+
+static int sp_corner(int vx, int vy, int a, int ux, int uy)   /* in a corner's drawn part (v from its centre) */
+{
+    int r2 = vx * vx + vy * vy;
+    if (!a || r2 < (SG_RR - SG_HW) * (SG_RR - SG_HW) || r2 >= (SG_RR + SG_HW) * (SG_RR + SG_HW))
+        return 0;
+    return a >= SG_ARC || vx * uy - vy * ux >= 0;
+}
+
+static int sp_arrow(const sp_prog_t *p, int x, int y)   /* is (x, y) in the first arrow's drawn part */
+{
+    const int cx = SG_L + SG_RR, hb = SG_L + SG_RR + SG_RUN - 8;
+    if (y >= SG_BOT - SG_HW && y < SG_BOT + SG_HW && x >= cx + SG_TAIL - p->tail && x < cx + SG_TAIL)
+        return 1;
+    if (x <= cx && y >= SG_BOT - SG_RR && sp_corner(x - cx, y - (SG_BOT - SG_RR), p->a1, p->u1x, p->u1y))
+        return 1;
+    if (x >= SG_L - SG_HW && x < SG_L + SG_HW && y >= SG_BOT - SG_RR - p->side && y < SG_BOT - SG_RR)
+        return 1;
+    if (x <= cx && y <= SG_RR && sp_corner(x - cx, y - SG_RR, p->a2, p->u2x, p->u2y))
+        return 1;
+    if (y >= -SG_HW && y < SG_HW && x >= cx && x < cx + p->run)
+        return 1;
+    if (p->head && x >= hb && x < hb + p->head) {   /* the arrowhead, base first */
+        int ay = y < 0 ? -y : y;
+        return ay * SG_HL <= SG_HH * (SG_HL - (x - hb));
+    }
+    return 0;
+}
+
+static void sp_sign(int ox, int oy, int t)       /* the loop sign: the O's left edge, its top line's row */
+{
+    sp_prog_t p;
+    int d = t <= SP_T0 ? 0 : t >= SP_T0 + SP_TD ? SG_LINE + SG_HL : (t - SP_T0) * (SG_LINE + SG_HL) / SP_TD;
+    int px, py, y0 = oy - 3, y1 = oy + 34;
+    if (!d)
+        return;
+    sp_progress(&p, d);
+    if (y0 < gfx_band_y0())
+        y0 = gfx_band_y0();
+    if (y1 > gfx_band_y1())
+        y1 = gfx_band_y1();
+    for (py = y0; py < y1; py++)
+        for (px = ox - 1; px < ox + SP_SLOT + 2; px++) {
+            int n = 0, i, j;
+            for (j = 0; j < 4; j++)                 /* 4 x 4 samples a pixel: smooth edges */
+                for (i = 0; i < 4; i++) {
+                    int x = (px - ox) * 16 + 2 + 4 * i, y = (py - oy) * 16 + 2 + 4 * j;
+                    n += sp_arrow(&p, x, y) || sp_arrow(&p, SG_CX2 - x, SG_CY2 - y);
+                }
+            if (n)
+                gfx_blend(px, py, C_ACC, n * 16);
+        }
+}
+
+static void sp_strips(int t)                     /* the tracks recording in, one after another */
+{
+    int i, n;
+    for (i = 0; i < LP_NTRK; i++) {
+        int y = 100 + i * 13, p = t - SP_T0 - i * 70, ew;
+        uint16_t col = rgb565(TRACK_RGB[i]);
+        if (y >= gfx_band_y1() || y + 10 <= gfx_band_y0())
+            continue;
+        gfx_fill(10, y, 220, 10, C_LANE);
+        ew = p <= 0 ? 0 : p >= 750 ? 220 : p * 220 / 750;
+        for (n = 0; n < 16; n++) {               /* a made-up part, each note shown once the playhead is past it */
+            int nx = 12 + n * 220 / 16, nw = (n * 7 + i * 3) % 5 + 5;
+            if (nx + nw > 10 + ew)
+                break;
+            if ((n * 5 + i * 11) % 7 >= 2)
+                gfx_fill(nx, y + 1 + (n * 3 + i * 5) % 6, nw, 3, col);
+        }
+        if (ew > 0 && ew < 220)
+            gfx_fill(10 + ew, y, 1, 10, C_INK);
+    }
+}
+
+static void splash_draw(int t)
+{
+    static const char *L[4] = {"L", "U", "P", "E"};
+    int w = SP_SLOT + 4 * 3, x, i;
+    uint16_t ink = gfx_mix(C_BG, C_INK, sp_eout(t, SP_T0, 400));
+    uint16_t soft = gfx_mix(C_BG, C_SOFT, sp_eout(t, 900, 400)), dim = gfx_mix(C_BG, C_DIM, sp_eout(t, 900, 400));
+    sp_strips(t);
+    for (i = 0; i < 4; i++)
+        w += gfx_text_w(&FONT_LOGO, L[i]);
+    x = SCR_W / 2 - w / 2;
+    if (gfx_band_y0() < SP_BASE + 16) {          /* (the name's rows) */
+        x = gfx_text(x, SP_BASE - FONT_LOGO.ascent, &FONT_LOGO, "L", ink) + 3;
+        sp_sign(x, SP_BASE - 35, t);
+        x += SP_SLOT + 3;
+        for (i = 1; i < 4; i++)
+            x = gfx_text(x, SP_BASE - FONT_LOGO.ascent, &FONT_LOGO, L[i], ink) + 3;
+    }
+    gfx_text_c(SCR_W / 2, 88 - FONT_SIG.ascent, &FONT_SIG, "by Marius Tarceatu", soft);
+    gfx_text_c(SCR_W / 2, 228 - FONT_S.ascent, &FONT_S, LOUPE_VERSION, dim);
+}
+
 void ui_draw(void)
 {
     int i;
@@ -2166,6 +2339,12 @@ void ui_draw(void)
         gfx_text(8, 0, &FONT_M, "LOUPE", C_ACC_INK);
         gfx_text_c(SCR_W / 2, 92, &FONT_L, msg_title, C_ACC);
         gfx_text_c(SCR_W / 2, 140, &FONT_M, msg_line, C_INK);
+        return;
+    }
+    if (APP.splash) {                            /* the start screen */
+        if (gfx_band_y0() == 0)
+            sp_ms = APP.splash_ms;
+        splash_draw(sp_ms);
         return;
     }
     if (APP.page != PG_MAIN)

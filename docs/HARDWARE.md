@@ -118,7 +118,7 @@ and **DEV**, and the installer checks it answers as `SMK-37 Elite_800`.
 In this order; stop at the first one that fails and tell me what you saw. Headphones or speakers on the keyboard's
 audio out. The controls are the emulator's (the buttons have the same names as on your keyboard).
 
-1. **The screen:** after LOUPE / DEV, the main screen: 8 tracks, a yellow header with 120 BPM.
+1. **The screen:** after the start screen (LOUPE, by Marius Tarceatu, the version), the main screen: 8 tracks, a yellow header with 120 BPM.
 2. **The update path from Loupe:** `py firmware\skiff\tools\fm1_install.py --info` prints `SMK-37 Elite_800`.
 3. **Keys and sound:** select track 1 (top-left pad) and play the keys: drum sounds. Select track 3 (BASS) and play:
    a bass, louder when you hit harder.
@@ -223,7 +223,7 @@ is section 9's). Your backup stays the way back, as before.
    ```
    py jluboottool.py --device \\.\X: "write 0x4000 loupe-smk37-elite-app-area.bin"
    ```
-3. Switch off, unplug the cable, plug it in again, switch on: LOUPE / DEV, then Loupe's screen.
+3. Switch off, unplug the cable, plug it in again, switch on: the start screen, then Loupe's screen.
 
 What is kept: the saved sessions and the settings (they are outside the firmware area), and the calibration (never
 written).

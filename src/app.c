@@ -597,11 +597,41 @@ static void play_note(int note, int vel, int down)
     }
 }
 
+void loupe_splash(void)
+{
+    APP.splash = 1;
+    APP.splash_t0 = 0;
+    APP.splash_ms = 0;
+    APP.splash_eat = 0;
+    APP.dirty = 1;
+}
+
+/* an input while the start screen is on ends it and is dropped, and so is that press's release */
+enum { SPL_KEY = 1, SPL_PAD, SPL_BTN };
+static int splash_input(int kind, int i, int down)
+{
+    if (APP.splash) {
+        if (down) {
+            APP.splash = 0;
+            APP.splash_eat = (uint8_t)kind;
+            APP.splash_eat_i = (uint8_t)i;
+            APP.dirty = 1;
+        }
+        return 1;
+    }
+    if (APP.splash_eat == kind && APP.splash_eat_i == i) {
+        if (!down)
+            APP.splash_eat = 0;
+        return 1;
+    }
+    return 0;
+}
+
 void loupe_key(int index, int vel, int down)
 {
     static uint8_t held[LP_NKEYS];               /* the note each key pressed (+1), so its release ends that note even
                                                   * when OCT, the kit or the track moved while it was held */
-    if (index < 0 || index >= LP_NKEYS)
+    if (index < 0 || index >= LP_NKEYS || splash_input(SPL_KEY, index, down))
         return;
     if (down) {
         int n = key_note(index);
@@ -761,7 +791,7 @@ static void scene_pad(int i, int down)
 
 void loupe_pad(int i, int vel, int down)
 {
-    if (i < 0 || i >= LP_NPADS)
+    if (i < 0 || i >= LP_NPADS || splash_input(SPL_PAD, i, down))
         return;
     if (APP.page == PG_SESSION) {                /* the top pads pick the slot */
         if (down && i < 8)
@@ -1155,6 +1185,8 @@ static void toggle_page(int pg)
 void loupe_button(int id, int down)
 {
     int s = APP.shift, t = APP.sel;
+    if (splash_input(SPL_BTN, id, down))
+        return;
     if (id == BTN_BT) {                          /* SHIFT: held, or tapped and then used within 3 s (one hand) */
         if (down) {
             APP.shift = APP.shift_held = 1;
@@ -1426,6 +1458,11 @@ void loupe_encoder(int k, int delta)
     int t = APP.sel;
     track_lp_t *tr = &LP.t[t];
     char b[16];
+    if (APP.splash) {                            /* (a knob ends the start screen too: it has no release) */
+        APP.splash = 0;
+        APP.dirty = 1;
+        return;
+    }
     if (!delta || k < 0 || k >= LP_NENC)
         return;
     {   /* the knobs have no detents: slow turns move a step at a time, faster ones further (x2, x4, x8), so a
@@ -1683,6 +1720,14 @@ void loupe_control(uint32_t now)
 {
     int i;
     APP.now = now;
+    if (APP.splash) {
+        if (!APP.splash_t0)
+            APP.splash_t0 = now | 1u;
+        APP.splash_ms = (int32_t)(now - APP.splash_t0);
+        if (APP.splash_ms >= SPLASH_MS)
+            APP.splash = 0;
+        APP.dirty = 1;
+    }
     if (APP.page == PG_CPU && now - APP.prof_at >= 1000u) {   /* the CPU page: a second's measure */
         synth_prof_take(&APP.prof);
         APP.prof_at = now;

@@ -924,13 +924,16 @@ static void loupe_main(void)
         safe_loop();
         return;
     }
-    DIAG(9, "FIRST MESSAGE");
-    if (!LOUPE_DIAG)
-        screen_message("LOUPE", LOUPE_VERSION);
+    DIAG(9, "FIRST MESSAGE");                           /* (the screen stays dark until the start screen) */
     DIAG(10, "CORE INIT");
     loupe_set_caps(LP_CAP_NO_TRS_IN);
     loupe_init();                                       /* (reads the settings from the flash) */
     loupe_set_caps(LP_CAP_NO_TRS_IN);
+    if (!LOUPE_DIAG) {                                  /* the start screen's first frame (empty lanes, in the
+                                                         * theme's colours); it plays from the main loop's start */
+        loupe_splash();
+        screen_now();
+    }
     loupe_set_rails(930u + 30u * fm1_rails[3], 930u + 30u * fm1_rails[1]);   /* the core supply, now and as found */
     if (loupe_trail.fault_pc)                           /* a crash since power-on: the CPU page shows where */
         loupe_set_fault((int)loupe_trail.fault_core, loupe_trail.fault_vec, loupe_trail.fault_pc, loupe_trail.fault_rets);
@@ -953,7 +956,7 @@ static void loupe_main(void)
     DIAG(15, "INTERRUPTS ON");
     fm1_irq_enable_all();
     DIAG(16, "SPLASH");
-    fm1_delay_ms(LOUPE_DIAG ? 2000u : 600u);           /* the name a moment (the faders and wheels settle) */
+    fm1_delay_ms(LOUPE_DIAG ? 2000u : 300u);           /* (the faders and wheels settle) */
     DIAG(17, "FIRST DRAW");
     {
         uint32_t i;

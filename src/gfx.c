@@ -20,6 +20,15 @@ static inline void put(int x, int y, uint16_t c)
         g_buf[(y - g_y0) * SCR_W + x] = c;
 }
 
+void gfx_blend(int x, int y, uint16_t c, int t)
+{
+    uint16_t *p;
+    if ((unsigned)x >= SCR_W || y < g_y0 || y >= g_y1 || t <= 0)
+        return;
+    p = &g_buf[(y - g_y0) * SCR_W + x];
+    *p = gfx_mix(*p, c, t);
+}
+
 uint16_t gfx_mix(uint16_t a, uint16_t b, int t)
 {
     int ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31;

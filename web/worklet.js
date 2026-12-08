@@ -48,6 +48,7 @@ class LoupeProcessor extends AudioWorkletProcessor {
     WebAssembly.instantiate(options.processorOptions.wasm, { env }).then(({ instance }) => {
       this.ex = instance.exports;
       this.ex.w_init();
+      if (this.ex.w_splash) this.ex.w_splash();           // the start screen, as the keyboard shows it
       for (const m of this.pending) this.handle(m);
       this.pending = [];
       this.port.postMessage({ t: 'ready', sr: sampleRate });

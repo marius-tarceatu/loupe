@@ -127,6 +127,12 @@ static int col_find(int x, int y0, int y1, int (*is)(int, int, int))
 static int is_bass(int r, int g, int b) { (void)b; return g > 120 && r < 160; }      /* 5DCAA5, not the white playhead */
 static int is_drums(int r, int g, int b) { return r > 200 && g > 110 && g < 190 && b > 90; }   /* F0997B, not the accent */
 static int is_red(int r, int g, int b) { return r > 170 && g < 110 && b < 110; }
+static int acc_r, acc_g, acc_b;                  /* the theme's accent (the start screen's checks) */
+static int is_acc(int r, int g, int b)
+{
+    return abs(r - acc_r) < 24 && abs(g - acc_g) < 24 && abs(b - acc_b) < 24;
+}
+static int is_white(int r, int g, int b) { return r > 200 && g > 200 && b > 200; }
 static int count_in(int x0, int y0, int x1, int y1, int (*is)(int, int, int))
 {
     int x, y, n = 0, r, g, b;
@@ -3487,6 +3493,62 @@ int main(int argc, char **argv)
         looper_clear(T);
         APP.oct[T] = 0;
         APP.sel = (uint8_t)sel0;
+    }
+    {   /* the start screen (8 Dec): the strips and the loop sign draw in together over the same 1.24 s, then "by Marius
+         * Tarceatu"; it ends by itself after 1.9 s, or at a press, which then does nothing else */
+        uint32_t a = THEME_RGB[APP.theme % LP_NTHEMES];
+        int page0 = APP.page, n[4], l, r, w0, sv, ev0, k;
+        static const int at[4] = {5, 700, 1400, 1800};
+        static const char *nm[4] = {"splash_0000", "splash_0700", "splash_1400", "splash_1800"};
+        acc_r = (int)(((a >> 16) & 0xF8) * 255 / 248), acc_g = (int)(((a >> 8) & 0xFC) * 255 / 252);
+        acc_b = (int)((a & 0xF8) * 255 / 248);
+        APP.page = PG_MAIN;
+        loupe_splash();
+        for (k = 0; k < 4; k++) {
+            run_ms(k ? at[k] - at[k - 1] : at[0]);
+            grab();
+            shot(nm[k]);
+            n[k] = count_in(0, 20, 240, 72, is_acc);
+        }
+        printf("   start screen: sign pixels %d %d %d %d, white in the name %d (at 1.8 s)\n", n[0], n[1], n[2], n[3],
+               count_in(0, 10, 240, 72, is_white));
+        CHECK(APP.splash && n[0] == 0 && n[1] > 20 && n[1] < n[2] && n[2] == n[3],
+              "start screen: the loop sign draws in from nothing, done with the strips");
+        for (l = 0; l < 240 && count_in(l, 20, l + 1, 72, is_acc) == 0; l++)
+            ;                                    /* (point-symmetric: as much of it each side of its centre) */
+        for (r = 239; r > l && count_in(r, 20, r + 1, 72, is_acc) == 0; r--)
+            ;
+        k = (l + r + 1) / 2;
+        l = count_in(0, 20, k, 72, is_acc);
+        r = count_in(k, 20, 240, 72, is_acc);
+        printf("   start screen: the sign's halves %d, %d\n", l, r);
+        w0 = count_in(10, 100, 230, 200, is_white);
+        CHECK(abs(l - r) * 20 <= l + r && count_in(0, 10, 240, 72, is_white) > 300 && w0 == 0,
+              "start screen: the sign whole and even, the name drawn, the strips' playheads gone");
+        CHECK(count_in(10, 100, 230, 200, is_acc) == 0, "(nothing of the accent in the strips)");
+        run_ms(150);
+        CHECK(!APP.splash, "start screen: over by itself after 1.9 s");
+        loupe_splash();                          /* a key while it plays: it ends, and the key plays nothing */
+        run_ms(300);
+        sv = synth_voices(APP.sel);
+        ev0 = LP.t[APP.sel].nev;
+        loupe_key(20, 100, 1);
+        run_ms(30);
+        CHECK(!APP.splash && synth_voices(APP.sel) == sv, "start screen: a key ends it and plays nothing");
+        loupe_key(20, 0, 0);
+        run_ms(30);
+        CHECK(synth_voices(APP.sel) == sv && LP.t[APP.sel].nev == ev0 && !APP.splash_eat, "(its release dropped too)");
+        loupe_key(20, 100, 1);                   /* the next press plays */
+        run_ms(30);
+        CHECK(synth_voices(APP.sel) > sv, "(the next press plays)");
+        loupe_key(20, 0, 0);
+        run_ms(400);
+        loupe_splash();                          /* a knob ends it too */
+        run_ms(100);
+        loupe_encoder(0, 1);
+        CHECK(!APP.splash, "start screen: a knob ends it");
+        APP.page = (uint8_t)page0;
+        APP.dirty = 1;
     }
     {   /* the LOOP page in the GLOBE page's style (5 Dec; after the checksum, so it keeps) */
         int q0, g, x, y, sw0, tr0, T = -1, i;

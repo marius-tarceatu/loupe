@@ -52,6 +52,10 @@ void loupe_audio_rt(int port, int byte);              /* a real-time byte (as lo
  * before loupe_init and from a fault handler: it reads nothing else */
 void loupe_screen_message(const char *title, const char *line);
 
+/* the start screen (about 1.9 s from the next loupe_control on; any key, pad, button or knob ends it, and that
+ * press does nothing else). After loupe_init */
+void loupe_splash(void);
+
 /* MIDI out (any context, as often as the platform likes): the bytes waiting, whole messages only, up to max.
  * Clock (as master) and the External tracks' notes, CCs, bend and pressure; the platform sends them on every MIDI
  * port it has (USB, TRS, Bluetooth) */

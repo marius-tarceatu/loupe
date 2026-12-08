@@ -32,5 +32,6 @@ int gfx_text_w(const font_t *f, const char *s);
 void gfx_text_c(int cx, int y, const font_t *f, const char *s, uint16_t c);   /* centred on cx */
 void gfx_text_r(int rx, int y, const font_t *f, const char *s, uint16_t c);   /* right edge at rx */
 uint16_t gfx_mix(uint16_t a, uint16_t b, int t);       /* a -> b by t / 256 */
+void gfx_blend(int x, int y, uint16_t c, int t);       /* one pixel towards c by t / 256 */
 
 #endif

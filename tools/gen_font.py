@@ -20,6 +20,8 @@ SPECS = [
     ("FONT_M", "BarlowCondensed-Bold.ttf", 16, None),        # header, rows, footer
     ("FONT_L", "BarlowCondensed-Bold.ttf", 34, None),        # the large parameter readout
     ("FONT_XL", "BarlowCondensed-Bold.ttf", 110, "0123456789"),  # the count-in
+    ("FONT_LOGO", "BarlowCondensed-Bold.ttf", 56, "LUPE"),     # the start screen's name (its O: the loop sign)
+    ("FONT_SIG", "BarlowCondensed-Medium.ttf", 17, "by MariusTcet"),   # the start screen's "by Marius Tarceatu"
 ]
 
 

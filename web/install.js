@@ -223,7 +223,7 @@ async function install() {
     } else {
       await up.install(image, entry.product, step);
     }
-    say('Done: Loupe is installed. The keyboard shows LOUPE, then its main screen.', 'ok');
+    say('Done: Loupe is installed. The keyboard shows its start screen, then its main screen.', 'ok');
     const back = await up.find((id) => !IS_OTA(id));
     if (back) { back.link.close(); showDevice(back.id); say('Done: Loupe is installed. Enjoy!', 'ok'); }
   } catch (e) {

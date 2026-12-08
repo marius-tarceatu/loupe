@@ -43,6 +43,11 @@ typedef struct {
     uint32_t taps[4];
     uint8_t ntaps;
     uint8_t dirty;
+    uint8_t splash;              /* the start screen is on (loupe_splash) */
+    uint8_t splash_eat;          /* the press that ended it (SPL_EAT_*, +1): its release is dropped too */
+    uint8_t splash_eat_i;
+    uint32_t splash_t0;          /* when it started (APP.now; 0: at the next loupe_control) */
+    int32_t splash_ms;           /* how far in it is */
     uint8_t sess_mode;           /* SM_*: what a top pad does on the sessions page */
     int8_t sa_slot;              /* SAVE AS: the user slot (0..UP_N-1), */
     uint8_t sa_back;             /* the page to go back to, */
@@ -77,6 +82,7 @@ extern const char *const TRACK_NAME[LP_NTRK];
 extern const uint32_t TRACK_RGB[LP_NTRK];
 
 void app_audio_block(void);      /* audio context, once a block, before the synth renders it */
+#define SPLASH_MS 1900            /* the start screen's length (ui.c splash_draw) */
 void ui_draw(void);              /* the whole scene, clipped to the current band */
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
 void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */

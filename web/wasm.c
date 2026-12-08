@@ -10,6 +10,7 @@ static int16_t audio_buf[2048 * 2];
 static uint16_t screen[240 * 240];
 
 EXPORT(w_init) void w_init(void) { loupe_init(); }
+EXPORT(w_splash) void w_splash(void) { loupe_splash(); }
 EXPORT(w_key) void w_key(int i, int vel, int down) { loupe_key(i, vel, down); }
 EXPORT(w_pad) void w_pad(int i, int vel, int down) { loupe_pad(i, vel, down); }
 EXPORT(w_pad_pressure) void w_pad_pressure(int i, int v) { loupe_pad_pressure(i, v); }
