@@ -3526,6 +3526,8 @@ int main(int argc, char **argv)
         CHECK(abs(l - r) * 20 <= l + r && count_in(0, 10, 240, 72, is_white) > 300 && w0 == 0,
               "start screen: the sign whole and even, the name drawn, the strips' playheads gone");
         CHECK(count_in(10, 100, 230, 200, is_acc) == 0, "(nothing of the accent in the strips)");
+        CHECK(count_in(0, 24, 240, 28, is_acc) >= 4 && count_in(0, 64, 240, 68, is_acc) >= 4,
+              "start screen: both arrowheads whole (past the lines above and below; 9 Dec: the top one was cut)");
         run_ms(150);
         CHECK(!APP.splash, "start screen: over by itself after 1.9 s");
         loupe_splash();                          /* a key while it plays: it ends, and the key plays nothing */

@@ -2176,10 +2176,10 @@ static void strip(int i)
 #define SG_TAIL 56               /* the bottom piece, before the corner */
 #define SG_ARC 242               /* a corner's length (a quarter of 2 pi x SG_RR) */
 #define SG_SIDE (SG_BOT - 2 * SG_RR)
-#define SG_RUN 200               /* the top piece, after the corner */
+#define SG_RUN 165               /* the top piece, after the corner (to the arrowhead's base) */
 #define SG_LINE (SG_TAIL + 2 * SG_ARC + SG_SIDE + SG_RUN)
-#define SG_HL 195                /* the arrowhead: base to tip, */
-#define SG_HH 76                 /* half its base */
+#define SG_HL 230                /* the arrowhead: base to tip (9 Dec: a quarter bigger, its tip where it was), */
+#define SG_HH 96                 /* half its base (6 px: past the line by 3.4 px each side) */
 #define SG_CX2 704               /* twice the centre */
 #define SG_CY2 476
 
@@ -2262,7 +2262,7 @@ static void sp_sign(int ox, int oy, int t)       /* the loop sign: the O's left 
 {
     sp_prog_t p;
     int d = t <= SP_T0 ? 0 : t >= SP_T0 + SP_TD ? SG_LINE + SG_HL : (t - SP_T0) * (SG_LINE + SG_HL) / SP_TD;
-    int px, py, y0 = oy - 3, y1 = oy + 34;
+    int px, py, y0 = oy - (SG_HH >> 4) - 1, y1 = oy + ((SG_BOT + SG_HH) >> 4) + 2;   /* (the arrowheads' rows too) */
     if (!d)
         return;
     sp_progress(&p, d);
