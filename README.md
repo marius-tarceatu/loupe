@@ -135,9 +135,11 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 
 - Felucca's drum voices (kick, snare, clap, six-square hats, toms, congas, rims, claves, bells, cymbals), in
   9 kits of 16 sounds: BASIC (Felucca's own), PERC, and the model kits 80, 77, 66, 55, 10, DEEP, TIGHT
-- BASIC's three toms are acoustic, Loupe's own (src/hand.inc, like PERC): a 12-inch tom's batter head ringing from a
-  stick's strike, its crack on top, the head's pitch settling after the hit; the low one rings longest (the model kits
-  keep their machines' toms)
+- BASIC's four toms are acoustic, Loupe's own (src/hand.inc, like PERC): a tom's batter head ringing from a stick's
+  strike, its crack on top, the head's pitch settling after the hit; the floor tom deepest and longest (the model kits
+  keep their machines' toms, the floor tom theirs down 9 semitones)
+- every kit's crash is acoustic too: a 16-inch crash, the stick ringing the bronze's low partials under a wash of its
+  countless upper ones, a burst that falls away in ~0.1 s over a tail of over a second
 - PERC: acoustic hand percussion of Loupe's own (src/hand.inc): congas, bongos, timbales, cowbell, agogos, clave,
   woodblock and triangle as their partials ringing from a strike (a soft hand darker, a stick or a hard hit brighter;
   the skins' pitch settling after the hit, the slap), the shaker and tambourine as beads and jingles colliding (PhISEM),
@@ -147,8 +149,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - the kit (KIT page): kit, tune, decay, crush, compressor, swing (the track's off-beats), level, delay send
 - play a sound to edit it; on the keys every one of a kit's 16 sounds has a key, in two General MIDI-like layouts
   that take turns octave by octave (OCT swaps them; an outside keyboard gets the same, the first from note 36):
-  - a kit: C kick, C# rim, D snare, D# clap, E snare 2, F low tom, F# closed hat, G mid tom, G# shaker, A high tom,
-    A# open hat, B crash; the next octave the same but C kick 2, C# crash, D# clave, E conga, G# cowbell
+  - a kit: C kick, C# rim, D snare, D# clap, E snare 2, F floor tom, F# closed hat, G low tom, G# shaker, A mid tom,
+    A# open hat, B high tom (the toms where General MIDI has them); the next octave the same but C kick 2, C# crash,
+    D# clave, G# cowbell
   - PERC (General MIDI's hand percussion): C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
     F# shaker forward (the hard stroke), G agogo hi, G# shaker back (the soft stroke), A timbal lo, A# tambourine,
     B cowbell; the next octave: C bongo hi, C# bongo lo, D conga hi, D# clave, E woodblock, F timbal hi, F# timbal lo,

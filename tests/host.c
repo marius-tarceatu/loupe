@@ -3266,6 +3266,16 @@ int main(int argc, char **argv)
             CHECK(k == 13 && synth_edit_slot(T) == 0, "drum keys: C is the kick, the next octave's C the second kick");
             loupe_key(13, 60, 1); loupe_key(13, 0, 0);
             CHECK(synth_edit_slot(T) == 12, "drum keys: the next octave's C# a crash (9 Dec, by kick 2)");
+            {   /* (9 Dec) the toms as General MIDI has them, both octaves: F the floor tom, G A B low, mid, high */
+                static const uint8_t K[4] = {5, 7, 9, 11}, S[4] = {15, 5, 6, 7};
+                int i2, ok2 = 1;
+                for (i2 = 0; i2 < 8; i2++) {
+                    loupe_key(K[i2 & 3] + (i2 >> 2) * 12, 60, 1);
+                    loupe_key(K[i2 & 3] + (i2 >> 2) * 12, 0, 0);
+                    ok2 &= synth_edit_slot(T) == S[i2 & 3];
+                }
+                CHECK(ok2, "drum keys: F the floor tom, G A B the low, mid and high toms, in both octaves");
+            }
             synth_set_param(T, SP_E0, 1);
             loupe_key(9, 60, 1); loupe_key(9, 0, 0);
             k = synth_edit_slot(T);
@@ -3323,6 +3333,22 @@ int main(int argc, char **argv)
                 printf("   mid tom: brightness %.3f (the drum machine's 0.02), at 0.4 s %.1f dB\n", sqrt(d / a),
                        10 * log10(e1 / e0));
                 CHECK(sqrt(d / a) > 0.1 && 10 * log10(e1 / e0) > -20, "drums: the BASIC kit's toms bright and ringing");
+                run_ms(1000);                     /* (9 Dec) the crash: a burst falling ~10 dB in 0.2 s, its wash on */
+                f0 = wav_frames;
+                synth_note(T, 36 + 12, 100, 1);
+                run_ms(5);
+                synth_note(T, 36 + 12, 0, 0);
+                run_ms(1200);
+                e0 = e1 = a = 0;
+                for (f = f0; f < f0 + 44100 / 50; f++)
+                    e0 += (double)wav[f * 2] * wav[f * 2];
+                for (f = f0 + 44100 / 5; f < f0 + 44100 / 4; f++)
+                    a += (double)wav[f * 2] * wav[f * 2];
+                for (f = f0 + 44100; f < f0 + 44100 * 21 / 20; f++)
+                    e1 += (double)wav[f * 2] * wav[f * 2];
+                printf("   crash: at 0.2 s %.1f dB, at 1 s %.1f dB\n", 10 * log10(a / e0 * 0.4), 10 * log10(e1 / e0 * 0.4));
+                CHECK(10 * log10(a / e0 * 0.4) < -4 && 10 * log10(e1 / e0 * 0.4) > -30,
+                      "drums: the crash a burst, then a long wash");
             }
             run_ms(20);
             APP.sel = sel0;

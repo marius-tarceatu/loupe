@@ -568,10 +568,11 @@ static uint8_t ext_held[128];        /* outside note -> the note it played + 1 (
  * PERC: A General MIDI's hand percussion octave: C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
  *   F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; B with D# clave, E woodblock, G splash,
  *   A triangle */
-/* (9 Dec) the drum layout's second octave: a crash on C#, by kick 2 (Marius); PERC's first: the shaker's two strokes
+/* (9 Dec, Marius) the drum layout: the toms as General MIDI has them, F a floor tom, G A B the low, mid and high
+ * toms (both octaves); the crash on the second octave's C#, by kick 2. PERC's first octave: the shaker's two strokes
  * on F# (forward, hard) and G# (back, soft), the low timbal on A */
 enum { PK_SHAKE_HARD = 16, PK_SHAKE_SOFT, PK_SHAKER = 9 };   /* (PERC's shaker: slot 9; velocity 75 and up forward) */
-static const uint8_t DRUM_KEYS[2][12] = {{0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12}, {13, 12, 1, 10, 15, 5, 3, 6, 9, 7, 4, 12}};
+static const uint8_t DRUM_KEYS[2][12] = {{0, 8, 1, 2, 14, 15, 3, 5, 11, 6, 4, 7}, {13, 12, 1, 10, 14, 15, 3, 5, 9, 6, 4, 7}};
 static const uint8_t PERC_KEYS[2][12] = {{3, 2, 1, 15, 0, 5, PK_SHAKE_HARD, 14, PK_SHAKE_SOFT, 4, 10, 6},
                                          {3, 2, 1, 7, 8, 5, 4, 12, 13, 11, 10, 6}};
 

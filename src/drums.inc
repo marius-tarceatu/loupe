@@ -27,8 +27,9 @@ typedef struct {
 } dslot_t;
 
 /* the kits: 16 sounds each, in the pads' order. The slots keep a role across kits (0 kick, 1 snare, 2 clap, 3 closed
- * hat, 4 open hat, 5-7 toms, 8 rim, 9 bell, 10 clave, 11 shaker, 12 crash, 13 kick 2, 14 snare 2, 15 conga), so the
- * keys' drum layout (app.c DRUM_KEYS) plays the same role in any kit; PERC fills them with hand percussion */
+ * hat, 4 open hat, 5-7 toms, 8 rim, 9 bell, 10 clave, 11 shaker, 12 crash, 13 kick 2, 14 snare 2, 15 the floor tom
+ * (9 Dec; a conga before)), so the keys' drum layout (app.c DRUM_KEYS) plays the same role in any kit; PERC fills them
+ * with hand percussion */
 enum { KIT_BASIC, KIT_PERC, KIT_80, KIT_77, KIT_66, KIT_55, KIT_10, KIT_DEEP, KIT_TIGHT, KIT_COUNT };
 static const char *const N_DRUMKIT[KIT_COUNT] = {"BASIC", "PERC", "80", "77", "66", "55", "10", "DEEP", "TIGHT"};
 static const uint8_t KIT_MODEL[KIT_COUNT] = {0, 0, 1, 5, 3, 4, 2, 6, 7};   /* drum_voice.c DV_KIT: 80 10 66 55 77 DEEP TIGHT */
@@ -46,10 +47,10 @@ static const dslot_t KIT_OWN[NSLOT] = {
     {DVT_BELL, 0, 0, 0, 0, 70, "COWBELL"},
     {DVT_CLAVE, 0, 0, 0, 0, 56, "CLAVE"},
     {DVT_HATC, 7, 30, 40, -30, 80, "SHAKER"},
-    {DVT_CYM, 0, 0, 0, 0, 52, "CRASH"},
+    {HT_CRASH, 0, 0, 0, 0, 52, "CRASH"},          /* (9 Dec: hand.inc's crash, every kit's) */
     {DVT_ROUND, 0, 0, 0, 0, 64, "KICK 2"},
     {DVT_SNARE, 4, -20, 20, 30, 66, "SNARE 2"},
-    {DVT_CONGA, 0, 0, 0, 0, 72, "CONGA"},
+    {HT_TOM, -9, 16, 0, 0, 40, "FLOOR TOM"},      /* (9 Dec, F on the keys: deeper, longer; a model kit: its tom) */
 };
 static const dslot_t KIT_HAND[NSLOT] = {      /* (5 Dec: hand.inc's acoustic models; the same sounds, in the same places) */
     {HT_CONGA, -2, 0, 0, 0, 52, "CONGA LO"},
@@ -96,6 +97,7 @@ static inline __attribute__((always_inline)) dslot_t kit_slot(int kit, int s)   
             d.name = "CYMBAL";                   /* (10, 77 and DEEP have a cymbal on that lane) */
         break;
     case 14: d.type = DV_KTYPE(m, DV_SNARE); d.semis = 3; d.dec = -15; d.tone = 0; d.extra = 0; break;
+    case 15: d.type = DV_KTYPE(m, DV_TOM); break;   /* (the floor tom: the model's tom, down 9 semitones) */
     default: break;
     }
     return d;
@@ -161,7 +163,7 @@ static void drum_reset_sounds(int p)
         d->sp[s][DS_LEVEL] = 100;
         d->sp[s][DS_PAN] = def.pan;
         d->sp[s][DS_REVERB] = (uint8_t)(HAND_TYPE(def.type) ? 12                   /* hand percussion: a room */
-                                        : s == 1 || s == 2 || s == 14 ? 22 : s >= 5 && s <= 7 ? 12 : 0);   /* snares, clap, toms */
+                                        : s == 1 || s == 2 || s == 14 ? 22 : (s >= 5 && s <= 7) || s == 15 ? 12 : 0);   /* snares, clap, toms */
         d->L[s].key.type = 0xFF;
     }
 }

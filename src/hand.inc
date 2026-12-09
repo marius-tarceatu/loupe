@@ -18,7 +18,7 @@
  * radius, worked out when a parameter moves; the membranes' pitch glide moves the first two modes a block at a time. */
 
 enum { HT_CONGA = 0xC0, HT_BONGO, HT_TIMBAL, HT_COWBELL, HT_AGOGO, HT_CLAVE, HT_WOOD, HT_TRIANGLE, HT_SHAKER, HT_TAMB,
-       HT_SPLASH, HT_CLAP, HT_TOM, HT_END };
+       HT_SPLASH, HT_CLAP, HT_TOM, HT_CRASH, HT_END };
 #define HAND_TYPE(t) ((uint32_t)(t) - HT_CONGA < (uint32_t)(HT_END - HT_CONGA))
 enum { HMOD_STRUCK, HMOD_BEADS, HMOD_WASH, HMOD_CLAP };
 #define HM 6
@@ -91,6 +91,12 @@ static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
      * sharp by the hit and settling in ~60 ms */
     {HMOD_STRUCK, 6, 1u << 5, 128, {1000, 1590, 2140, 2650, 5400, 26000}, {4500, 1600, 1000, 700, 180, 12},
      {32767, 20000, 15000, 11000, 9000, 32767}, 300, 30000, 32767, 55, 0, 0, 110, 60, 1150, "STICK", "STICK", 0},
+    /* CRASH (9 Dec, the kits' crash: the drum machine's metal squares were "awful"): a 16-inch crash. The stick's tip
+     * (0.15 ms) rings the bronze's low partials near 360 and 770 Hz, the rest a wash of noise through wide bands at
+     * 2.3, 3.8, 5.8 and 8.6 kHz (its countless partials) with air above: a burst that falls ~90 ms, under a tail
+     * ~1.2 s (WASH with a second time, ntau2: the burst; the tail decays a block at a time, fine enough for seconds) */
+    {HMOD_WASH, 6, 60u, 360, {1000, 2140, 6400, 10500, 16000, 24000}, {7000, 4500, 7, 6, 5, 4},
+     {2200, 1600, 26000, 32767, 30000, 26000}, 150, 30000, 7000, 12000, 900, 0, 0, 0, 1130, "WASH", "WASH", 0},
 };
 
 typedef struct {
@@ -226,6 +232,9 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
     h->nobj = (uint16_t)lp_clamp((int32_t)(((uint64_t)d->nobj * (d->model == HMOD_CLAP || d->model == HMOD_BEADS ? xm : 65536u)) >> 16), 1, 1023);
     h->glide = d->glide;
     h->kbg = h_kb((uint32_t)d->gtau * 1000u);
+    if (d->model == HMOD_WASH && d->ntau2)       /* (the crash: its tail's decay a block, Q16; a sample's in Q15 holds
+                                                  * no more than ~0.7 s) */
+        h->kbg = h_kb((uint32_t)(((uint64_t)d->ntau * 100u * xm >> 16) * dm >> 16));
     h->strokes = d->strokes;
     if (d->strokes) {                            /* the strokes: the shake's energy decay (us) and the upper band's gain */
         h->gr[0] = (int32_t)(((uint64_t)d->ntau * 100u * dm) >> 16);
@@ -245,7 +254,7 @@ static void hand_hit(hand_t *h, int vel)
 static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n)
 {
     uint32_t i, rng = h->rng, t = h->n;
-    int m, nm = h->nm;
+    int m, nm = h->nm, crash = h->model == HMOD_WASH && h->nk2;
     int32_t env = h->env, env2 = h->env2;
     if (h->trig) {                               /* the hit: this one's strike, slap, glide, as a player varies */
         int hard = h->vel - 80;                  /* (from velocity 80: harder brighter, softer darker) */
@@ -284,6 +293,11 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             h->gc[1] = 14000 + (int32_t)(rng >> 8 & 8191);
         } else {
             env = lp_clamp(16000 + h->vel * 128 + (int32_t)(rng >> 22) - 512, 4000, 32767);   /* the slap / click */
+            if (h->model == HMOD_WASH && h->nk2) {   /* the crash: the burst at the hit's level, its tail 8 dB under
+                                                      * (the two below 1.4 x full scale: the bands' input in range) */
+                env2 = env;
+                env = env * 2 / 5;
+            }
         }
         if (h->model == HMOD_STRUCK && h->glide) /* the skin pulled tight by the hit: higher, settling */
             h->gl = (uint32_t)h->glide * 65536u / 1000u * (uint32_t)(40 + h->vel) / 104u * (uint32_t)(112 + (rng >> 28)) / 120u;
@@ -305,6 +319,8 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             h->a1[m] = (int32_t)(((int64_t)h->gr[m] * c) >> 30);
         }
     }
+    if (crash)                                   /* (the crash's tail, a block at a time) */
+        env = (int32_t)(((int64_t)env * h->kbg) >> 16);
     for (i = 0; i < n; i++, t++) {
         int32_t xs = 0, xn, nz, acc;
         rng = rng * 1664525u + 1013904223u;
@@ -331,9 +347,14 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             env = (env * h->nk) >> 15;
             env2 = (env2 * h->nk2) >> 15;
             break;
-        default:                                 /* the slap, the click, the wash */
-            xn = (nz * env) >> 15;
-            env = (env * h->nk) >> 15;
+        default:                                 /* the slap, the click, the wash (the crash: its burst on its tail) */
+            if (crash) {
+                xn = (nz * (env + env2)) >> 15;
+                env2 = (env2 * h->nk2) >> 15;
+            } else {
+                xn = (nz * env) >> 15;
+                env = (env * h->nk) >> 15;
+            }
             break;
         }
         acc = (xn * h->dg) >> 15;
