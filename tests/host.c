@@ -4500,14 +4500,138 @@ int main(int argc, char **argv)
         shot("40_organ_patch");
         loupe_encoder(1, 1);
         run_ms(20);
-        CHECK(synth_engine(P) == ENG_EXT, "organ: External after it");
-        loupe_encoder(1, -1);
-        run_ms(20);
+        CHECK(synth_engine(P) == ENG_MALLET && !strcmp(APP.toast, "ENGINE: MALLETS"), "mallets: after the organ");
+        while (synth_engine(P) != ENG_EXT && synth_engine(P) != ENG_VA) {
+            loupe_encoder(1, 1);
+            run_ms(20);
+        }
+        CHECK(synth_engine(P) == ENG_EXT, "External last on the engine knob");
+        while (synth_engine(P) != ENG_ORGAN && synth_engine(P) != ENG_VA) {
+            loupe_encoder(1, -1);
+            run_ms(20);
+        }
         btn(BTN_PATCH);
         btn(BTN_PARA);
         run_ms(20);
         shot("41_organ_drawbars");
         btn(BTN_PARA);
+        synth_set_engine(P, ENG_VA);
+    }
+    /* the mallets: every preset under full scale, struck about the keys' level; the fundamental at its pitch and the
+     * models' modes where they belong; DAMP (0 rings on, up stops it); hardness brightens; a note dies away alone */
+    {
+        const int P = 4;
+        int pr, silent = 0, hot = 0;
+        long t1, i;
+        fx_dry(1);
+        synth_set_engine(P, ENG_MALLET);
+        CHECK(synth_engine(P) == ENG_MALLET && synth_npages(P) == 2 && synth_page(P, 0)->p[0].id == ML_MODEL
+              && synth_page(P, 1)->p[7].id == XP_VOL, "mallets: an engine with its two pages");
+        for (pr = 0; pr < synth_npresets(ENG_MALLET); pr++) {
+            int pk;
+            synth_load_preset(P, pr);
+            t1 = frame_pos;
+            synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+            run_ms(300);
+            synth_note(P, 48, 0, 0); synth_note(P, 55, 0, 0); synth_note(P, 64, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            printf("   %-12s peak %5d\n", synth_preset_name(ENG_MALLET, pr), pk);
+            silent += pk < 2000;
+            hot += pk > 30000;
+            synth_all_off(P);
+            run_ms(200);
+        }
+        CHECK(!silent && !hot, "mallets: every preset sounds, none near full scale");
+        {   /* MARIMBA dry: A4 at 440 Hz (its fundamental leads), the 4x mode there too */
+            long cross = 0;
+            double e1, e4;
+            synth_load_preset(P, 0);
+            synth_set_param(P, ML_NOISE, 0);
+            synth_set_param(P, ML_SPREAD, 0);
+            synth_set_param(P, ML_HARD, 127);
+            synth_note(P, 69, 127, 1);
+            run_ms(20);
+            t1 = frame_pos;
+            run_ms(650);
+            for (i = t1 + 6615; i < frame_pos; i++)  /* (from 150 ms: the 4x mode has fallen away) */
+                cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
+            {   /* the energy at 440 and at 4 x 440 (a Goertzel over the first 100 ms) */
+                double w, c, s0, s1, s2, *e[2] = {&e1, &e4};
+                int f, fr[2] = {440, 1756};
+                for (f = 0; f < 2; f++) {
+                    w = 2 * M_PI * fr[f] / LP_SR;
+                    c = 2 * cos(w);
+                    s1 = s2 = 0;
+                    for (i = t1; i < t1 + 4410; i++) {
+                        s0 = wav[i * 2] + c * s1 - s2;
+                        s2 = s1;
+                        s1 = s0;
+                    }
+                    *e[f] = sqrt(s1 * s1 + s2 * s2 - c * s1 * s2);
+                }
+            }
+            synth_note(P, 69, 0, 0);
+            printf("   marimba A4: %ld crossings in 0.5 s, 440 Hz %.0f, 4x %.0f\n", cross, e1, e4);
+            CHECK(cross >= 218 && cross <= 222 && e4 > e1 * 0.05 && e4 < e1, "mallets: the marimba at 440 Hz with its 4x mode");
+            run_ms(100);
+        }
+        {   /* DAMP: 0 rings on after the key is up, 127 stops it */
+            double ring[2];
+            int d;
+            for (d = 0; d < 2; d++) {
+                synth_load_preset(P, 1);             /* VIBES */
+                synth_set_param(P, ML_TREM, 0);
+                synth_set_param(P, ML_DAMP, d ? 127 : 0);
+                synth_note(P, 60, 100, 1);
+                run_ms(100);
+                synth_note(P, 60, 0, 0);
+                run_ms(300);
+                t1 = frame_pos;
+                run_ms(100);
+                ring[d] = rms_in(t1, frame_pos, 0);
+                synth_all_off(P);
+                run_ms(50);
+                if (d)
+                    run_ms(200);
+            }
+            printf("   vibes 300 ms after the key: pedal down %.0f, damped %.0f\n", ring[0], ring[1]);
+            CHECK(ring[0] > 300 && ring[1] < ring[0] * 0.05, "mallets: DAMP 0 rings on, 127 stops the note");
+        }
+        {   /* hardness: a hard mallet's strike has more above 2 kHz */
+            double hf[2];
+            int h;
+            for (h = 0; h < 2; h++) {
+                double d = 0, e = 0;
+                synth_load_preset(P, 0);
+                synth_set_param(P, ML_NOISE, 0);
+                synth_set_param(P, ML_VEL, 0);
+                synth_set_param(P, ML_HARD, h ? 127 : 0);
+                synth_note(P, 60, 100, 1);
+                t1 = frame_pos;
+                run_ms(80);
+                for (i = t1 + 1; i < frame_pos; i++) {
+                    double x = wav[i * 2] - wav[(i - 1) * 2];   /* (the slope: the highs weigh more) */
+                    d += x * x;
+                    e += (double)wav[i * 2] * wav[i * 2];
+                }
+                hf[h] = e > 0 ? d / e : 0;
+                synth_note(P, 60, 0, 0);
+                synth_all_off(P);
+                run_ms(400);
+            }
+            printf("   marimba brightness: soft %.4f, hard %.4f\n", hf[0], hf[1]);
+            CHECK(hf[1] > hf[0] * 1.5, "mallets: a hard mallet is brighter");
+        }
+        {   /* a note held dies away by itself; the part goes quiet */
+            synth_load_preset(P, 2);                 /* XYLOPHONE: short */
+            synth_note(P, 72, 100, 1);
+            run_ms(3000);
+            CHECK(synth_voices(P) == 0, "mallets: a held note dies away");
+            synth_note(P, 72, 0, 0);
+            run_ms(300);
+            CHECK(synth_peak(P) == 0, "mallets: and the part goes quiet");
+        }
+        fx_dry(0);
         synth_set_engine(P, ENG_VA);
     }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);

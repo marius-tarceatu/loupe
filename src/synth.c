@@ -138,17 +138,21 @@ static inline __attribute__((always_inline)) int32_t xe_halfk(int32_t ms)    /* 
     return b <= 1 ? 32768 : 65536 - 45426 / b;
 }
 #include "organ.inc"
+#include "mallet.inc"
 
 /* a part plays one engine at a time: the VA's and the keys' state share its memory */
 static union {
     va_part_t va;
     keys_part_t keys;
     organ_part_t organ;
+    mallet_part_t mallet;
 } eng_mem[NPART] LP_BIG;
-typedef char eng_mem_no_bigger[sizeof(organ_part_t) <= sizeof(keys_part_t) ? 1 : -1];   /* (no RAM added) */
+typedef char eng_mem_no_bigger[sizeof(organ_part_t) <= sizeof(keys_part_t)
+                               && sizeof(mallet_part_t) <= sizeof(keys_part_t) ? 1 : -1];   /* (no RAM added) */
 static inline __attribute__((always_inline)) va_part_t *va_of(int p) { return &eng_mem[p].va; }
 static inline __attribute__((always_inline)) keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
 static inline __attribute__((always_inline)) organ_part_t *organ_of(int p) { return &eng_mem[p].organ; }
+static inline __attribute__((always_inline)) mallet_part_t *mallet_of(int p) { return &eng_mem[p].mallet; }
 
 typedef struct {
     const char *name;            /* the header's ("ORGAN") */
@@ -163,11 +167,13 @@ typedef struct {
 } xeng_t;
 static const xeng_t XENG[ENG_COUNT - ENG_X0] = {
     {"ORGAN", PAGES_ORGAN, ORGAN_PRESETS, ORGAN_NPRESET, 15, organ_reset, organ_note, organ_all_off, organ_voices},
+    {"MALLET", PAGES_MALLET, MALLET_PRESETS, MALLET_NPRESET, 15, mallet_reset, mallet_note, mallet_all_off,
+     mallet_voices},
 };
 #define XE(e) (&XENG[(e) - ENG_X0])
 /* (the render's way in: the pointers' targets stay in flash) */
-static void (*volatile const XRENDER[ENG_COUNT - ENG_X0])(int, int32_t *, int32_t *) = {organ_render};
-static int (*volatile const XVOICES[ENG_COUNT - ENG_X0])(int) = {organ_voices};
+static void (*volatile const XRENDER[ENG_COUNT - ENG_X0])(int, int32_t *, int32_t *) = {organ_render, mallet_render};
+static int (*volatile const XVOICES[ENG_COUNT - ENG_X0])(int) = {organ_voices, mallet_voices};
 
 static void eng_reset(int p)
 {

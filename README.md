@@ -31,7 +31,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   of an overdub that changed something is its own step; the screen says which track it undid, or that nothing is left
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4) and an organ
+- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4), an organ and mallets
 - the screen: main view (the selected track as a piano roll: notes on pitch rows, a drum kit as a step grid, its knob
   moves as a curve; all 8 tracks under it as strips), sound pages (8 knobs in a row), loop, global and preset pages,
   pop-ups, count-in
@@ -210,11 +210,29 @@ BRIGHT. PATCH, then knob 2: the engine after the DX7 keys.
 - the rotary speaker: a horn and a drum, each spinning up and down at its own pace; the mod wheel up switches it to fast
 - no velocity (an organ's keys have none); 8 voices a track
 
+## Mallets
+
+Struck bars, tines and bells, Loupe's own code: each note is a few modes (decaying sines at the instrument's ratios
+to the note: a marimba's 1 : 4 : 10, a free bar's 1 : 2.76 : 5.40 : 8.93, a bell's hum, prime, tierce and nominal),
+struck together. 10 presets: MARIMBA, VIBES, XYLOPHONE, GLOCK, KALIMBA, STEEL PAN, BELLS, CELESTA, SOFT MARIMBA,
+MUSIC BOX.
+
+| Page | Knobs |
+| --- | --- |
+| MALLET | model (marimba, vibes, xylophone, glockenspiel, kalimba, steel pan, bell, celesta), hardness, decay, damping, tone, resonator, strike noise, velocity |
+| MORE | motor rate, motor depth, stereo spread, warble, stretch, key track, tune, volume |
+
+- hardness: a soft mallet strikes the upper modes less and takes a few ms to strike; velocity adds to it
+- damping is what letting go of a key does: 0 lets the note ring on (a vibraphone's pedal down), up to a quick stop
+- the resonator is the tube under a bar (the fundamental louder and longer); warble a slow beat beside it
+- the motor is a vibraphone's tremolo; spread places the notes across the stereo field, low to the left
+- 8 voices a track
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `mallet.inc` the mallets, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |

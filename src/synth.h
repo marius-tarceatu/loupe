@@ -3,7 +3,7 @@
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
  * electric-piano bank, a filter, tremolo and chorus), ORGAN (organ.inc: drawbars, percussion, click, the scanner
- * vibrato, a rotary speaker). EXT (External) plays no sound: the track's notes, knobs (as
+ * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells). EXT (External) plays no sound: the track's notes, knobs (as
  * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
  * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
  * stereo. */
@@ -13,6 +13,7 @@
 
 enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT,  /* (sessions keep the number: new engines go after) */
        ENG_ORGAN,                /* organ.inc: drawbars, percussion, click, scanner vibrato, rotary speaker (9 Dec) */
+       ENG_MALLET,               /* mallet.inc: struck bars, tines and bells: modes at a model's ratios (9 Dec) */
        ENG_COUNT };
 #define ENG_X0 ENG_ORGAN         /* the engines from here on share one shape (synth.c: XENG) */
 #define XP_VOL 15                /* their VOLUME: the second page's last knob (= SP_VOL, KY_VOL) */
@@ -67,6 +68,16 @@ enum {
     OG_ROT,                      /* OFF, SLOW, FAST: the rotary speaker (the mod wheel up: fast) */
     OG_DRIVE, OG_VOL,
     OG_COUNT
+};
+/* the mallets': MALLET page, MORE page */
+enum {
+    ML_MODEL,                    /* marimba, vibes, xylophone, glockenspiel, kalimba, steel pan, bell, celesta */
+    ML_HARD, ML_DECAY, ML_DAMP,  /* the mallet's hardness; the decay (+-); letting go of the key: 0 rings on */
+    ML_TONE, ML_RESO, ML_NOISE, ML_VEL,   /* the upper modes' time (+-); the tube; the strike's noise; velocity */
+    ML_TRATE, ML_TREM,           /* the vibraphone's motor */
+    ML_SPREAD, ML_WARBLE, ML_STRETCH, ML_KTRK,   /* notes across the stereo; a beat; the ratios (+-); high notes shorter */
+    ML_TUNE, ML_VOL,             /* TUNE: 0..48, 24 = as played */
+    ML_COUNT
 };
 
 typedef struct {
