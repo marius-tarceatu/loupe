@@ -31,8 +31,8 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   of an overdub that changed something is its own step; the screen says which track it undid, or that nothing is left
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4), an organ, mallets, plucked strings and a
-  string machine
+- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4), an organ, mallets, plucked strings, a
+  string machine and a wavetable synth
 - the screen: main view (the selected track as a piano roll: notes on pitch rows, a drum kit as a step grid, its knob
   moves as a curve; all 8 tracks under it as strips), sound pages (8 knobs in a row), loop, global and preset pages,
   pop-ups, count-in
@@ -264,11 +264,26 @@ turn apart, into the two sides) and a phaser. 8 presets: SOLINA, ENSEMBLE, OXYGE
 - attack is the time to full (3 ms to 3 s), release the time to fade (20 ms to 5 s)
 - detune sets each note a little off the others, as an old machine drifts; 8 voices a track
 
+## Wavetable
+
+A wavetable synth, Loupe's own code and waves (made by `tools/gen_waves.py`): 8 banks of 8 single-cycle waves (BASIC,
+PULSE, SYNC, FM, VOCAL, RESO, ORGAN, DIGITAL), a second oscillator, a sub, a low-pass and one envelope. 10 presets:
+SWEEP PAD, VOX, SYNC LEAD, FM KEYS, PWM STRINGS, DIGI BELL, WAVE BASS, ORGAN WAVE, GROWL, INIT.
+
+| Page | Knobs |
+| --- | --- |
+| WAVE | bank, position, envelope to position, LFO to position, LFO rate, osc B detune, osc B level, sub |
+| FILTER/AMP | cutoff, resonance, envelope to cutoff, attack, decay, sustain, release, volume |
+
+- between two waves of the bank the sound is a blend of both; the envelope, the LFO and the mod wheel move the
+  position while a note plays. The screen shows the bank and the wave where the position knob stands
+- each wave is kept for five octaves, with fewer harmonics higher up, so high notes do not alias; 8 voices a track
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `mallet.inc` the mallets, `pluck.inc` the plucked strings, `strings.inc` the string machine, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `mallet.inc` the mallets, `pluck.inc` the plucked strings, `strings.inc` the string machine, `wave.inc` the wavetable synth, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |

@@ -4840,6 +4840,124 @@ int main(int argc, char **argv)
         fx_dry(0);
         synth_set_engine(P, ENG_VA);
     }
+    /* the wavetable synth: every preset under full scale, about the keys' level; in tune; the position moves the
+     * sound (a sine to a narrow pulse); a high saw keeps under Nyquist (its copy with fewer harmonics); the release
+     * ends the notes and the part sleeps */
+    {
+        const int P = 4;
+        int pr, silent = 0, hot = 0;
+        long t1, i;
+        double keys_rms, wv_rms = 0;
+        fx_dry(1);
+        synth_set_engine(P, ENG_KEYS);
+        t1 = frame_pos;
+        synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+        run_ms(600);
+        keys_rms = rms_in(t1, frame_pos, 0);
+        synth_all_off(P);
+        run_ms(1500);
+        synth_set_engine(P, ENG_WAVE);
+        CHECK(synth_engine(P) == ENG_WAVE && synth_npages(P) == 2 && synth_page(P, 0)->p[0].id == WT_BANK
+              && synth_page(P, 1)->p[7].id == XP_VOL, "wavetable: an engine with its two pages");
+        for (pr = 0; pr < synth_npresets(ENG_WAVE); pr++) {
+            int pk;
+            double r;
+            synth_load_preset(P, pr);
+            t1 = frame_pos;
+            synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+            run_ms(600);
+            synth_note(P, 48, 0, 0); synth_note(P, 55, 0, 0); synth_note(P, 64, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            r = rms_in(t1, frame_pos, 0);
+            wv_rms += r / synth_npresets(ENG_WAVE);
+            printf("   %-12s peak %5d rms %5.0f\n", synth_preset_name(ENG_WAVE, pr), pk, r);
+            silent += pk < 2000;
+            hot += pk > 30000;
+            synth_all_off(P);
+            run_ms(1500);
+        }
+        printf("   wavetable presets' rms %.0f, the keys' %.0f\n", wv_rms, keys_rms);
+        CHECK(!silent && !hot, "wavetable: every preset sounds, none near full scale");
+        CHECK(wv_rms > keys_rms * 0.6 && wv_rms < keys_rms * 1.8, "wavetable: about the keys' level");
+        {   /* INIT on BASIC, dry: A4 at 440; position 0 (a sine) against 127 (a 12 % pulse): the slope's share */
+            double hz, br[2];
+            int k;
+            synth_load_preset(P, synth_npresets(ENG_WAVE) - 1);
+            for (k = 0; k < 2; k++) {
+                double d = 0, e = 0;
+                synth_set_param(P, WT_POS, k ? 127 : 0);
+                synth_note(P, 57, 100, 1);
+                run_ms(100);
+                t1 = frame_pos;
+                run_ms(300);
+                for (i = t1 + 1; i < frame_pos; i++) {
+                    double x = wav[i * 2] - wav[(i - 1) * 2];
+                    d += x * x;
+                    e += (double)wav[i * 2] * wav[i * 2];
+                }
+                br[k] = d / e;
+                if (!k)
+                    hz = pitch_ac(t1, 8820, 220);
+                synth_note(P, 57, 0, 0);
+                run_ms(200);
+            }
+            printf("   wavetable A3 %.1f Hz; sine %.4f, pulse %.4f\n", hz, br[0], br[1]);
+            CHECK(fabs(hz - 220) < 1.3 && br[1] > br[0] * 20, "wavetable: in tune; the position from a sine to a pulse");
+        }
+        {   /* a saw at C7 (2093 Hz): its copy of 8 harmonics, all under Nyquist: nothing between them */
+            double e_h = 0, e_x = 0;
+            int b;
+            synth_set_param(P, WT_POS, 64);      /* (BASIC's saw) */
+            synth_set_param(P, WT_CUT, 127);
+            synth_note(P, 96, 100, 1);
+            run_ms(100);
+            t1 = frame_pos;
+            run_ms(200);
+            for (b = 1; b < 100; b++) {          /* Goertzel at every 100 Hz: near a harmonic or between */
+                double f = b * 220.0, w = 2 * M_PI * f / LP_SR, c = 2 * cos(w), s0, s1 = 0, s2 = 0, en, dh;
+                for (i = t1; i < t1 + 8192; i++) {   /* (a Hann window: no leaking from the harmonics) */
+                    s0 = wav[i * 2] * (0.5 - 0.5 * cos(2 * M_PI * (i - t1) / 8192.0)) + c * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                en = s1 * s1 + s2 * s2 - c * s1 * s2;
+                dh = fmod(f, 2093.0);
+                if (dh < 150 || dh > 2093 - 150)
+                    e_h += en;
+                else
+                    e_x += en;
+            }
+            synth_note(P, 96, 0, 0);
+            printf("   wavetable C7 saw: between the harmonics %.1f dB\n", 10 * log10(e_x / e_h));
+            CHECK(10 * log10(e_x / e_h) < -35, "wavetable: a high note does not alias");
+            run_ms(300);
+        }
+        APP.sel = P;                             /* the pictures: the bank and the wave, the filter and ADSR */
+        synth_load_preset(P, 1);
+        btn(BTN_PATCH);
+        btn(BTN_PARA);
+        run_ms(20);
+        shot("42_wave_page1");
+        loupe_encoder(1, 1);
+        run_ms(20);
+        shot("43_wave_pos");
+        btn(BTN_PARA);
+        run_ms(20);
+        shot("44_wave_page2");
+        btn(BTN_PARA);
+        {   /* the release ends the notes; the part goes quiet */
+            synth_load_preset(P, 0);             /* SWEEP PAD: slow */
+            synth_note(P, 60, 100, 1);
+            run_ms(1000);
+            synth_note(P, 60, 0, 0);
+            run_ms(6000);
+            CHECK(synth_voices(P) == 0, "wavetable: released notes end");
+            run_ms(400);
+            CHECK(synth_peak(P) == 0, "wavetable: and the part goes quiet");
+        }
+        fx_dry(0);
+        synth_set_engine(P, ENG_VA);
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

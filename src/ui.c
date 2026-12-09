@@ -576,6 +576,44 @@ static void pic_wave(int x, const char *title, const char *right, int shape, int
     }
 }
 
+/* the wavetable's bank: its eight waves, the two the position is between lit, a mark where it is between them */
+static void pic_wbank(int x, int t, int on)
+{
+    const pdesc_t *bk = &synth_page(t, 0)->p[0];
+    int pos = synth_param(t, WT_POS) * 7, at = pos / 127, w, cw = PIC_DW / 4, chh = (PIC_BOT - PIC_TOP) / 2;
+    panel(x, "BANK", bk->names ? bk->names[lp_clamp(synth_param(t, WT_BANK), bk->min, bk->max)] : 0, on);
+    for (w = 0; w < 8; w++) {
+        int8_t s[32];
+        int cx = x + PIC_IN + (w & 3) * cw, cy = PIC_TOP + (w >> 2) * chh + chh / 2, i, lit = w == at || w == at + 1;
+        uint16_t c = lit && on ? C_ACC : lit ? C_SOFT : RGB(96, 96, 102);
+        if (!synth_wave_view(t, w * 127 / 7, cw - 3, s))
+            return;
+        for (i = 1; i < cw - 3; i++)
+            gline(cx + i, cy - s[i - 1] * (chh / 2 - 3) / 127, cx + i + 1, cy - s[i] * (chh / 2 - 3) / 127, c);
+    }
+    {   /* the mark: under the row, between its waves */
+        int mx = x + PIC_IN + ((pos % 127) * cw / 127) + (at & 3) * cw + cw / 2, my = PIC_TOP + ((at >> 2) + 1) * chh - 2;
+        if (at < 7)
+            gfx_fill(lp_clamp(mx, x + 2, x + PIC_W - 3), my, 2, 2, on ? C_ACC : C_SOFT);
+    }
+}
+
+/* the wavetable's wave where its position knob stands */
+static void pic_wwave(int x, int t, int on)
+{
+    int8_t s[PIC_DW + 1];
+    int i, mid = (PIC_TOP + PIC_BOT) / 2, half = (PIC_BOT - PIC_TOP) / 2 - 2, x0 = x + PIC_IN;
+    char r[8];
+    fmt_int(r, synth_param(t, WT_POS) * 100 / 127);
+    scat(r, "%");
+    panel(x, "WAVE", r, on);
+    if (!synth_wave_view(t, synth_param(t, WT_POS), PIC_DW + 1, s))
+        return;
+    gfx_fill(x0, mid, PIC_DW, 1, C_LANE);
+    for (i = 1; i <= PIC_DW; i++)
+        gline(x0 + i - 1, mid - s[i - 1] * half / 127, x0 + i, mid - s[i] * half / 127, pic_ink(on));
+}
+
 /* the VA's unison: a line a voice across the stereo field, as wide as the spread */
 static void pic_voices(int x, int uni, int spread, int mode, int vol, int on)
 {
@@ -806,6 +844,16 @@ static int sound_pictures(int t, int n)
         }
         return 1;
     }
+    if (e == ENG_WAVE) {
+        if (n == 0) {
+            pic_wbank(PIC_X0, t, k == 0);
+            pic_wwave(PIC_X1, t, k != 0);
+        } else {
+            pic_filter(PIC_X0, VF_LP12, P(WT_CUT), P(WT_RES), P(WT_FENV) - 64, k < 3);
+            pic_adsr(PIC_X1, "ENVELOPE", P(WT_ATK), P(WT_DEC), P(WT_SUS), P(WT_REL), k >= 3 && k < 7, k - 3);
+        }
+        return 1;
+    }
     if (e == ENG_KEYS) {
         if (n == 0) {
             pic_algo(PIC_X0, t, k < 2 || k == 7);
@@ -866,7 +914,7 @@ static void sound_page(void)
             scat(nr, synth_page(t, (n + 1) % np)->title);
             scat(nr, " >");
         }
-        if (synth_engine(t) == ENG_VA || synth_engine(t) == ENG_KEYS) {   /* the pictures (5 Dec) */
+        if (synth_engine(t) == ENG_VA || synth_engine(t) == ENG_KEYS || synth_engine(t) == ENG_WAVE) {   /* pictures */
             header_bar(title, right);
             sound_pictures(t, n);
             gfx_text(6, PIC_Y + PIC_H + 4, &FONT_S, big->name, C_SOFT);
@@ -1444,7 +1492,7 @@ static void pct10_text(char *b, uint32_t v)       /* 123 -> "12.3%" */
 
 static void cpu_page(void)
 {
-    static const char *const ENG_SHORT[ENG_COUNT] = {"VA", "KIT", "DX", "EXT", "ORG", "MAL", "PLK", "STR"};
+    static const char *const ENG_SHORT[ENG_COUNT] = {"VA", "KIT", "DX", "EXT", "ORG", "MAL", "PLK", "STR", "WAV"};
     static const char *const LBL[6] = {"LOOPER", "MIX", "DELAY", "REVERB", "MASTER", "WAIT"};
     const synth_prof_t *pr = &APP.prof;
     uint32_t d = pr->blocks * SYNTH_PROF_BLOCK_TICKS / 1000u, v[6], sum = 0;

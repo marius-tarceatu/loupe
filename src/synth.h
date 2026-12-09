@@ -4,7 +4,7 @@
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
  * electric-piano bank, a filter, tremolo and chorus), ORGAN (organ.inc: drawbars, percussion, click, the scanner
  * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells), PLUCK (pluck.inc: plucked strings), STRINGS
- * (strings.inc: a string machine). EXT (External) plays no sound: the track's notes, knobs (as
+ * (strings.inc: a string machine), WAVE (wave.inc: a wavetable synth). EXT (External) plays no sound: the track's notes, knobs (as
  * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
  * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
  * stereo. */
@@ -17,6 +17,7 @@ enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT,  /* (sessions keep the number: new 
        ENG_MALLET,               /* mallet.inc: struck bars, tines and bells: modes at a model's ratios (9 Dec) */
        ENG_PLUCK,                /* pluck.inc: plucked strings, on the Karplus-Strong idea (9 Dec) */
        ENG_STRINGS,              /* strings.inc: a 1970s string machine: registers, ensemble, phaser (9 Dec) */
+       ENG_WAVE,                 /* wave.inc: a wavetable synth: 8 banks of 8 waves, a filter, an ADSR (10 Dec) */
        ENG_COUNT };
 #define ENG_X0 ENG_ORGAN         /* the engines from here on share one shape (synth.c: XENG) */
 #define XP_VOL 15                /* their VOLUME: the second page's last knob (= SP_VOL, KY_VOL) */
@@ -102,6 +103,15 @@ enum {
     SM_TUNE, SM_VOL,             /* TUNE: 0..48, 24 = as played */
     SM_COUNT
 };
+/* the wavetable synth's: WAVE page, FILTER/AMP page */
+enum {
+    WT_BANK, WT_POS,             /* the bank (8); the position in it */
+    WT_PENV, WT_PLFO, WT_RATE,   /* the envelope's (+-) and the LFO's sweep of it; the LFO's rate */
+    WT_DTUN, WT_OSCB, WT_SUB,    /* osc B: its detune and level; a sine an octave down */
+    WT_CUT, WT_RES, WT_FENV,     /* the low-pass; the envelope's sweep of it (+-) */
+    WT_ATK, WT_DEC, WT_SUS, WT_REL, WT_VOL,
+    WT_COUNT
+};
 
 typedef struct {
     const char *label;           /* on the knob column (4 letters) */
@@ -146,6 +156,9 @@ int synth_init_preset(int eng);                 /* INIT's preset number (VA, DX7
 void synth_load_user(int p, int eng, int base, const uint8_t *prm, int slot);   /* (audio context) */
 void synth_keys_graph(int alg, uint8_t mod[6], uint8_t *car, int *fbop);
 int synth_keys_view(int p, int *alg, uint8_t ol[6], uint8_t eg[8]);
+/* the wavetable track's wave at a position (0..127) of its bank, n points of a cycle, -127..127 (the screen's
+   picture); 0 if the track is not a wavetable */
+int synth_wave_view(int p, int pos, int n, int8_t *out);
 void synth_second_core_on(int on);            /* off: one core renders every part (the CPU page, knob 1) */                                /* 2 while the second core renders parts, else 1 */
 void synth_set_engine(int part, int eng);
 void synth_load_preset(int part, int preset);          /* resets the part's parameters */
