@@ -75,9 +75,9 @@ static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
      * the beads hitting the far wall at once, bright and short; below: back, a swell as they roll, darker, longer) */
     {HMOD_BEADS, 2, 3u, 4800, {1000, 1900}, {4, 3}, {32767, 22000}, 0, 32767, 0, 600, 30, 60, 0, 0, 1150, "BEADS",
      "BEADS", 1},
-    /* TAMBOURINE: jingles near 2.3, 5.6 and 8.1 kHz (bands ~30 Hz wide: rough, not whistling) rattling ~0.15 s,
-     * the skin struck at 260 Hz */
-    {HMOD_BEADS, 4, 7u, 2300, {1000, 2435, 3522, 113}, {150, 120, 100, 700}, {14000, 26000, 22000, 6000}, 1500,
+    /* TAMBOURINE: jingles near 2.3, 5.6 and 8.1 kHz (bands ~30 Hz wide: rough, not whistling) rattling ~0.15 s.
+     * (9 Dec: its skin, struck at 260 Hz, the 4th mode, left out: Marius heard it as a second, low sound) */
+    {HMOD_BEADS, 3, 7u, 2300, {1000, 2435, 3522, 113}, {150, 120, 100, 700}, {14000, 26000, 22000, 6000}, 1500,
      16000, 0, 1500, 60, 45, 0, 0, 9000, "JINGL", "JINGLES", 0},
     /* SPLASH: a small cymbal, noise through bands from 3.1 kHz, ~0.5 s, its crack straight out */
     {HMOD_WASH, 6, 63u, 3100, {1000, 1390, 1810, 2320, 2870, 3550}, {40, 35, 30, 28, 25, 22},

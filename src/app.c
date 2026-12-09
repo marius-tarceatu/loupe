@@ -568,12 +568,28 @@ static uint8_t ext_held[128];        /* outside note -> the note it played + 1 (
  * PERC: A General MIDI's hand percussion octave: C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
  *   F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; B with D# clave, E woodblock, G splash,
  *   A triangle */
-static const uint8_t DRUM_KEYS[2][12] = {{0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12}, {13, 8, 1, 10, 15, 5, 3, 6, 9, 7, 4, 12}};
-static const uint8_t PERC_KEYS[2][12] = {{3, 2, 1, 15, 0, 5, 4, 14, 13, 9, 10, 6}, {3, 2, 1, 7, 8, 5, 4, 12, 13, 11, 10, 6}};
+/* (9 Dec) the drum layout's second octave: a crash on C#, by kick 2 (Marius); PERC's first: the shaker's two strokes
+ * on F# (forward, hard) and G# (back, soft), the low timbal on A */
+enum { PK_SHAKE_HARD = 16, PK_SHAKE_SOFT, PK_SHAKER = 9 };   /* (PERC's shaker: slot 9; velocity 75 and up forward) */
+static const uint8_t DRUM_KEYS[2][12] = {{0, 8, 1, 2, 14, 5, 3, 6, 11, 7, 4, 12}, {13, 12, 1, 10, 15, 5, 3, 6, 9, 7, 4, 12}};
+static const uint8_t PERC_KEYS[2][12] = {{3, 2, 1, 15, 0, 5, PK_SHAKE_HARD, 14, PK_SHAKE_SOFT, 4, 10, 6},
+                                         {3, 2, 1, 7, 8, 5, 4, 12, 13, 11, 10, 6}};
 
 static int drum_key(int t, int pc, int layout)
 {
-    return 36 + (synth_kit_hand(t) ? PERC_KEYS : DRUM_KEYS)[layout & 1][pc % 12];
+    int k = (synth_kit_hand(t) ? PERC_KEYS : DRUM_KEYS)[layout & 1][pc % 12];
+    return 36 + (k >= PK_SHAKE_HARD ? PK_SHAKER : k);
+}
+
+static int drum_vel(int t, int pc, int layout, int vel)   /* a shaker stroke's key: that stroke at any velocity */
+{
+    int k = synth_kit_hand(t) ? PERC_KEYS[layout & 1][pc % 12] : 0;
+    return k == PK_SHAKE_HARD ? (vel < 75 ? 75 : vel) : k == PK_SHAKE_SOFT ? (vel > 74 ? 74 : vel) : vel;
+}
+
+static int key_vel(int index, int vel)
+{
+    return synth_engine(APP.sel) == ENG_DRUMS ? drum_vel(APP.sel, index % 12, index / 12 + APP.oct[APP.sel], vel) : vel;
 }
 
 static int key_note(int index)
@@ -636,7 +652,7 @@ void loupe_key(int index, int vel, int down)
     if (down) {
         int n = key_note(index);
         held[index] = (uint8_t)(n + 1);
-        play_note(n, vel, 1);
+        play_note(n, key_vel(index, vel), 1);
     } else {
         play_note(held[index] ? held[index] - 1 : key_note(index), vel, 0);
         held[index] = 0;
@@ -779,12 +795,24 @@ static void scene_pad(int i, int down)
         scene_held(i - 8);
         return;
     }
+    /* (9 Dec) a scene launches on the press, and holding it does nothing more: Marius held scene 1 down while
+     * waiting for the phrase end, and a plain 2 s hold cleared it. Clearing is SHIFT + a scene with loops, held 1 s */
     if (down) {
-        APP.pad_down[i] = APP.now | 1u;
-        APP.pad_long[i] = 0;
-    } else {
-        if (APP.pad_down[i] && !APP.pad_long[i])
-            scene_tap(i - 8);
+        int s = i - 8;
+        APP.pad_down[i] = 0;
+        if (APP.shift && looper_scene_used(s)) {
+            APP.shift_used = 1;
+            if (!APP.shift_held)
+                APP.shift = 0;
+            APP.pad_down[i] = APP.now | 1u;
+            APP.pad_long[i] = 0;
+            scene_msg("KEEP HOLDING: CLEARS SCENE ", s + 1, "");
+            return;
+        }
+        scene_tap(s);
+    } else if (APP.pad_down[i]) {
+        if (!APP.pad_long[i])
+            scene_msg("SCENE ", i - 7, " KEPT");
         APP.pad_down[i] = 0;
     }
 }
@@ -1682,9 +1710,11 @@ void loupe_midi_in(const uint8_t *m, int len)
     switch (st) {
     case 0x90:
         if (len >= 3 && m[2]) {
-            int n = ext_note(m[1] & 127);
+            int n = ext_note(m[1] & 127), v = m[2];
             ext_held[m[1] & 127] = (uint8_t)(n + 1);
-            play_note(n, m[2], 1);
+            if (synth_engine(APP.sel) == ENG_DRUMS)
+                v = drum_vel(APP.sel, m[1] % 12, (m[1] & 127) / 12 + 1, v);
+            play_note(n, v, 1);
             break;
         }
         /* velocity 0 is a note-off */
@@ -1783,17 +1813,13 @@ void loupe_control(uint32_t now)
         cat(m, " FULL: NOT COPIED", (int)sizeof m);
         toast(m);
     }
-    for (i = 8; i < 16; i++) {                   /* bottom pads held: clear (a track; SCENES: a scene, at 2 s) */
+    for (i = 8; i < 16; i++) {                   /* bottom pads held: clear (a track; SCENES: SHIFT + a scene, 1 s) */
         uint32_t held = now - APP.pad_down[i];
         if (!APP.pad_down[i])
             continue;
         if (APP.padmode == PM_SCENES) {
             int s = i - 8;
-            if (!APP.pad_long[i] && held > 700u) {
-                APP.pad_long[i] = 1;
-                if (looper_scene_used(s))
-                    scene_msg("KEEP HOLDING: CLEARS SCENE ", s + 1, "");
-            } else if (APP.pad_long[i] == 1 && held > 2000u && looper_scene_used(s)) {
+            if (!APP.pad_long[i] && held > 1000u && looper_scene_used(s)) {
                 APP.pad_long[i] = 2;
                 push(OP_SCENE_CLEAR, s, 0, 0);
                 if (s == LP.scene && LP.scene_prev != s && looper_scene_used(LP.scene_prev)) {

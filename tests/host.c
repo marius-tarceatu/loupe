@@ -3264,19 +3264,42 @@ int main(int argc, char **argv)
             k = synth_edit_slot(T);
             loupe_key(0, 60, 1); loupe_key(0, 0, 0);
             CHECK(k == 13 && synth_edit_slot(T) == 0, "drum keys: C is the kick, the next octave's C the second kick");
+            loupe_key(13, 60, 1); loupe_key(13, 0, 0);
+            CHECK(synth_edit_slot(T) == 12, "drum keys: the next octave's C# a crash (9 Dec, by kick 2)");
             synth_set_param(T, SP_E0, 1);
             loupe_key(9, 60, 1); loupe_key(9, 0, 0);
             k = synth_edit_slot(T);
             loupe_key(21, 60, 1); loupe_key(21, 0, 0);
-            CHECK(k == 9 && synth_edit_slot(T) == 11, "PERC keys: A is the shaker, the next octave's A the triangle");
+            CHECK(k == 4 && synth_edit_slot(T) == 11, "PERC keys: A the low timbal (9 Dec), the next octave's A the triangle");
+            {   /* (9 Dec) the shaker's strokes on their own keys: F# forward (bright, at once) however soft, G# back (a
+                 * swell) however hard */
+                long f0, f, pk[2] = {0, 0};
+                int i2, mx;
+                for (i2 = 0; i2 < 2; i2++) {
+                    run_ms(400);
+                    f0 = wav_frames;
+                    loupe_key(i2 ? 8 : 6, i2 ? 120 : 40, 1);
+                    run_ms(90);
+                    loupe_key(i2 ? 8 : 6, 0, 0);
+                    for (mx = 0, f = f0; f < f0 + 48000 * 80 / 1000; f++) {
+                        int a = abs(wav[f * 2]) + abs(wav[f * 2 + 1]);
+                        if (a > mx)
+                            mx = a, pk[i2] = f - f0;
+                    }
+                }
+                printf("   shaker keys: F# (velocity 40) peaks at %.1f ms, G# (velocity 120) at %.1f ms\n",
+                       pk[0] * 1000.0 / 48000, pk[1] * 1000.0 / 48000);
+                CHECK(synth_edit_slot(T) == 9 && pk[0] < 48000 * 6 / 1000 && pk[1] > 48000 * 10 / 1000,
+                      "PERC keys: F# the shaker's forward stroke, G# its back stroke, whatever the velocity");
+            }
             loupe_key(9, 60, 1);
             APP.oct[T] = 1;                                    /* OCT while it's held ... */
-            loupe_key(9, 0, 0);                                /* ... the release still ends the shaker */
-            CHECK(synth_edit_slot(T) == 9, "drum keys: a key's release ends the note it started");
+            loupe_key(9, 0, 0);                                /* ... the release still ends the timbal */
+            CHECK(synth_edit_slot(T) == 4, "drum keys: a key's release ends the note it started");
             loupe_key(9, 60, 1); loupe_key(9, 0, 0);
             CHECK(synth_edit_slot(T) == 11, "drum keys: OCT swaps the two layouts");
             loupe_midi_in(m[0], 3); loupe_midi_in(m[1], 3);   /* note 69 from an outside keyboard: A, layout A */
-            CHECK(synth_edit_slot(T) == 9, "PERC from an outside keyboard: GM's A (note 69) is the shaker too");
+            CHECK(synth_edit_slot(T) == 4, "PERC from an outside keyboard: GM's A (note 69) the low timbal too");
             run_ms(20);
             APP.sel = sel0;
             APP.oct[T] = (int8_t)oct0;
@@ -3493,6 +3516,223 @@ int main(int argc, char **argv)
         looper_clear(T);
         APP.oct[T] = 0;
         APP.sel = (uint8_t)sel0;
+    }
+    {   /* (9 Dec) Marius: "an empty track selected by pressing a pad, then the first scene again: it erased the first
+         * scene; sometimes". The pads tapped at random moments, 300 times: every scene's clips survive */
+        int T, k, it, bad = 0;
+        uint32_t rs = 12345u;
+#define RND(n) ((int)((rs = rs * 1664525u + 1013904223u) >> 8) % (n))
+        for (it = 0; it < 300; it++) {
+            int taps = RND(3), gap = 50 + RND(1500), wait = RND(2500), hold = 30 + RND(400), sel = RND(2) ? 0 : 2;
+            looper_stop(0);
+            run_ms(5);
+            for (T = 0; T < LP_NTRK; T++) {
+                looper_clear(T);
+                looper_mute(T, 0);
+            }
+            looper_load_scenes(0);
+            looper_load_begin(0, 2 * LP_BAR);
+            for (k = 0; k < 8; k++) {
+                looper_load_event(0, k * LP_BEAT, EV_NOTEON, 36, 100);
+                looper_load_event(0, k * LP_BEAT + 100, EV_NOTEOFF, 36, 0);
+            }
+            looper_load_end(0);
+            looper_load_begin(2, LP_BAR);
+            for (k = 0; k < 4; k++) {
+                looper_load_event(2, k * LP_BEAT, EV_NOTEON, 60, 100);
+                looper_load_event(2, k * LP_BEAT + 100, EV_NOTEOFF, 60, 0);
+            }
+            looper_load_end(2);
+            APP.padmode = PM_SCENES;
+            APP.sel = (uint8_t)sel;
+            APP.sel_at = 0;
+            btn(BTN_PLAY);
+            run_ms(100);
+            loupe_pad(9, 100, 1);                /* scene 2 */
+            loupe_pad(9, 0, 0);
+            for (k = 0; k < 80 && LP.scene != 1; k++)
+                run_ms(50);
+            looper_load_begin(2, LP_BAR);        /* a part on track 3 in scene 2 */
+            for (k = 0; k < 3; k++) {
+                looper_load_event(2, k * LP_BEAT, EV_NOTEON, 70, 100);
+                looper_load_event(2, k * LP_BEAT + 100, EV_NOTEOFF, 70, 0);
+            }
+            looper_load_end(2);
+            run_ms(RND(1900));
+            for (k = 0; k < taps; k++) {         /* track 1's pad (empty here): select / record */
+                loupe_pad(0, 100, 1);
+                run_ms(20 + RND(200));
+                loupe_pad(0, 0, 0);
+                run_ms(gap);
+            }
+            run_ms(wait);
+            loupe_pad(8, 100, 1);                /* scene 1 */
+            run_ms(hold);
+            loupe_pad(8, 0, 0);
+            for (k = 0; k < 120 && LP.scene != 0; k++)
+                run_ms(50);
+            run_ms(200);
+            if (LP.scene != 0 || LP.sc[0].cur != 0 || LP.sc[2].cur != 0 || looper_visible_count(&LP.t[0]) != 16
+                || looper_visible_count(&LP.t[2]) != 8) {
+                if (!bad)
+                    printf("   random scenes: lost at try %d (taps %d gap %d wait %d hold %d sel %d): scene %d, track 1"
+                           " on %d %d notes, track 3 on %d %d notes, '%s'\n", it, taps, gap, wait, hold, sel + 1,
+                           LP.scene + 1, LP.sc[0].cur + 1, looper_visible_count(&LP.t[0]), LP.sc[2].cur + 1,
+                           looper_visible_count(&LP.t[2]), APP.toast);
+                bad++;
+            }
+        }
+#undef RND
+        printf("   random scenes: %d of 300 lost something\n", bad);
+        CHECK(!bad, "scenes: an empty track's pad, then scene 1, at random moments: scene 1 always back whole");
+        looper_stop(0);
+        for (T = 0; T < LP_NTRK; T++)
+            looper_clear(T);
+        looper_load_scenes(0);
+        APP.padmode = PM_LOOPS;
+        run_ms(20);
+    }
+    {   /* (9 Dec) Marius' session: a drum and a bass in scene 1, scene 2, another drum and bass there, track 4
+         * selected, scene 1 pressed, the finger left on its pad a while (the pads feel pressure: a resting finger is
+         * a hold; with a 2 s hold the clear, scene 1's loops were gone): scene 1 back whole, scene 2 kept */
+        int T, k, V = 0;
+        looper_stop(0);
+        run_ms(20);
+        APP.page = PG_MAIN;
+        for (T = 0; T < LP_NTRK; T++) {
+            looper_clear(T);
+            looper_mute(T, 0);
+        }
+        looper_load_scenes(0);
+        APP.padmode = PM_SCENES;
+#define TAKE(T, NOTE0, WAITCLOSE) do { \
+            if (APP.sel != (T)) { loupe_pad(T, 100, 1); loupe_pad(T, 0, 0); run_ms(400); } \
+            loupe_pad(T, 100, 1); loupe_pad(T, 0, 0); \
+            for (k = 0; k < 40 && LP.t[T].state != TS_REC; k++) run_ms(100); \
+            for (k = 0; k < 4; k++) { tap_key((NOTE0) + k, 100, 80); run_ms(300); } \
+            loupe_pad(T, 100, 1); loupe_pad(T, 0, 0); \
+            if (WAITCLOSE) for (k = 0; k < 40 && LP.t[T].state != TS_PLAY; k++) run_ms(100); \
+            printf("   session R%d: take on track %d: state %d, %d notes, scene %d, od %d\n", V, (T) + 1, LP.t[T].state, \
+                   looper_visible_count(&LP.t[T]), LP.scene + 1, LP.t[T].od); \
+        } while (0)
+        APP.sel = 0;
+        TAKE(0, 12, 1);
+        TAKE(2, 12, 1);
+        loupe_pad(9, 100, 1);
+        loupe_pad(9, 0, 0);
+        for (k = 0; k < 80 && LP.scene != 1; k++)
+            run_ms(100);
+        printf("   session R%d: on scene %d; kept s1: drums %d, bass %d\n", V, LP.scene + 1, LP.sc[0].c[0].n, LP.sc[2].c[0].n);
+        TAKE(0, 16, 1);
+        TAKE(2, 16, 1);
+        loupe_pad(3, 100, 1);                    /* track 4 selected */
+        loupe_pad(3, 0, 0);
+        run_ms(400);
+        printf("   session R%d: track 4 selected: sel %d; bass %d (%d notes, od %d)\n", V, APP.sel + 1, LP.t[2].state,
+               looper_visible_count(&LP.t[2]), LP.t[2].od);
+        loupe_pad(8, 100, 1);                    /* scene 1 pressed, the finger resting on it 2.5 s */
+        run_ms(2500);
+        printf("   session R%d: scene 1 pressed: scene %d next %d; drums %d (%d), bass %d (%d); kept s1 %d %d s2 %d %d '%s'\n", V,
+               LP.scene + 1, LP.scene_next + 1, LP.t[0].state, looper_visible_count(&LP.t[0]), LP.t[2].state,
+               looper_visible_count(&LP.t[2]), LP.sc[0].c[0].n, LP.sc[2].c[0].n, LP.sc[0].c[1].n, LP.sc[2].c[1].n,
+               APP.toast);
+        loupe_pad(8, 0, 0);
+        run_ms(100);
+        printf("   session R%d: released: scene %d next %d; drums %d (%d), bass %d (%d); kept s1 %d %d s2 %d %d '%s'\n", V,
+               LP.scene + 1, LP.scene_next + 1, LP.t[0].state, looper_visible_count(&LP.t[0]), LP.t[2].state,
+               looper_visible_count(&LP.t[2]), LP.sc[0].c[0].n, LP.sc[2].c[0].n, LP.sc[0].c[1].n, LP.sc[2].c[1].n,
+               APP.toast);
+        for (k = 0; k < 80 && LP.scene != 0; k++)
+            run_ms(100);
+        run_ms(300);
+        printf("   session R%d: after: scene %d; drums on %d (%d), bass on %d (%d); kept s2 %d %d\n", V, LP.scene + 1,
+               LP.sc[0].cur + 1, looper_visible_count(&LP.t[0]), LP.sc[2].cur + 1, looper_visible_count(&LP.t[2]),
+               LP.sc[0].c[1].n, LP.sc[2].c[1].n);
+        CHECK(LP.scene == 0 && LP.sc[0].cur == 0 && LP.sc[2].cur == 0 && looper_visible_count(&LP.t[0]) == 8
+              && looper_visible_count(&LP.t[2]) == 8 && LP.sc[0].c[1].n == 8 && LP.sc[2].c[1].n == 8,
+              "scenes, Marius' session: scene 1 pressed and held: its drum and bass back, scene 2's kept");
+#undef TAKE
+        looper_stop(0);
+        for (T = 0; T < LP_NTRK; T++)
+            looper_clear(T);
+        looper_load_scenes(0);
+        APP.padmode = PM_LOOPS;
+        run_ms(20);
+    }
+    {   /* scenes, as Marius used them (9 Dec: "I recorded on scene, moved to the next, when I pressed the first one
+         * again, it erased the first scene"): a loop recorded in scene 1, scene 2 tapped (every track moves at the
+         * phrase end, all quiet there), a part recorded in scene 2, scene 1 tapped: the verse back, the chorus kept */
+        int T, k, n1;
+        looper_stop(0);
+        run_ms(20);
+        APP.page = PG_MAIN;
+        for (T = 0; T < LP_NTRK; T++) {
+            looper_clear(T);
+            looper_mute(T, 0);
+        }
+        looper_load_scenes(0);
+        APP.padmode = PM_LOOPS;
+        APP.sel = 2;
+        loupe_pad(2, 100, 1);                    /* track 3's pad: records (count-in or not, as set) */
+        loupe_pad(2, 0, 0);
+        run_ms(5);
+        printf("   scene repro: after the pad, track 3 %d, transport %d\n", LP.t[2].state, LP.xport);
+        for (k = 0; k < 8 && LP.t[2].state != TS_REC; k++)
+            run_ms(250);
+        for (k = 0; k < 4; k++) {                 /* four notes, then the pad again: a loop */
+            tap_key(12 + k, 100, 80);
+            run_ms(300);
+        }
+        loupe_pad(2, 100, 1);
+        loupe_pad(2, 0, 0);
+        for (k = 0; k < 20 && LP.t[2].state != TS_PLAY; k++)
+            run_ms(100);
+        n1 = looper_visible_count(&LP.t[2]);
+        printf("   scene repro: track 3 %d, len %d, %d notes, scene %d\n", LP.t[2].state, (int)LP.t[2].len, n1, LP.scene);
+        CHECK(LP.t[2].state == TS_PLAY && n1 >= 4, "scene repro: a loop recorded in scene 1");
+        btn(BTN_PADBANK);                        /* to SCENES, scene 2 tapped */
+        CHECK(APP.padmode == PM_SCENES, "(scenes pads)");
+        loupe_pad(9, 100, 1);
+        loupe_pad(9, 0, 0);
+        for (k = 0; k < 80 && LP.scene != 1; k++)
+            run_ms(100);
+        printf("   scene repro: scene %d, track 3 %d, kept %d notes\n", LP.scene, LP.t[2].state, LP.sc[2].c[0].n);
+        CHECK(LP.scene == 1 && LP.t[2].state == TS_EMPTY, "scene repro: on scene 2, all quiet");
+        loupe_pad(2, 100, 1);                    /* track 3's pad in SCENES: records into scene 2 */
+        loupe_pad(2, 0, 0);
+        for (k = 0; k < 16 && LP.t[2].state != TS_REC; k++)
+            run_ms(250);
+        printf("   scene repro: recording in scene 2: track 3 %d, transport %d\n", LP.t[2].state, LP.xport);
+        for (k = 0; k < 3; k++) {
+            tap_key(19 + k, 100, 80);
+            run_ms(300);
+        }
+        loupe_pad(2, 100, 1);
+        loupe_pad(2, 0, 0);
+        for (k = 0; k < 20 && LP.t[2].state != TS_PLAY; k++)
+            run_ms(100);
+        printf("   scene repro: scene 2's part: track 3 %d, %d notes; scene 1's kept: %d notes\n", LP.t[2].state,
+               looper_visible_count(&LP.t[2]), LP.sc[2].c[0].n);
+        CHECK(LP.t[2].state == TS_PLAY && looper_visible_count(&LP.t[2]) >= 3 && LP.sc[2].c[0].n >= n1,
+              "scene repro: a part recorded in scene 2, scene 1's kept");
+        loupe_pad(8, 100, 1);                    /* scene 1 pressed and held until the music changes (what cleared
+                                                  * it: a 2 s hold was the clear) */
+        for (k = 0; k < 80 && LP.scene != 0; k++)
+            run_ms(100);
+        run_ms(500);
+        CHECK(strstr(APP.toast, "CLEAR") == NULL, "scene repro: (held through the change: no clearing)");
+        loupe_pad(8, 0, 0);
+        printf("   scene repro: back: scene %d, track 3 %d, %d notes, len %d; scene 2 kept %d\n", LP.scene,
+               LP.t[2].state, looper_visible_count(&LP.t[2]), (int)LP.t[2].len, LP.sc[2].c[1].n);
+        CHECK(LP.scene == 0 && LP.t[2].state == TS_PLAY && looper_visible_count(&LP.t[2]) == n1,
+              "scene repro: scene 1 tapped: the verse back, whole");
+        CHECK(LP.sc[2].c[1].n > 0, "scene repro: (scene 2's part kept)");
+        looper_stop(0);
+        APP.padmode = PM_LOOPS;
+        for (T = 0; T < LP_NTRK; T++)
+            looper_clear(T);
+        looper_load_scenes(0);
+        run_ms(20);
     }
     {   /* the start screen (8 Dec): the strips and the loop sign draw in together over the same 1.24 s, then "by Marius
          * Tarceatu"; it ends by itself after 1.9 s, or at a press, which then does nothing else */
@@ -3815,7 +4055,8 @@ int main(int argc, char **argv)
         loupe_pad(8, 0, 0);
         loupe_button(BTN_BT, 0);
         run_ms(5);
-        CHECK(!strcmp(APP.toast, "SCENE 1 ISN'T EMPTY") && LP.scene_next == 2, "scenes: (not over one that has loops)");
+        CHECK(!strcmp(APP.toast, "SCENE 1 KEPT") && LP.scene_next == 2,
+              "scenes: (not over one that has loops: SHIFT + its pad only clears it, held 1 s)");
         run_to_tick(10 * LP_BAR + 50);
         CHECK(LP.scene == 2 && LP.t[0].nev == 4 && LP.sc[0].c[1].n == 4 && LP.sc[0].c[0].n == 8,
               "scenes: on the copy; the verse and the chorus kept");
@@ -3834,14 +4075,28 @@ int main(int argc, char **argv)
                   "scenes: (a kept clip's notes as they were)");
         }
         store_len[7] = 0;
-        loupe_pad(9, 100, 1);                     /* scene 2 held: cleared at 2 s (its release launches nothing) */
+        loupe_pad(9, 100, 1);                     /* (9 Dec) scene 2 held 3 s alone: launched, nothing cleared */
+        run_ms(3000);
+        printf("   scene 2 held 3 s: scene %d, waiting %d, '%s'\n", LP.scene + 1, LP.scene_next + 1, APP.toast);
+        CHECK(looper_scene_used(1) && (LP.scene_next == 1 || LP.scene == 1) && strstr(APP.toast, "CLEAR") == NULL,
+              "scenes: a scene pad held long: launched on the press, nothing cleared (Marius' lost scene)");
+        loupe_pad(9, 0, 0);
+        if (LP.scene_next == 1) {                 /* (still waiting: tapped again, cancelled) */
+            loupe_pad(9, 100, 1);
+            loupe_pad(9, 0, 0);
+        }
+        run_ms(5);
+        loupe_button(BTN_BT, 1);                  /* SHIFT + scene 2 held: cleared at 1 s */
+        loupe_pad(9, 100, 1);
+        loupe_button(BTN_BT, 0);
+        run_ms(400);
+        CHECK(!strcmp(APP.toast, "KEEP HOLDING: CLEARS SCENE 2") && looper_scene_used(1) && LP.scene_next < 0,
+              "scenes: SHIFT + a scene pad held: a warning first, nothing launched");
         run_ms(800);
-        CHECK(!strcmp(APP.toast, "KEEP HOLDING: CLEARS SCENE 2") && looper_scene_used(1), "scenes: a scene pad held: a warning first");
-        run_ms(1400);
         loupe_pad(9, 0, 0);
         run_ms(5);
         CHECK(!looper_scene_used(1) && LP.scene == 2 && LP.scene_next < 0 && LP.sc[0].c[0].n == 8,
-              "scenes: held 2 s: that scene cleared, the others kept");
+              "scenes: held 1 s: that scene cleared, the others kept");
         loupe_pad(1, 100, 1);                     /* a track's change waiting, then its pad: at once, armed there */
         loupe_pad(8, 100, 1);
         loupe_pad(8, 0, 0);
@@ -3967,8 +4222,10 @@ int main(int argc, char **argv)
                 run_ms(mode == 1 ? 2500 : 20);
                 if (mode == 1)
                     CHECK(LP.scene == 1 && LP.t[0].state == TS_PLAY, "scenes: (the copy plays)");
+                loupe_button(BTN_BT, 1);          /* SHIFT + scene 2 held 1 s: cleared */
                 loupe_pad(9, 100, 1);
-                run_ms(2200);
+                loupe_button(BTN_BT, 0);
+                run_ms(1200);
                 loupe_pad(9, 0, 0);
                 run_ms(20);
                 m1 = mo_n;

@@ -62,7 +62,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - **track pads held + SHIFT + a scene pad**: just those tracks' loops are copied into that scene (each where it has
   none there); nothing moves, so a scene can start with only the drums (two or more held: they move or copy together)
 - **SHIFT + an empty scene pad**: the scene starts as a copy of everything playing, and comes at the phrase end;
-  **hold a scene pad 2 s**: cleared (the scene playing: the song goes back to the scene before it, at once, in time)
+  **SHIFT + a scene pad held 1 s**: cleared (the scene playing: the song goes back to the scene before it, at once, in
+  time). A scene pad launches the moment it's pressed, and holding it alone does nothing more (a resting finger once
+  cleared a scene)
 - the screen: the header shows the song's scene (S2; S1>2 while 2 is coming), a strip shows its track's scene number
   when it is on another one
 - a track's loops in all its scenes share its 1024 events; a track's undo history ends where it changes scene; the
@@ -143,10 +145,11 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - play a sound to edit it; on the keys every one of a kit's 16 sounds has a key, in two General MIDI-like layouts
   that take turns octave by octave (OCT swaps them; an outside keyboard gets the same, the first from note 36):
   - a kit: C kick, C# rim, D snare, D# clap, E snare 2, F low tom, F# closed hat, G mid tom, G# shaker, A high tom,
-    A# open hat, B crash; the next octave the same but C kick 2, D# clave, E conga, G# cowbell
+    A# open hat, B crash; the next octave the same but C kick 2, C# crash, D# clave, E conga, G# cowbell
   - PERC (General MIDI's hand percussion): C bongo hi, C# bongo lo, D conga hi, D# clap, E conga lo, F timbal hi,
-    F# timbal lo, G agogo hi, G# agogo lo, A shaker, A# tambourine, B cowbell; the next octave the same but D# clave,
-    E woodblock, G splash, A triangle
+    F# shaker forward (the hard stroke), G agogo hi, G# shaker back (the soft stroke), A timbal lo, A# tambourine,
+    B cowbell; the next octave: C bongo hi, C# bongo lo, D conga hi, D# clave, E woodblock, F timbal hi, F# timbal lo,
+    G splash, G# agogo lo, A triangle, A# tambourine, B cowbell
 - PAD BANK (to PLAY) turns the pads into the kit's 16 sounds (sound 1, the kick, bottom left)
 - reverb and delay sends are kept and act once the FX arrive (step 7)
 
