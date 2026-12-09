@@ -135,6 +135,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 
 - Felucca's drum voices (kick, snare, clap, six-square hats, toms, congas, rims, claves, bells, cymbals), in
   9 kits of 16 sounds: BASIC (Felucca's own), PERC, and the model kits 80, 77, 66, 55, 10, DEEP, TIGHT
+- BASIC's three toms are acoustic, Loupe's own (src/hand.inc, like PERC): a 12-inch tom's batter head ringing from a
+  stick's strike, its crack on top, the head's pitch settling after the hit; the low one rings longest (the model kits
+  keep their machines' toms)
 - PERC: acoustic hand percussion of Loupe's own (src/hand.inc): congas, bongos, timbales, cowbell, agogos, clave,
   woodblock and triangle as their partials ringing from a strike (a soft hand darker, a stick or a hard hit brighter;
   the skins' pitch settling after the hit, the slap), the shaker and tambourine as beads and jingles colliding (PhISEM),

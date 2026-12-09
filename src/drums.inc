@@ -39,9 +39,9 @@ static const dslot_t KIT_OWN[NSLOT] = {
     {DVT_CLAP, 0, 0, 0, 0, 60, "CLAP"},
     {DVT_HATC, 0, 0, 0, 0, 74, "CL HAT"},
     {DVT_HATO, 0, 0, 0, 0, 74, "OP HAT"},
-    {DVT_TOM, -5, 0, 0, 0, 50, "LO TOM"},
-    {DVT_TOM, 0, 0, 0, 0, 62, "MID TOM"},
-    {DVT_TOM, 5, 0, 0, 0, 76, "HI TOM"},
+    {HT_TOM, -5, 10, 0, 0, 50, "LO TOM"},        /* (9 Dec: hand.inc's acoustic toms; the low one rings longer) */
+    {HT_TOM, 0, 0, 0, 0, 62, "MID TOM"},
+    {HT_TOM, 5, -8, 0, 0, 76, "HI TOM"},
     {DVT_RIM, 0, 0, 0, 0, 58, "RIM"},
     {DVT_BELL, 0, 0, 0, 0, 70, "COWBELL"},
     {DVT_CLAVE, 0, 0, 0, 0, 56, "CLAVE"},

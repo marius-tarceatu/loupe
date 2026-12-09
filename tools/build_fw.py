@@ -99,7 +99,7 @@ def tc_all(*cmds):
         return list(ex.map(lambda c: tc(*c), cmds))
 
 
-# ---- the update loader (Skiff's, unchanged)
+# ---- the update loader (Skiff's; its screen names the Loupe installer, firmware/skiff/UPSTREAM.md)
 
 def crc16(d, c=0):
     for b in d:

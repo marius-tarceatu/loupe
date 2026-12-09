@@ -3300,6 +3300,30 @@ int main(int argc, char **argv)
             CHECK(synth_edit_slot(T) == 11, "drum keys: OCT swaps the two layouts");
             loupe_midi_in(m[0], 3); loupe_midi_in(m[1], 3);   /* note 69 from an outside keyboard: A, layout A */
             CHECK(synth_edit_slot(T) == 4, "PERC from an outside keyboard: GM's A (note 69) the low timbal too");
+            {   /* (9 Dec) the BASIC kit's toms acoustic (hand.inc): a stick's crack on top (the drum machine's had
+                 * nothing above 1 kHz: "too muffled"), still ringing half a second on */
+                long f0, f;
+                double a = 0, d = 0, e0 = 0, e1 = 0;
+                synth_set_param(T, SP_E0, 0);
+                run_ms(1500);
+                f0 = wav_frames;
+                synth_note(T, 36 + 6, 100, 1);
+                run_ms(5);
+                synth_note(T, 36 + 6, 0, 0);
+                run_ms(600);
+                for (f = f0 + 1; f < f0 + 44100 * 3 / 100; f++) {
+                    double v = wav[f * 2], p = wav[f * 2 - 2];
+                    a += v * v;
+                    d += (v - p) * (v - p);
+                }
+                for (f = f0; f < f0 + 44100 / 20; f++)
+                    e0 += (double)wav[f * 2] * wav[f * 2];
+                for (f = f0 + 44100 * 2 / 5; f < f0 + 44100 * 9 / 20; f++)
+                    e1 += (double)wav[f * 2] * wav[f * 2];
+                printf("   mid tom: brightness %.3f (the drum machine's 0.02), at 0.4 s %.1f dB\n", sqrt(d / a),
+                       10 * log10(e1 / e0));
+                CHECK(sqrt(d / a) > 0.1 && 10 * log10(e1 / e0) > -20, "drums: the BASIC kit's toms bright and ringing");
+            }
             run_ms(20);
             APP.sel = sel0;
             APP.oct[T] = (int8_t)oct0;

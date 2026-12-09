@@ -39,6 +39,7 @@ Local changes (marked "Loupe, local change" in the files):
   10 samples (~24 ms): one press that wobbled at the threshold counted twice, selecting a track and recording it
   (2026-12-05).
 
+- `loader/ldr_screen.c`: the update mode screen names the Loupe installer (Skiff's says the Skiff installer).
 - `web/fm1ota.js`: the installer also probes MIDI ports named "Loupe".
 - `web/fm1pkg.js`: M-VAVE's SMK-37 Elite V016 file (pinned by its SHA-256) is accepted for the way back, with the
   Pro's; the refusal names both.

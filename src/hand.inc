@@ -18,7 +18,7 @@
  * radius, worked out when a parameter moves; the membranes' pitch glide moves the first two modes a block at a time. */
 
 enum { HT_CONGA = 0xC0, HT_BONGO, HT_TIMBAL, HT_COWBELL, HT_AGOGO, HT_CLAVE, HT_WOOD, HT_TRIANGLE, HT_SHAKER, HT_TAMB,
-       HT_SPLASH, HT_CLAP, HT_END };
+       HT_SPLASH, HT_CLAP, HT_TOM, HT_END };
 #define HAND_TYPE(t) ((uint32_t)(t) - HT_CONGA < (uint32_t)(HT_END - HT_CONGA))
 enum { HMOD_STRUCK, HMOD_BEADS, HMOD_WASH, HMOD_CLAP };
 #define HM 6
@@ -85,6 +85,12 @@ static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
     /* CLAP: hands cupped, bands near 1.05, 2.2 and 3.6 kHz, three claps ~8 ms apart, a short tail */
     {HMOD_CLAP, 3, 7u, 1050, {1000, 2100, 3430}, {7, 6, 5}, {32767, 20000, 8000}, 0, 32767, 0, 45, 300, 80, 0,
      0, 3200, "SPRD", "SPREAD", 0},
+    /* TOM (9 Dec, the BASIC kit's three: the drum machine's were "too muffled", nothing above 1 kHz): an open
+     * 12-inch tom, 128 Hz, its batter head's modes ringing ~0.45 s (the overtones shorter), a stick's quick strike
+     * (0.35 ms: every mode, bright), its crack a short band near 3.3 kHz and straight out, the head pulled ~11 %
+     * sharp by the hit and settling in ~60 ms */
+    {HMOD_STRUCK, 6, 1u << 5, 128, {1000, 1590, 2140, 2650, 5400, 26000}, {4500, 1600, 1000, 700, 180, 12},
+     {32767, 20000, 15000, 11000, 9000, 32767}, 300, 30000, 32767, 55, 0, 0, 110, 60, 1150, "STICK", "STICK", 0},
 };
 
 typedef struct {
