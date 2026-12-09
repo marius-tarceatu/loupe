@@ -138,8 +138,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - BASIC's four toms are acoustic, Loupe's own (src/hand.inc, like PERC): a tom's batter head ringing from a stick's
   strike, its crack on top, the head's pitch settling after the hit; the floor tom deepest and longest (the model kits
   keep their machines' toms, the floor tom theirs down 9 semitones)
-- every kit's crash is acoustic too: a 16-inch crash, the stick ringing the bronze's low partials under a wash of its
-  countless upper ones, a burst that falls away in ~0.1 s over a tail of over a second
+- every kit's crash is a 16-inch crash cymbal modelled on the computer (tools/gen_crash.py: thousands of beating
+  partials, a burst over a long, darkening tail) and played as a recording (62 KB of flash); a softer hit is darker,
+  TUNE plays it faster or slower, TONE sets its brightness, DECAY under the middle shortens it
 - PERC: acoustic hand percussion of Loupe's own (src/hand.inc): congas, bongos, timbales, cowbell, agogos, clave,
   woodblock and triangle as their partials ringing from a strike (a soft hand darker, a stick or a hard hit brighter;
   the skins' pitch settling after the hit, the slap), the shaker and tambourine as beads and jingles colliding (PhISEM),
@@ -205,6 +206,7 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 | `firmware/` | the SMK-37 platform (`loupe_fw.c`) and Skiff's board layer it runs on (`skiff/`) |
 | `docs/HARDWARE.md` | backing up, installing, testing and going back on a keyboard |
 | `web/install.html`, `install.js`, `fm1ota.js`, `fm1pkg.js` | the Install page (the update protocol and package code from Skiff; `tests/install_page.mjs` runs it against a simulated keyboard) |
+| `tools/gen_crash.py` | the kits' crash, modelled offline (writes `src/crash_sample.h`; needs numpy) |
 | `tools/site_packages.mjs` | puts a build's packages on the site for the Install page (the pages workflow runs it) |
 | `build.sh`, `tools/build_fw.py` | the firmware build (one package per SMK-37 model); `tools/check_fw.sh` checks its sources on a host |
 

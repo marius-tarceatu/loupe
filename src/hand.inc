@@ -20,7 +20,8 @@
 enum { HT_CONGA = 0xC0, HT_BONGO, HT_TIMBAL, HT_COWBELL, HT_AGOGO, HT_CLAVE, HT_WOOD, HT_TRIANGLE, HT_SHAKER, HT_TAMB,
        HT_SPLASH, HT_CLAP, HT_TOM, HT_CRASH, HT_END };
 #define HAND_TYPE(t) ((uint32_t)(t) - HT_CONGA < (uint32_t)(HT_END - HT_CONGA))
-enum { HMOD_STRUCK, HMOD_BEADS, HMOD_WASH, HMOD_CLAP };
+enum { HMOD_STRUCK, HMOD_BEADS, HMOD_WASH, HMOD_CLAP, HMOD_SAMPLE };
+#include "crash_sample.h"                        /* (SAMPLE: the crash, modelled offline, tools/gen_crash.py) */
 #define HM 6
 #define H_ONE29 (1 << 29)
 #define H_ONE30 (1 << 30)
@@ -91,17 +92,29 @@ static const hand_def_t H_DEF[HT_END - HT_CONGA] = {
      * sharp by the hit and settling in ~60 ms */
     {HMOD_STRUCK, 6, 1u << 5, 128, {1000, 1590, 2140, 2650, 5400, 26000}, {4500, 1600, 1000, 700, 180, 12},
      {32767, 20000, 15000, 11000, 9000, 32767}, 300, 30000, 32767, 55, 0, 0, 110, 60, 1150, "STICK", "STICK", 0},
-    /* CRASH (9 Dec, the kits' crash: the drum machine's metal squares were "awful"): a 16-inch crash. The stick's tip
-     * (0.15 ms) rings the bronze's low partials near 360 and 770 Hz, the rest a wash of noise through wide bands at
-     * 2.3, 3.8, 5.8 and 8.6 kHz (its countless partials) with air above: a burst that falls ~90 ms, under a tail
-     * ~1.2 s (WASH with a second time, ntau2: the burst; the tail decays a block at a time, fine enough for seconds) */
-    {HMOD_WASH, 6, 60u, 360, {1000, 2140, 6400, 10500, 16000, 24000}, {7000, 4500, 7, 6, 5, 4},
-     {2200, 1600, 26000, 32767, 30000, 26000}, 150, 30000, 7000, 12000, 900, 0, 0, 0, 1130, "WASH", "WASH", 0},
+    /* CRASH (9 Dec, every kit's: the drum machine's metal squares were "awful", and six resonances a sound made only
+     * filtered hiss): a 16-inch crash modelled on the computer (thousands of beating partials, tools/gen_crash.py),
+     * played as a recording. TUNE its speed, TONE how bright (a soft hit darker still), DECAY under the middle
+     * shortens it */
+    {HMOD_SAMPLE, 0, 0, 0, {0}, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 0, 2470, "-", "-", 0},
 };
 
 typedef struct {
-    int32_t a1[HM], a2[HM], g[HM], y1[HM], y2[HM];     /* the resonators: y = a1 y1 - a2 y2 + g x (Q28, Q28, Q15; y
+    union {
+        struct {
+            int32_t a1[HM], a2[HM];                    /* the resonators: y = a1 y1 - a2 y2 + g x (Q28, Q28, Q15; y
                                                         * x 256) */
+        };
+        struct {                                       /* SAMPLE: the player */
+            uint32_t sp_pos, sp_step;                  /* where between the two decoded samples (Q16), the step (Q16) */
+            int32_t sp_dec, sp_pred, sp_idx;           /* decoded so far, the ADPCM predictor and step index */
+            int32_t sp_prev, sp_cur;                   /* the decoded samples either side */
+            int32_t sp_lp, sp_lpk;                     /* the low-pass (a soft hit, TONE): its state, coefficient Q15 */
+            int32_t sp_fade, sp_fk;                    /* DECAY under the middle: the fade (Q15), its step a block (Q16) */
+            int32_t sp_last;                           /* the last output (struck again: the step falls away) */
+        };
+    };
+    int32_t g[HM], y1[HM], y2[HM];
     int32_t gc[2], gs[2], gr[2], gw[2];                /* STRUCK: the first two modes' cos, sin (Q29), radius (Q30),
                                                         * w (Q29), for the glide; CLAP: the 2nd and 3rd claps' times
                                                         * (gw, samples) and levels (gc, Q15) */
@@ -193,6 +206,14 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
     h->model = d->model;
     h->nm = d->nm;
     h->mask = d->mask;
+    if (d->model == HMOD_SAMPLE) {               /* (set while it plays too: the coefficients only) */
+        h->sp_step = pm;
+        h->ng = (int32_t)lp_clamp((int32_t)((16000u * h_pow2((k->tone - 64) * 4096 / 32)) >> 16), 500, 30000);   /* Hz */
+        h->sp_fk = dm >= 65536u ? 65536 : (int32_t)h_kb((uint32_t)(((uint64_t)1500000u * dm) >> 16));   /* 1.5 s x */
+        h->nk2 = (int32_t)h_k(1500u);
+        h->outg = (uint16_t)(d->out * k->level / 100u);
+        return;
+    }
     for (i = 0; i < d->nm; i++) {
         uint64_t fq8 = ((((uint64_t)((uint32_t)d->f0 * d->ratio[i]) * pm) >> 16) * 16777u) >> 16;   /* Hz, Q8
                                                   * (f0 x ratio is Hz x 1000: x 256 / 1000 as 16777 / 2^16) */
@@ -232,9 +253,6 @@ static __attribute__((noinline)) void hand_setup(hand_t *h, const dv_param_t *k)
     h->nobj = (uint16_t)lp_clamp((int32_t)(((uint64_t)d->nobj * (d->model == HMOD_CLAP || d->model == HMOD_BEADS ? xm : 65536u)) >> 16), 1, 1023);
     h->glide = d->glide;
     h->kbg = h_kb((uint32_t)d->gtau * 1000u);
-    if (d->model == HMOD_WASH && d->ntau2)       /* (the crash: its tail's decay a block, Q16; a sample's in Q15 holds
-                                                  * no more than ~0.7 s) */
-        h->kbg = h_kb((uint32_t)(((uint64_t)d->ntau * 100u * xm >> 16) * dm >> 16));
     h->strokes = d->strokes;
     if (d->strokes) {                            /* the strokes: the shake's energy decay (us) and the upper band's gain */
         h->gr[0] = (int32_t)(((uint64_t)d->ntau * 100u * dm) >> 16);
@@ -251,10 +269,88 @@ static void hand_hit(hand_t *h, int vel)
 
 /* a block of n samples (n <= CTL) into y, Q15. (In flash, run through the cache: the render's RAM is full; the render
  * reaches it, and hand_setup, through pointers, drums.inc) */
+/* SAMPLE: the recording, IMA ADPCM */
+static const int16_t IMA_STEP[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107,
+    118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+    1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+    6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+    32767};
+static const int8_t IMA_INDEX[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
+static int32_t ima_next(hand_t *h)               /* the next sample (0 past the end) */
+{
+    int32_t k = h->sp_dec, code, step, diff;
+    if (k >= CRASH_N)
+        return 0;
+    code = (CRASH_ADPCM[k >> 1] >> ((k & 1) << 2)) & 15;
+    step = IMA_STEP[h->sp_idx];
+    diff = step >> 3;
+    if (code & 4)
+        diff += step;
+    if (code & 2)
+        diff += step >> 1;
+    if (code & 1)
+        diff += step >> 2;
+    h->sp_pred = lp_clamp(code & 8 ? h->sp_pred - diff : h->sp_pred + diff, -32768, 32767);
+    h->sp_idx = lp_clamp(h->sp_idx + IMA_INDEX[code], 0, 88);
+    h->sp_dec = k + 1;
+    return h->sp_pred;
+}
+static __attribute__((noinline)) void hand_sample(hand_t *h, int32_t *y, uint32_t n)
+{
+    uint32_t i;
+    if (h->trig) {                               /* from the top; the last sound's step falls away */
+        /* the low-pass from TONE's frequency, lower the softer the hit (velocity 100: 0.7 x, 64: 0.38 x, 30: 0.15 x);
+         * its coefficient 1 - e^-u, u = 2 pi fc / fs: e^-u = 2^(-u log2 e), h_pow2 (no division: the chip has none
+         * in 64 bits) */
+        int32_t vr = h->vel * 256 / 127, fc = h->ng * (vr * vr / 256 + vr) / 512, u = fc * 4669 / 1000;
+        h->sp_lpk = lp_clamp(32768 - (int32_t)(h_pow2(-(u * 1803 / 10000)) >> 1), 1, 32767);
+        h->sp_dec = h->sp_pred = h->sp_idx = 0;
+        h->sp_pos = 0;
+        h->sp_prev = ima_next(h);
+        h->sp_cur = ima_next(h);
+        h->sp_fade = 32767;
+        h->env2 = h->live ? h->sp_last : 0;
+        h->sp_lp = 0;
+        h->trig = 0;
+        h->live = 1;
+    }
+    if (!h->live) {
+        for (i = 0; i < n; i++)
+            y[i] = 0;
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        int32_t v = h->sp_prev + (int32_t)(((int64_t)(h->sp_cur - h->sp_prev) * (int32_t)(h->sp_pos & 0xFFFFu)) >> 16);
+        h->sp_pos += h->sp_step;
+        while (h->sp_pos >= 0x10000u) {
+            h->sp_pos -= 0x10000u;
+            h->sp_prev = h->sp_cur;
+            h->sp_cur = ima_next(h);
+        }
+        h->sp_lp += (int32_t)(((int64_t)(v - h->sp_lp) * h->sp_lpk) >> 15);
+        v = (int32_t)(((int64_t)h->sp_lp * h->sp_fade) >> 15);
+        v = (v * h->outg) >> 12;
+        v += h->env2;
+        h->env2 = (h->env2 * h->nk2) >> 15;
+        h->sp_last = v;
+        y[i] = v > 30000 ? 30000 + ((v - 30000) >> 3) : v < -30000 ? -30000 + ((v + 30000) >> 3) : v;
+    }
+    h->sp_fade = (int32_t)(((int64_t)h->sp_fade * h->sp_fk) >> 16);
+    if ((h->sp_dec >= CRASH_N + 2 || h->sp_fade < 8) && h->env2 > -8 && h->env2 < 8) {   /* (the end) */
+        h->live = 0;
+        h->sp_last = 0;
+    }
+}
+
 static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n)
 {
+    if (h->model == HMOD_SAMPLE) {
+        hand_sample(h, y, n);
+        return;
+    }
     uint32_t i, rng = h->rng, t = h->n;
-    int m, nm = h->nm, crash = h->model == HMOD_WASH && h->nk2;
+    int m, nm = h->nm;
     int32_t env = h->env, env2 = h->env2;
     if (h->trig) {                               /* the hit: this one's strike, slap, glide, as a player varies */
         int hard = h->vel - 80;                  /* (from velocity 80: harder brighter, softer darker) */
@@ -293,11 +389,6 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             h->gc[1] = 14000 + (int32_t)(rng >> 8 & 8191);
         } else {
             env = lp_clamp(16000 + h->vel * 128 + (int32_t)(rng >> 22) - 512, 4000, 32767);   /* the slap / click */
-            if (h->model == HMOD_WASH && h->nk2) {   /* the crash: the burst at the hit's level, its tail 8 dB under
-                                                      * (the two below 1.4 x full scale: the bands' input in range) */
-                env2 = env;
-                env = env * 2 / 5;
-            }
         }
         if (h->model == HMOD_STRUCK && h->glide) /* the skin pulled tight by the hit: higher, settling */
             h->gl = (uint32_t)h->glide * 65536u / 1000u * (uint32_t)(40 + h->vel) / 104u * (uint32_t)(112 + (rng >> 28)) / 120u;
@@ -319,8 +410,6 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             h->a1[m] = (int32_t)(((int64_t)h->gr[m] * c) >> 30);
         }
     }
-    if (crash)                                   /* (the crash's tail, a block at a time) */
-        env = (int32_t)(((int64_t)env * h->kbg) >> 16);
     for (i = 0; i < n; i++, t++) {
         int32_t xs = 0, xn, nz, acc;
         rng = rng * 1664525u + 1013904223u;
@@ -347,14 +436,9 @@ static __attribute__((noinline)) void hand_run(hand_t *h, int32_t *y, uint32_t n
             env = (env * h->nk) >> 15;
             env2 = (env2 * h->nk2) >> 15;
             break;
-        default:                                 /* the slap, the click, the wash (the crash: its burst on its tail) */
-            if (crash) {
-                xn = (nz * (env + env2)) >> 15;
-                env2 = (env2 * h->nk2) >> 15;
-            } else {
-                xn = (nz * env) >> 15;
-                env = (env * h->nk) >> 15;
-            }
+        default:                                 /* the slap, the click, the wash */
+            xn = (nz * env) >> 15;
+            env = (env * h->nk) >> 15;
             break;
         }
         acc = (xn * h->dg) >> 15;
