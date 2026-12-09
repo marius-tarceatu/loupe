@@ -10,7 +10,7 @@
  *   BODY     a guitar's body: two resonances (~110 and ~240 Hz) under the string
  *   BUZZ     a sitar's bridge: the string's swing limited on one side, a buzz in its tone
  *   PICK     the pick's own click at the start
- *   DRIVE    an amplifier's soft clip and its cabinet; TONE a low-pass after
+ *   DRIVE    an amplifier, from clean through crunch to high gain (two stages), and its cabinet; TONE a low-pass after
  *   SPREAD   the notes across the stereo field; DETUNE each note a few cents off its neighbour (a chord shimmers)
  *   TUNE     the whole instrument in semitones (a bass an octave down)
  *
@@ -45,21 +45,28 @@ static const ppage_t PAGES_PLUCK[2] = {
 static const xpreset_t PLUCK_PRESETS[] = {
     {"NYLON GUITAR", {60, 40, 64, 70, 40, 80, 0, 80,   40, 0, 100, 0, 40, 10, 24, 100}},
     {"STEEL GUITAR", {92, 24, 72, 40, 40, 60, 0, 80,   40, 0, 120, 8, 40, 30, 24, 100}},
-    {"ELECTRIC",     {80, 20, 80, 50, 50, 0, 0, 70,    30, 24, 100, 0, 30, 20, 24, 70}},
-    {"CRUNCH",       {90, 16, 90, 40, 50, 0, 0, 60,    30, 96, 76, 0, 30, 20, 24, 60}},
-    {"FINGER BASS",  {48, 44, 70, 80, 60, 30, 0, 70,   0, 12, 80, 0, 20, 10, 12, 64}},
-    {"PICK BASS",    {92, 16, 64, 60, 60, 20, 0, 70,   0, 30, 90, 0, 20, 40, 12, 70}},
+    {"ELECTRIC",     {80, 20, 80, 50, 50, 0, 0, 70,    30, 33, 100, 0, 30, 20, 24, 70}},
+    {"CRUNCH",       {90, 16, 90, 40, 50, 0, 0, 60,    30, 60, 76, 0, 30, 20, 24, 50}},
+    {"FINGER BASS",  {48, 44, 70, 80, 60, 30, 0, 70,   0, 21, 80, 0, 20, 10, 12, 64}},
+    {"PICK BASS",    {92, 16, 64, 60, 60, 20, 0, 70,   0, 37, 90, 0, 20, 40, 12, 70}},
     {"HARP",         {56, 50, 90, 60, 0, 40, 0, 80,    70, 0, 110, 0, 50, 5, 24, 80}},
     {"KOTO",         {100, 10, 60, 30, 30, 30, 24, 80, 40, 0, 120, 0, 40, 30, 24, 100}},
     {"SITAR",        {100, 10, 80, 20, 20, 30, 100, 70, 20, 0, 120, 0, 30, 30, 24, 100}},
     {"BANJO",        {120, 8, 40, 30, 40, 50, 0, 80,   30, 0, 127, 0, 40, 40, 24, 110}},
     {"HARPSICHORD",  {127, 6, 64, 30, 90, 30, 0, 30,   50, 0, 127, 6, 40, 20, 24, 100}},
     {"PIZZICATO",    {40, 50, 30, 90, 70, 70, 0, 90,   60, 0, 90, 4, 40, 0, 24, 100}},
-    {"MUTED",        {70, 20, 10, 90, 80, 30, 0, 70,   30, 20, 90, 0, 20, 20, 24, 90}},
+    {"MUTED",        {70, 20, 10, 90, 80, 30, 0, 70,   30, 29, 90, 0, 20, 20, 24, 90}},
+    /* (10 Dec) high gain: one side, as an amplifier is miked */
+    {"DISTORTION",   {100, 18, 104, 40, 50, 0, 0, 40,  0, 100, 110, 0, 30, 24, 24, 38}},
+    {"LEAD",         {90, 22, 120, 36, 40, 0, 0, 50,   0, 118, 100, 0, 20, 20, 24, 38}},
+    {"METAL",        {110, 10, 96, 44, 96, 0, 0, 40,   0, 127, 116, 0, 30, 36, 12, 38}},
 };
 #define PLUCK_NPRESET ((int)(sizeof PLUCK_PRESETS / sizeof PLUCK_PRESETS[0]))
 
 #define PL_N 192                 /* a voice's string, samples (at its rate) */
+typedef struct {
+    int32_t lt, pk, is, hl, cl, cb, cp;   /* the amplifier's filters (pl_amp) */
+} amp_t;
 typedef struct {
     int16_t buf[PL_N];
     uint16_t w;                  /* the next sample written */
@@ -81,10 +88,37 @@ typedef struct {
     int32_t pick, plp;           /* the pick's click: its envelope and low-pass */
     int32_t b1l, b1b, b2l, b2b;  /* the body's two resonances (low, band) */
     int32_t dcx[2], dcy[2];      /* the DC blockers (L, R) */
-    int32_t tl[2], cl[2];        /* TONE's and the cabinet's low-passes */
+    int32_t tl[2];               /* TONE's low-pass */
+    amp_t amp[2];                /* the amplifier and its cabinet */
 } pluck_part_t;
 
 static pluck_part_t *pluck_of(int p);    /* synth.c: the part's engine memory */
+
+/* the amplifier (10 Dec): the lows thinned before the gain (a tight distortion, not a muddy one), a first stage
+ * clipping a little unevenly (its even harmonics), a ~6 kHz smoothing, a second stage, then a cabinet: below
+ * ~80 Hz out, a resonant low-pass at ~3.5 kHz, another at ~6 kHz. g: the drive (Q5), g2 the second stage's (Q5), mk
+ * the level after (Q8). Each low-pass with a small coefficient settles at exactly its input. (Its aliasing, measured
+ * on LEAD: -54 dB up to E5, -40 dB at E6) */
+static inline __attribute__((always_inline)) int32_t pl_amp(amp_t *a, int32_t x, int32_t g, int32_t g2, int32_t mk)
+{
+    int32_t st, u, v;
+    st = ((x - a->lt) * 1167) >> 15;                    /* ~250 Hz */
+    a->lt = st ? a->lt + st : x;
+    u = x - (a->lt * 3 >> 2);
+    a->pk += ((u - a->pk) * 120) >> 8;                  /* ~4.5 kHz: a pickup's and an input's roll-off */
+    u = (int32_t)(((int64_t)(a->pk >> 3) * g) >> 5);
+    v = softclip(u + 6000) - softclip(6000);            /* (the bias: uneven) */
+    a->is += ((v - a->is) * 147) >> 8;                  /* ~6 kHz */
+    v = softclip((a->is * g2) >> 5);
+    st = ((v - a->hl) * 374) >> 15;                     /* ~80 Hz, taken out */
+    a->hl = st ? a->hl + st : v;
+    v -= a->hl;
+    a->cl += (16155 * a->cb) >> 15;                     /* the cabinet: ~3.5 kHz, Q ~1.3 (Chamberlin) */
+    u = v - a->cl - ((25206 * a->cb) >> 15);
+    a->cb += (16155 * u) >> 15;
+    a->cp += ((a->cl - a->cp) * 147) >> 8;              /* ~6 kHz */
+    return (int32_t)(((int64_t)a->cp * mk) >> 8);
+}
 
 static void pluck_reset(int p)
 {
@@ -299,7 +333,7 @@ static void pluck_render(int p, int32_t *L, int32_t *R)
         v->ay = (int16_t)clamp(ay, -32767, 32767);
         v->y0 = (int16_t)y0;
         v->y1 = (int16_t)y1;
-        if (pk < 16) {                                      /* a string at rest (-66 dB): the voice ends */
+        if (pk < (m[PL_DRIVE] > 40 ? 2 : 16)) {            /* a string at rest (-66 dB; driven, -84): it ends */
             if (++v->quiet > 4)
                 v->live = 0;
         } else
@@ -343,29 +377,35 @@ static void pluck_render(int p, int32_t *L, int32_t *R)
         pp->b2l = l2;
         pp->b2b = b2;
     }
-    for (c = 0; c < 2; c++) {   /* each side: level, the DC blocker (settles at exactly 0), the amplifier, the tone */
-        int32_t *o = out[c], x1 = pp->dcx[c], y = pp->dcy[c], drv = m[PL_DRIVE], tl = pp->tl[c], cl = pp->cl[c];
-        int32_t tk = 16 + m[PL_TONE] * 240 / 127, g = 32 + drv * 480 / 127, mk = 1966080 / (g + 88);
+    for (c = 0; c < (m[PL_SPREAD] ? 2 : 1); c++) {   /* each side (one when they are the same): level, the DC
+                                                    * blocker (settles at exactly 0), the amplifier, the tone */
+        amp_t *a = &pp->amp[c];
+        int32_t *o = out[c], x1 = pp->dcx[c], y = pp->dcy[c], drv = m[PL_DRIVE], tl = pp->tl[c];
+        int32_t tk = 16 + m[PL_TONE] * 240 / 127;
+        int32_t g = 32 * xe_exp2q8(drv * 15) >> 8;     /* 1x .. ~175x (Q5) */
+        int32_t g2 = 32 + drv / 2;                      /* the second stage: 1x .. 3x (Q5) */
+        int32_t mk = 410 + 1677722 / (g * g);          /* x8 at 1x (as loud as clean), x2 by 4x, x1.6 at full */
         for (i = 0; i < LP_BLOCK; i++) {
-            int32_t x = o[i] * 5, s;                        /* (x5: about the keys' level) */
+            int32_t x = o[i] * 5, sv;                       /* (x5: about the keys' level) */
             y += (x - x1) * 16 - (y >> 10) - (y > 0);
             x1 = x;
-            s = y >> 4;
-            if (drv) {                                      /* as the organ's amplifier, then a cabinet's ~5 kHz */
-                s = (softclip(((s >> 3) * g) >> 5) * mk) >> 11;
-                cl += ((s - cl) * 132) >> 8;
-                s = cl;
-            }
+            sv = y >> 4;
+            if (drv)
+                sv = pl_amp(a, sv, g, g2, mk);
             if (tk < 256) {
-                int32_t st = ((s - tl) * tk) >> 8;
-                tl = st ? tl + st : s;
-                s = tl;
+                int32_t st = ((sv - tl) * tk) >> 8;
+                tl = st ? tl + st : sv;
+                sv = tl;
             }
-            o[i] = s;
+            o[i] = sv;
         }
         pp->dcx[c] = x1;
         pp->dcy[c] = y;
         pp->tl[c] = tl;
-        pp->cl[c] = drv ? cl : 0;
+        if (!drv || (!any && !pp->pick && a->cl > -8 && a->cl < 8 && a->cb > -8 && a->cb < 8))
+            lp_memset(a, 0, sizeof *a);                 /* (off, or settled: to exactly 0) */
     }
+    if (!m[PL_SPREAD])
+        for (i = 0; i < LP_BLOCK; i++)
+            R[i] = L[i];
 }

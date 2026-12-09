@@ -232,8 +232,8 @@ MUSIC BOX.
 ## Plucked strings
 
 Loupe's own code on the Karplus-Strong idea: a delay line as long as the note's period, fed back through a gentle
-low-pass, rings as a string does when a burst of noise is put in it. 13 presets: NYLON GUITAR, STEEL GUITAR, ELECTRIC,
-CRUNCH, FINGER BASS, PICK BASS, HARP, KOTO, SITAR, BANJO, HARPSICHORD, PIZZICATO, MUTED.
+low-pass, rings as a string does when a burst of noise is put in it. 16 presets: NYLON GUITAR, STEEL GUITAR, ELECTRIC,
+CRUNCH, FINGER BASS, PICK BASS, HARP, KOTO, SITAR, BANJO, HARPSICHORD, PIZZICATO, MUTED, DISTORTION, LEAD, METAL.
 
 | Page | Knobs |
 | --- | --- |
@@ -243,7 +243,9 @@ CRUNCH, FINGER BASS, PICK BASS, HARP, KOTO, SITAR, BANJO, HARPSICHORD, PIZZICATO
 - brightness is the pluck (a thumb to a pick; velocity adds to it); position is where: near the bridge (thin) to the
   middle (round)
 - damping is how fast the highs fade while it rings; release damp is what letting go does (0 rings on, as a harp)
-- body adds a guitar body's two resonances; buzz a sitar's bridge; drive an amplifier and its cabinet
+- body adds a guitar body's two resonances; buzz a sitar's bridge
+- drive is an amplifier, from clean through crunch to high gain (two stages, the lows thinned before the gain so
+  chords stay tight), and a 4x12 cabinet after it; DISTORTION, LEAD and METAL are high gain (METAL plays an octave down)
 - the strings are in tune from the top of the keyboard down to C1 (the low ones run at a lower rate: the part's memory
   holds 192 samples a string); 8 voices a track
 
