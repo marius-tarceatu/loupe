@@ -31,7 +31,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   of an overdub that changed something is its own step; the screen says which track it undid, or that nothing is left
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: drums (step 2), the VA synth (step 3) and the DX7 keys (step 4)
+- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4) and an organ
 - the screen: main view (the selected track as a piano roll: notes on pitch rows, a drum kit as a step grid, its knob
   moves as a curve; all 8 tracks under it as strips), sound pages (8 knobs in a row), loop, global and preset pages,
   pop-ups, count-in
@@ -195,11 +195,26 @@ TINE EP, SUITCASE, WURLY, SOFT EP, DX BALLAD, STAGE EP, BELL EP, FM CLAV, VIBES,
 - the mod wheel brings in more tremolo, pressure adds brightness; 8 voices a track
 - track 4 (KEYS) starts on TINE EP; PATCH, then knob 2 picks the engine for any track
 
+## Organ
+
+A tonewheel organ's sound, Loupe's own code, with 9 presets: JAZZ, GOSPEL, ROCK, FULL, BALLAD, SOUL, CHURCH, FLUTE,
+BRIGHT. PATCH, then knob 2: the engine after the DX7 keys.
+
+| Page | Knobs |
+| --- | --- |
+| DRAWBARS | 16', 5 1/3', 8', 4', 2 2/3', 2', 1 3/5', 1' (0-8 each, 3 dB a step; the 1' bar also draws 1 1/3') |
+| ORGAN | percussion (off, 2nd, 3rd), its level, its decay, key click, vibrato (off, V1-V3, C1-C3), rotary (off, slow, fast), drive, volume |
+
+- the percussion is struck by the first key down with none held: legato notes play on without it, as on the real thing
+- the top notes fold their highest bars down an octave, as the tonewheels run out
+- the rotary speaker: a horn and a drum, each spinning up and down at its own pace; the mod wheel up switches it to fast
+- no velocity (an organ's keys have none); 8 voices a track
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |

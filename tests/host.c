@@ -757,6 +757,44 @@ static int perc_lab(void)
     return 0;
 }
 
+/* an engine's presets to listen to (9 Dec): each plays two chords and a run, on track 5 with its reverb send, into
+   build/demo_<engine>.wav. tools: build/host --demo <engine number> */
+static int engine_demo(int eng)
+{
+    static const int8_t CH[2][4] = {{48, 55, 64, 71}, {53, 57, 60, 64}};
+    static const int8_t RUN[8] = {60, 62, 64, 67, 69, 72, 69, 67};
+    char path[64];
+    int pr, k;
+    loupe_init();
+    run_ms(50);
+    synth_set_engine(4, eng);
+    wav_frames = 0;
+    for (pr = 0; pr < synth_npresets(eng); pr++) {
+        int c;
+        synth_load_preset(4, pr);
+        run_ms(20);
+        for (c = 0; c < 2; c++) {
+            for (k = 0; k < 4; k++)
+                synth_note(4, CH[c][k], 96, 1);
+            run_ms(1100);
+            for (k = 0; k < 4; k++)
+                synth_note(4, CH[c][k], 0, 0);
+            run_ms(80);
+        }
+        for (k = 0; k < 8; k++) {
+            synth_note(4, RUN[k], 90 + (k & 1) * 15, 1);
+            run_ms(150);
+            synth_note(4, RUN[k], 0, 0);
+            run_ms(30);
+        }
+        run_ms(900);
+    }
+    snprintf(path, sizeof path, "build/demo_%s.wav", synth_engine_name(eng));
+    write_wav(path);
+    printf("%s: %d presets, %.1f s\n", path, synth_npresets(eng), (double)wav_frames / LP_SR);
+    return 0;
+}
+
 /* the PERC kit in a groove (5 Dec): four bars of son at 100 BPM (conga tumbao, bongo martillo, 3-2 son clave,
    cowbell, shaker, tambourine), into build/perc_groove.wav. tools: build/host --perc-groove */
 static int perc_groove(void)
@@ -908,6 +946,8 @@ int main(int argc, char **argv)
         return perc_stop();
     if (argc > 1 && !strcmp(argv[1], "--perc-groove"))
         return perc_groove();
+    if (argc > 2 && !strcmp(argv[1], "--demo"))
+        return engine_demo(atoi(argv[2]));
     if (system("mkdir -p build/shots") != 0)
         return 2;
     loupe_init();
@@ -4331,6 +4371,144 @@ int main(int argc, char **argv)
         APP.padmode = PM_LOOPS;
         for (T = 0; T < 4; T++)
             synth_set_engine(T, ENG_VA);
+    }
+    /* 14. the engines after the first four (9 Dec): the organ (every preset under full scale and about the keys'
+     * level, the drawbars' pitches, the percussion struck once by legato notes, the rotary in stereo, the voices end
+     * and the part sleeps, the engine knob) */
+    {
+        const int P = 4;
+        int pr, silent = 0, hot = 0;
+        double keys_rms, org_rms = 0;
+        long t1, i;
+        fx_dry(1);
+        synth_set_engine(P, ENG_KEYS);           /* the keys' TINE EP: the level to sit near */
+        t1 = frame_pos;
+        synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+        run_ms(600);
+        keys_rms = rms_in(t1, frame_pos, 0);
+        synth_all_off(P);
+        run_ms(1500);
+        synth_set_engine(P, ENG_ORGAN);
+        CHECK(synth_engine(P) == ENG_ORGAN && !strcmp(synth_engine_name(ENG_ORGAN), "ORGAN")
+              && synth_npages(P) == 2 && synth_page(P, 0)->p[2].id == OG_B8 && synth_page(P, 1)->p[7].id == XP_VOL,
+              "organ: an engine with its two pages");
+        for (pr = 0; pr < synth_npresets(ENG_ORGAN); pr++) {
+            int pk;
+            double r;
+            synth_load_preset(P, pr);
+            t1 = frame_pos;
+            synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+            run_ms(600);
+            synth_all_off(P);
+            pk = peak_in(t1, frame_pos);
+            r = rms_in(t1, frame_pos, 0);
+            org_rms += r / synth_npresets(ENG_ORGAN);
+            printf("   %-10s peak %5d rms %5.0f\n", synth_preset_name(ENG_ORGAN, pr), pk, r);
+            silent += pk < 2000;
+            hot += pk > 30000;
+            run_ms(100);
+        }
+        printf("   organ presets' rms %.0f, the keys' %.0f\n", org_rms, keys_rms);
+        CHECK(!silent && !hot, "organ: every preset sounds, none near full scale");
+        CHECK(org_rms > keys_rms * 0.6 && org_rms < keys_rms * 1.6, "organ: about the keys' level");
+        {   /* one bar at a time, dry: 16' an octave down, 8' the key, 4' an octave up, 2 2/3' a twelfth */
+            static const int BAR[4] = {OG_B16, OG_B8, OG_B4, OG_B2Q}, HZ[4] = {220, 440, 880, 1320};
+            int b, ok = 1;
+            synth_load_preset(P, 7);             /* FLUTE: no percussion */
+            synth_set_param(P, OG_VIB, 0);
+            synth_set_param(P, OG_ROT, 0);
+            synth_set_param(P, OG_DRIVE, 0);
+            synth_set_param(P, OG_CLICK, 0);
+            for (b = 0; b < 4; b++) {
+                int k;
+                long cross = 0;
+                for (k = 0; k < 8; k++)
+                    synth_set_param(P, k, k == BAR[b] ? 8 : 0);
+                synth_note(P, 69, 100, 1);
+                run_ms(100);
+                t1 = frame_pos;
+                run_ms(1000);
+                for (i = t1 + 1; i < frame_pos; i++)
+                    cross += wav[(i - 1) * 2] < 0 && wav[i * 2] >= 0;
+                synth_note(P, 69, 0, 0);
+                run_ms(100);
+                printf("   organ bar %d: %ld Hz\n", b, cross);
+                ok &= cross >= HZ[b] - 2 && cross <= HZ[b] + 2;
+            }
+            CHECK(ok, "organ: the drawbars at their pitches (16' 8' 4' 2 2/3')");
+            run_ms(300);
+            CHECK(synth_voices(P) == 0, "organ: released notes end");
+            run_ms(300);
+            CHECK(synth_peak(P) == 0, "organ: and the part goes quiet");
+        }
+        {   /* the percussion alone (no bars): struck by the first key, not by a legato one, again after letting go */
+            int k;
+            double a, b2, c;
+            for (k = 0; k < 8; k++)
+                synth_set_param(P, k, 0);
+            synth_set_param(P, OG_PERC, 2);
+            synth_set_param(P, OG_PLVL, 127);
+            synth_set_param(P, OG_PDEC, 40);
+            synth_note(P, 60, 100, 1);
+            t1 = frame_pos;
+            run_ms(60);
+            a = rms_in(t1, frame_pos, 0);
+            run_ms(300);
+            synth_note(P, 64, 100, 1);           /* legato: 60 still held */
+            t1 = frame_pos;
+            run_ms(60);
+            b2 = rms_in(t1, frame_pos, 0);
+            synth_note(P, 60, 0, 0);
+            synth_note(P, 64, 0, 0);
+            run_ms(200);
+            synth_note(P, 67, 100, 1);
+            t1 = frame_pos;
+            run_ms(60);
+            c = rms_in(t1, frame_pos, 0);
+            synth_note(P, 67, 0, 0);
+            printf("   organ percussion: %.0f, legato %.0f, again %.0f\n", a, b2, c);
+            CHECK(a > 300 && b2 < a * 0.5 && c > a * 0.7, "organ: the percussion strikes once for legato notes");
+            run_ms(400);
+        }
+        {   /* the rotary: the two sides differ; off, they are the same */
+            double dif[2];
+            int r;
+            synth_load_preset(P, 0);             /* JAZZ */
+            for (r = 0; r < 2; r++) {
+                double d = 0;
+                synth_set_param(P, OG_ROT, r ? 2 : 0);
+                synth_note(P, 60, 100, 1); synth_note(P, 67, 100, 1);
+                run_ms(400);
+                t1 = frame_pos;
+                run_ms(500);
+                for (i = t1; i < frame_pos; i++)
+                    d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+                dif[r] = d / (double)(frame_pos - t1);
+                synth_all_off(P);
+                run_ms(200);
+            }
+            printf("   organ L-R: rotary off %.1f, fast %.1f\n", dif[0], dif[1]);
+            CHECK(dif[0] < 1 && dif[1] > 300, "organ: the rotary speaker in stereo");
+        }
+        fx_dry(0);
+        loupe_pad(P, 100, 1); loupe_pad(P, 100, 0);   /* the engine knob: ORGAN between the keys and External */
+        synth_set_engine(P, ENG_KEYS);
+        btn(BTN_PATCH);
+        loupe_encoder(1, 1);
+        run_ms(20);
+        CHECK(synth_engine(P) == ENG_ORGAN && !strcmp(APP.toast, "ENGINE: ORGAN"), "organ: after the keys on the engine knob");
+        shot("40_organ_patch");
+        loupe_encoder(1, 1);
+        run_ms(20);
+        CHECK(synth_engine(P) == ENG_EXT, "organ: External after it");
+        loupe_encoder(1, -1);
+        run_ms(20);
+        btn(BTN_PATCH);
+        btn(BTN_PARA);
+        run_ms(20);
+        shot("41_organ_drawbars");
+        btn(BTN_PARA);
+        synth_set_engine(P, ENG_VA);
     }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;

@@ -2,7 +2,8 @@
 /* Loupe: the sound. Eight parts (one per track), each an engine with its voices, a level and a mute.
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
- * electric-piano bank, a filter, tremolo and chorus). EXT (External) plays no sound: the track's notes, knobs (as
+ * electric-piano bank, a filter, tremolo and chorus), ORGAN (organ.inc: drawbars, percussion, click, the scanner
+ * vibrato, a rotary speaker). EXT (External) plays no sound: the track's notes, knobs (as
  * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
  * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
  * stereo. */
@@ -10,7 +11,11 @@
 #define LOUPE_SYNTH_H
 #include "loupe.h"
 
-enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT, ENG_COUNT };
+enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT,  /* (sessions keep the number: new engines go after) */
+       ENG_ORGAN,                /* organ.inc: drawbars, percussion, click, scanner vibrato, rotary speaker (9 Dec) */
+       ENG_COUNT };
+#define ENG_X0 ENG_ORGAN         /* the engines from here on share one shape (synth.c: XENG) */
+#define XP_VOL 15                /* their VOLUME: the second page's last knob (= SP_VOL, KY_VOL) */
 
 /* a part's parameters (what the knobs edit and the looper records as EV_PARAM): ids 0..31 are the part's own,
  * what they mean is the engine's (below); 64.. are a drum sound's */
@@ -50,6 +55,18 @@ enum {
     KY_VELF, KY_KTRK,            /* velocity and the key to the cutoff */
     KY_DRIVE, KY_CHORUS, KY_VOL,
     KY_COUNT
+};
+
+/* the organ's: the drawbars (0..8: 16' 5 1/3' 8' 4' 2 2/3' 2' 1 3/5' 1', the last with 1 1/3'), then the ORGAN page */
+enum {
+    OG_B16, OG_B5, OG_B8, OG_B4, OG_B2Q, OG_B2, OG_B1T, OG_B1,
+    OG_PERC,                     /* OFF, 2ND, 3RD: a decaying 4' or 2 2/3', struck with the first key down */
+    OG_PLVL, OG_PDEC,            /* its level and decay */
+    OG_CLICK,                    /* the key contacts' click */
+    OG_VIB,                      /* OFF, V1-V3 (vibrato), C1-C3 (chorus): the scanner */
+    OG_ROT,                      /* OFF, SLOW, FAST: the rotary speaker (the mod wheel up: fast) */
+    OG_DRIVE, OG_VOL,
+    OG_COUNT
 };
 
 typedef struct {

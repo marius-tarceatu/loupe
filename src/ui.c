@@ -1444,7 +1444,7 @@ static void pct10_text(char *b, uint32_t v)       /* 123 -> "12.3%" */
 
 static void cpu_page(void)
 {
-    static const char *const ENG_SHORT[4] = {"VA", "KIT", "DX", "EXT"};
+    static const char *const ENG_SHORT[ENG_COUNT] = {"VA", "KIT", "DX", "EXT", "ORG"};
     static const char *const LBL[6] = {"LOOPER", "MIX", "DELAY", "REVERB", "MASTER", "WAIT"};
     const synth_prof_t *pr = &APP.prof;
     uint32_t d = pr->blocks * SYNTH_PROF_BLOCK_TICKS / 1000u, v[6], sum = 0;
@@ -1471,11 +1471,11 @@ static void cpu_page(void)
         fmt_int(b, p + 1);
         gfx_text(6, y, &FONT_S, b, C_DIM);
         gfx_text(20, y, &FONT_S, TRACK_NAME[p], C_INK);
-        gfx_text(84, y, &FONT_S, ENG_SHORT[e & 3], C_SOFT);
+        gfx_text(84, y, &FONT_S, ENG_SHORT[e % ENG_COUNT], C_SOFT);
         b[0] = 0;
         pct10_text(b, c);
         gfx_text_r(150, y, &FONT_S, b, c >= 150 ? C_ACC : C_INK);
-        if (e == ENG_VA || e == ENG_KEYS) {
+        if (e == ENG_VA || e == ENG_KEYS || e >= ENG_X0) {
             fmt_int(b, (int)(vx / 10));
             n[0] = '.', n[1] = (char)('0' + vx % 10), n[2] = 'v', n[3] = 0;
             scat(b, n);

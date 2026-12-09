@@ -1625,9 +1625,13 @@ void loupe_encoder(int k, int delta)
         if (k == 0) {
             patch_step(t, delta, 0);
         } else if (k == 1) {
-            static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL"};
-            int e = lp_clamp(synth_engine(t) + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1);
+            static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL", "ORGAN"};
+            static const uint8_t order[ENG_COUNT] = {ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_ORGAN, ENG_EXT};  /* (EXT last) */
+            int at = 0, e;
             char b[24] = "ENGINE: ";
+            while (at < ENG_COUNT - 1 && order[at] != synth_engine(t))
+                at++;
+            e = order[lp_clamp(at + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1)];
             if (e != synth_engine(t)) {
                 push(OP_ENGINE, t, e, 0);
                 cat(b, full[e], sizeof b);

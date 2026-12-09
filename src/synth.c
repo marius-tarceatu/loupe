@@ -115,18 +115,66 @@ static uint32_t hz_inc(int32_t hz) { return (uint32_t)hz * 97391u; }   /* 2^32 /
 #endif
 #include "keys.inc"
 
+/* ------------------------------------------- the engines after the first four (9 Dec) --- */
+/* each its own .inc: the part's state in eng_mem, two pages of eight knobs whose ids are their order (as the VA's;
+ * XP_VOL the last), presets of the sixteen, and the same few functions (XENG below). Their render runs from flash (the
+ * RAM for the render is full): render_part reaches it, and their voice count, through pointers, and it calls only
+ * inline helpers (tools/build_fw.py hot_sections) */
+#define XP_COUNT 16
+typedef struct {
+    const char *name;
+    uint8_t knob[XP_COUNT];
+} xpreset_t;
+typedef char xp_vol_is_sp_vol[XP_VOL == SP_VOL && XP_VOL == KY_VOL ? 1 : -1];   /* (render_part's fader, app.c's) */
+
+static inline __attribute__((always_inline)) uint32_t xe_pinc(int32_t p16)   /* pitch_inc(), inlined */
+{
+    uint32_t i = (uint32_t)clamp(p16, 0, 2047) + 64u, o = (i * 21846u) >> 22;
+    return PITCH_OCT[i - o * 192u] >> (10u - o);
+}
+static inline __attribute__((always_inline)) int32_t xe_halfk(int32_t ms)    /* half_life_k(blocks_of_ms()), inlined */
+{
+    int32_t b = ms * (LP_SR / 100) / (LP_BLOCK * 10);
+    return b <= 1 ? 32768 : 65536 - 45426 / b;
+}
+#include "organ.inc"
+
 /* a part plays one engine at a time: the VA's and the keys' state share its memory */
 static union {
     va_part_t va;
     keys_part_t keys;
+    organ_part_t organ;
 } eng_mem[NPART] LP_BIG;
+typedef char eng_mem_no_bigger[sizeof(organ_part_t) <= sizeof(keys_part_t) ? 1 : -1];   /* (no RAM added) */
 static inline __attribute__((always_inline)) va_part_t *va_of(int p) { return &eng_mem[p].va; }
 static inline __attribute__((always_inline)) keys_part_t *keys_of(int p) { return &eng_mem[p].keys; }
+static inline __attribute__((always_inline)) organ_part_t *organ_of(int p) { return &eng_mem[p].organ; }
+
+typedef struct {
+    const char *name;            /* the header's ("ORGAN") */
+    const ppage_t *pages;        /* two */
+    const xpreset_t *presets;
+    uint8_t npre;
+    uint8_t cost;                /* a voice's cost to start from, tenths of a percent of a block (cost_seed) */
+    void (*reset)(int p);
+    void (*note)(int p, int note, int vel, int on);
+    void (*all_off)(int p);
+    int (*voices)(int p);
+} xeng_t;
+static const xeng_t XENG[ENG_COUNT - ENG_X0] = {
+    {"ORGAN", PAGES_ORGAN, ORGAN_PRESETS, ORGAN_NPRESET, 15, organ_reset, organ_note, organ_all_off, organ_voices},
+};
+#define XE(e) (&XENG[(e) - ENG_X0])
+/* (the render's way in: the pointers' targets stay in flash) */
+static void (*volatile const XRENDER[ENG_COUNT - ENG_X0])(int, int32_t *, int32_t *) = {organ_render};
+static int (*volatile const XVOICES[ENG_COUNT - ENG_X0])(int) = {organ_voices};
 
 static void eng_reset(int p)
 {
     lp_memset(&eng_mem[p], 0, sizeof eng_mem[p]);
-    if (part[p].eng == ENG_KEYS)
+    if (part[p].eng >= ENG_X0)
+        XE(part[p].eng)->reset(p);
+    else if (part[p].eng == ENG_KEYS)
         keys_reset(p);
     else
         va_reset(p);
@@ -225,10 +273,14 @@ static void ext_off(int p)
 
 int synth_npresets(int eng)
 {
+    if (eng >= ENG_X0 && eng < ENG_COUNT)
+        return XE(eng)->npre;
     return eng == ENG_VA ? VA_NPRESET : eng == ENG_KEYS ? KEYS_NPRESET : eng == ENG_EXT ? 16 : KIT_COUNT;
 }
 const char *synth_engine_name(int eng)
 {
+    if (eng >= ENG_X0 && eng < ENG_COUNT)
+        return XE(eng)->name;
     return eng == ENG_VA ? "VA" : eng == ENG_KEYS ? "KEYS" : eng == ENG_EXT ? "EXT" : "DRUMS";
 }
 const char *synth_preset_name(int eng, int pr)
@@ -239,6 +291,8 @@ const char *synth_preset_name(int eng, int pr)
         return KEYS_PRESETS[lp_clamp(pr, 0, KEYS_NPRESET - 1)].name;
     if (eng == ENG_EXT)
         return N_EXT_CH[pr & 15];
+    if (eng >= ENG_X0 && eng < ENG_COUNT)
+        return XE(eng)->presets[lp_clamp(pr, 0, XE(eng)->npre - 1)].name;
     return N_DRUMKIT[lp_clamp(pr, 0, KIT_COUNT - 1)];
 }
 int synth_engine(int p) { return part[p].eng; }
@@ -284,6 +338,8 @@ int synth_kit_hand(int p) { return part[p].eng == ENG_DRUMS && trk[p].p[SP_E0] =
 
 int synth_voices(int p)
 {
+    if (part[p].eng >= ENG_X0)
+        return XE(part[p].eng)->voices(p);
     return part[p].eng == ENG_VA ? va_voices(p) : part[p].eng == ENG_KEYS ? keys_voices(p)
          : part[p].eng == ENG_DRUMS ? drum_voices(p) : 0;
 }
@@ -328,6 +384,8 @@ const ppage_t *synth_page(int p, int n)
         return &PAGES_KEYS[lp_clamp(n, 0, 1)];
     if (part[p].eng == ENG_EXT)
         return ext_page(p, n);
+    if (part[p].eng >= ENG_X0)
+        return &XE(part[p].eng)->pages[lp_clamp(n, 0, 1)];
     return n ? &PAGE_KIT : drum_sound_page(p);
 }
 
@@ -343,6 +401,8 @@ void synth_all_off(int p)
         keys_all_off(p);
     else if (part[p].eng == ENG_EXT)
         ext_off(p);
+    else if (part[p].eng >= ENG_X0)
+        XE(part[p].eng)->all_off(p);
 }
 
 void synth_set_engine(int p, int eng)
@@ -384,6 +444,11 @@ void synth_load_preset(int p, int pr)
     } else if (pt->eng == ENG_KEYS) {
         keys_load_preset(p, pr);
         t->p[KY_VOL] = (int16_t)(t->p[KY_VOL] / 2);
+    } else if (pt->eng >= ENG_X0) {                  /* (their presets: the knobs as they sound) */
+        int k;
+        XE(pt->eng)->all_off(p);
+        for (k = 0; k < XP_COUNT; k++)
+            t->p[k] = XE(pt->eng)->presets[pr].knob[k];
     } else if (pt->eng == ENG_EXT) {                 /* another channel: what sounds on the old one stops */
         static const uint8_t def[8] = {64, 64, 64, 64, 64, 0, 0, 64};
         int k;
@@ -442,11 +507,12 @@ void synth_set_param(int p, int id, int v)
         }
         return;
     }
-    if (part[p].eng == ENG_VA || part[p].eng == ENG_KEYS) {   /* their ids are their pages' order */
+    if (part[p].eng == ENG_VA || part[p].eng == ENG_KEYS || part[p].eng >= ENG_X0) {   /* ids: their pages' order */
         const pdesc_t *d;
-        if (part[p].eng == ENG_KEYS && id >= KY_COUNT)
+        if ((part[p].eng == ENG_KEYS && id >= KY_COUNT) || (part[p].eng >= ENG_X0 && id >= XP_COUNT))
             return;
-        d = part[p].eng == ENG_VA ? &PAGES_VA[id >> 3].p[id & 7] : &PAGES_KEYS[id >> 3].p[id & 7];
+        d = part[p].eng == ENG_VA ? &PAGES_VA[id >> 3].p[id & 7] : part[p].eng == ENG_KEYS
+          ? &PAGES_KEYS[id >> 3].p[id & 7] : &XE(part[p].eng)->pages[id >> 3].p[id & 7];
         trk[p].p[id] = (int16_t)lp_clamp(v, d->min, d->max);
         return;
     }
@@ -527,7 +593,9 @@ void synth_note(int p, int note, int vel, int on)
             drum_hit(p, ((note - 36) % NSLOT + NSLOT) % NSLOT, vel);
         return;
     }
-    if (part[p].eng == ENG_KEYS)
+    if (part[p].eng >= ENG_X0)
+        XE(part[p].eng)->note(p, note, vel, on);
+    else if (part[p].eng == ENG_KEYS)
         keys_note(p, note, vel, on);
     else
         va_note(p, note, vel, on);
@@ -570,6 +638,8 @@ static int part_has_voice(int p)
                 return 1;
     } else if (part[p].eng == ENG_KEYS) {
         return keys_voices(p) != 0;
+    } else if (part[p].eng >= ENG_X0) {
+        return XVOICES[part[p].eng - ENG_X0](p) != 0;
     } else {
         const dpart_t *d = &dpart[p];
         for (k = 0; k < NSLOT; k++)
@@ -594,7 +664,8 @@ static void cost_seed(int p)
     if (cost_eng[p] == e + 1)
         return;
     cost_eng[p] = (uint8_t)(e + 1);
-    cost_voice[p] = e == ENG_VA ? COST_TICKS(27) : e == ENG_KEYS ? COST_TICKS(42) : COST_TICKS(37);
+    cost_voice[p] = e == ENG_VA ? COST_TICKS(27) : e == ENG_KEYS ? COST_TICKS(42)
+                  : e >= ENG_X0 ? COST_TICKS(XENG[e - ENG_X0].cost) : COST_TICKS(37);
     cost_mix[p] = COST_TICKS(10);
 }
 
@@ -642,6 +713,10 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
             nv += kp->live[i];
         prof.vox[p] += nv;
         keys_render(p, bl, br);
+    } else if (pt->eng >= ENG_X0) {
+        nv = XVOICES[pt->eng - ENG_X0](p);
+        prof.vox[p] += nv;
+        XRENDER[pt->eng - ENG_X0](p, bl, br);
     } else {
         lp_memset(rv, 0, sizeof rv);
         dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
@@ -773,6 +848,8 @@ static uint32_t split_parts(void)
             const keys_part_t *kp = keys_of(p);
             for (k = 0; k < NVOICE; k++)
                 n += kp->live[k];
+        } else if (pt->eng >= ENG_X0) {
+            n = XVOICES[pt->eng - ENG_X0](p);
         } else if (pt->eng == ENG_DRUMS && (pt->quiet < PART_REST || part_has_voice(p)))
             n = 1;
         cost_seed(p);
