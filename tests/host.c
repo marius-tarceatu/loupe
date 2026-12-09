@@ -4743,6 +4743,103 @@ int main(int argc, char **argv)
         fx_dry(0);
         synth_set_engine(P, ENG_VA);
     }
+    /* the string machine: every preset under full scale, about the keys' level; in tune; the ensemble in stereo; the
+     * phaser moves the sound; the notes swell and fade; the part sleeps */
+    {
+        const int P = 4;
+        int pr, silent = 0, hot = 0;
+        long t1;
+        double keys_rms, sm_rms = 0;
+        fx_dry(1);
+        synth_set_engine(P, ENG_KEYS);
+        t1 = frame_pos;
+        synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+        run_ms(600);
+        keys_rms = rms_in(t1, frame_pos, 0);
+        synth_all_off(P);
+        run_ms(1500);
+        synth_set_engine(P, ENG_STRINGS);
+        CHECK(synth_engine(P) == ENG_STRINGS && synth_npages(P) == 2 && synth_page(P, 1)->p[7].id == XP_VOL,
+              "string machine: an engine with its two pages");
+        for (pr = 0; pr < synth_npresets(ENG_STRINGS); pr++) {
+            int pk;
+            double r;
+            synth_load_preset(P, pr);
+            synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+            run_ms(600);                         /* (past the slow ones' swell) */
+            t1 = frame_pos;
+            run_ms(600);
+            synth_note(P, 48, 0, 0); synth_note(P, 55, 0, 0); synth_note(P, 64, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            r = rms_in(t1, frame_pos, 0);
+            sm_rms += r / synth_npresets(ENG_STRINGS);
+            printf("   %-12s peak %5d rms %5.0f\n", synth_preset_name(ENG_STRINGS, pr), pk, r);
+            silent += pk < 2000;
+            hot += pk > 30000;
+            synth_all_off(P);
+            run_ms(200);
+        }
+        printf("   string machine presets' rms %.0f, the keys' %.0f\n", sm_rms, keys_rms);
+        CHECK(!silent && !hot, "string machine: every preset sounds, none near full scale");
+        CHECK(sm_rms > keys_rms * 0.6 && sm_rms < keys_rms * 1.8, "string machine: about the keys' level");
+        run_ms(5000);
+        {   /* dry (no ensemble, phaser, detune; only the 8'): A4 at 440 Hz, the sides alike */
+            double hz, d = 0;
+            long i;
+            synth_load_preset(P, 0);
+            synth_set_param(P, SM_ENS, 0);
+            synth_set_param(P, SM_DETUNE, 0);
+            synth_set_param(P, SM_VIOLIN, 0);
+            synth_set_param(P, SM_BRIGHT, 30);
+            synth_note(P, 69, 100, 1);
+            run_ms(300);
+            t1 = frame_pos;
+            run_ms(300);
+            hz = pitch_ac(t1, 8820, 440);
+            for (i = t1; i < frame_pos; i++)
+                d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+            synth_note(P, 69, 0, 0);
+            printf("   string machine A4: %.1f Hz, L-R %.1f\n", hz, d / (frame_pos - t1));
+            CHECK(fabs(hz - 440) < 2.6 && d / (frame_pos - t1) < 1, "string machine: in tune, dry in the middle");
+            synth_set_param(P, SM_ENS, 127);
+            synth_note(P, 69, 100, 1);
+            run_ms(300);
+            t1 = frame_pos;
+            run_ms(300);
+            d = 0;
+            for (i = t1; i < frame_pos; i++)
+                d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+            synth_note(P, 69, 0, 0);
+            printf("   string machine ensemble: L-R %.1f\n", d / (frame_pos - t1));
+            CHECK(d / (frame_pos - t1) > 100, "string machine: the ensemble in stereo");
+        }
+        {   /* the swell: SLOW STRINGS a tenth of the way in after 50 ms, then full; the fade after the key */
+            double a, b, c;
+            run_ms(1000);                        /* (the last note's fade done) */
+            synth_load_preset(P, 5);
+            synth_note(P, 60, 100, 1);
+            t1 = frame_pos;
+            run_ms(50);
+            a = rms_in(t1, frame_pos, 0);
+            run_ms(2000);
+            t1 = frame_pos;
+            run_ms(200);
+            b = rms_in(t1, frame_pos, 0);
+            synth_note(P, 60, 0, 0);
+            run_ms(2000);
+            t1 = frame_pos;
+            run_ms(200);
+            c = rms_in(t1, frame_pos, 0);
+            printf("   string machine swell: %.0f, then %.0f, faded %.0f\n", a, b, c);
+            CHECK(a < b * 0.25 && c < b * 0.3, "string machine: the notes swell and fade");
+            run_ms(6000);
+            CHECK(synth_voices(P) == 0, "string machine: faded notes end");
+            run_ms(400);
+            CHECK(synth_peak(P) == 0, "string machine: and the part goes quiet");
+        }
+        fx_dry(0);
+        synth_set_engine(P, ENG_VA);
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

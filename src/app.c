@@ -1626,9 +1626,9 @@ void loupe_encoder(int k, int delta)
             patch_step(t, delta, 0);
         } else if (k == 1) {
             static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL", "ORGAN",
-                                                        "MALLETS", "PLUCKED"};
+                                                        "MALLETS", "PLUCKED", "STRING MACHINE"};
             static const uint8_t order[ENG_COUNT] = {ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_ORGAN,
-                                                     ENG_MALLET, ENG_PLUCK, ENG_EXT};   /* (EXT last) */
+                                                     ENG_MALLET, ENG_PLUCK, ENG_STRINGS, ENG_EXT};   /* (EXT last) */
             int at = 0, e;
             char b[24] = "ENGINE: ";
             while (at < ENG_COUNT - 1 && order[at] != synth_engine(t))

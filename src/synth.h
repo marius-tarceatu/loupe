@@ -3,8 +3,8 @@
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
  * electric-piano bank, a filter, tremolo and chorus), ORGAN (organ.inc: drawbars, percussion, click, the scanner
- * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells), PLUCK (pluck.inc: plucked strings). EXT
- * (External) plays no sound: the track's notes, knobs (as
+ * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells), PLUCK (pluck.inc: plucked strings), STRINGS
+ * (strings.inc: a string machine). EXT (External) plays no sound: the track's notes, knobs (as
  * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
  * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
  * stereo. */
@@ -16,6 +16,7 @@ enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT,  /* (sessions keep the number: new 
        ENG_ORGAN,                /* organ.inc: drawbars, percussion, click, scanner vibrato, rotary speaker (9 Dec) */
        ENG_MALLET,               /* mallet.inc: struck bars, tines and bells: modes at a model's ratios (9 Dec) */
        ENG_PLUCK,                /* pluck.inc: plucked strings, on the Karplus-Strong idea (9 Dec) */
+       ENG_STRINGS,              /* strings.inc: a 1970s string machine: registers, ensemble, phaser (9 Dec) */
        ENG_COUNT };
 #define ENG_X0 ENG_ORGAN         /* the engines from here on share one shape (synth.c: XENG) */
 #define XP_VOL 15                /* their VOLUME: the second page's last knob (= SP_VOL, KY_VOL) */
@@ -89,6 +90,17 @@ enum {
     PL_SPREAD, PL_DRIVE, PL_TONE, PL_DETUNE, PL_KTRK, PL_PICK,
     PL_TUNE, PL_VOL,             /* TUNE: 0..48, 24 = as played */
     PL_COUNT
+};
+/* the string machine's: STRINGS page, MORE page */
+enum {
+    SM_VIOLIN, SM_VIOLA, SM_CELLO,   /* the registers' levels: 4', 8', 16' */
+    SM_BRIGHT, SM_ATK, SM_REL,   /* a low-pass; each note's swell and fade */
+    SM_ENS, SM_VEL,              /* the ensemble's amount; velocity */
+    SM_ERATE,                    /* its speed (+-) */
+    SM_PHASE, SM_PRATE, SM_PFDBK,    /* the phaser */
+    SM_DETUNE, SM_WIDTH,
+    SM_TUNE, SM_VOL,             /* TUNE: 0..48, 24 = as played */
+    SM_COUNT
 };
 
 typedef struct {
