@@ -3,7 +3,8 @@
  * Engines: VA (va.inc: Loupe's two-oscillator synth on Felucca-Engines' DSP), DRUMS (drums.inc: Felucca's drum
  * voices in Loupe's 16-sound kits) and KEYS (keys.inc: 6-operator FM, msfa as Felucca ported it, with Loupe's
  * electric-piano bank, a filter, tremolo and chorus), ORGAN (organ.inc: drawbars, percussion, click, the scanner
- * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells). EXT (External) plays no sound: the track's notes, knobs (as
+ * vibrato, a rotary speaker), MALLET (mallet.inc: struck bars, tines and bells), PLUCK (pluck.inc: plucked strings). EXT
+ * (External) plays no sound: the track's notes, knobs (as
  * CCs), bend, pressure and fader (CC 7) go out as MIDI on its channel (its "preset"). Every sounding part sends into
  * a tempo delay and a hall reverb, then the master (fx.inc). Audio context, except the parameter tables. The mix is
  * stereo. */
@@ -14,6 +15,7 @@
 enum { ENG_VA, ENG_DRUMS, ENG_KEYS, ENG_EXT,  /* (sessions keep the number: new engines go after) */
        ENG_ORGAN,                /* organ.inc: drawbars, percussion, click, scanner vibrato, rotary speaker (9 Dec) */
        ENG_MALLET,               /* mallet.inc: struck bars, tines and bells: modes at a model's ratios (9 Dec) */
+       ENG_PLUCK,                /* pluck.inc: plucked strings, on the Karplus-Strong idea (9 Dec) */
        ENG_COUNT };
 #define ENG_X0 ENG_ORGAN         /* the engines from here on share one shape (synth.c: XENG) */
 #define XP_VOL 15                /* their VOLUME: the second page's last knob (= SP_VOL, KY_VOL) */
@@ -78,6 +80,15 @@ enum {
     ML_SPREAD, ML_WARBLE, ML_STRETCH, ML_KTRK,   /* notes across the stereo; a beat; the ratios (+-); high notes shorter */
     ML_TUNE, ML_VOL,             /* TUNE: 0..48, 24 = as played */
     ML_COUNT
+};
+/* the plucked strings': STRING page, MORE page */
+enum {
+    PL_BRIGHT, PL_POS,           /* the pluck: its brightness; where (0 the bridge .. 127 the middle) */
+    PL_DECAY, PL_DAMP, PL_REL,   /* how long it rings (+-); how fast its highs fade; letting go (0 rings on) */
+    PL_BODY, PL_BUZZ, PL_VEL,    /* a guitar's body; a sitar's bridge; velocity */
+    PL_SPREAD, PL_DRIVE, PL_TONE, PL_DETUNE, PL_KTRK, PL_PICK,
+    PL_TUNE, PL_VOL,             /* TUNE: 0..48, 24 = as played */
+    PL_COUNT
 };
 
 typedef struct {

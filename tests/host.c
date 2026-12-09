@@ -228,6 +228,33 @@ static double rms_in(long from, long to, int ch)
         e += (double)wav[i * 2 + ch] * wav[i * 2 + ch];
     return to > from ? sqrt(e / (double)(to - from)) : 0;
 }
+/* the pitch of channel 0 over [from, from + n), near expect Hz: the autocorrelation's peak between 0.8 and 1.25 of
+ * its period, between samples by a parabola */
+static double pitch_ac(long from, long n, double expect)
+{
+    long lo = (long)(LP_SR / expect / 1.25), hi = (long)(LP_SR / expect / 0.8) + 1, lag, best = lo, i;
+    double c[3] = {0, 0, 0}, top = -1e300;
+    for (lag = lo; lag <= hi; lag++) {
+        double s = 0;
+        for (i = from; i < from + n; i++)
+            s += (double)wav[i * 2] * wav[(i + lag) * 2];
+        if (s > top) {
+            top = s;
+            best = lag;
+        }
+    }
+    for (i = -1; i <= 1; i++) {
+        double s = 0;
+        long k;
+        for (k = from; k < from + n; k++)
+            s += (double)wav[k * 2] * wav[(k + best + i) * 2];
+        c[i + 1] = s;
+    }
+    {
+        double den = c[0] - 2 * c[1] + c[2], off = den != 0 ? 0.5 * (c[0] - c[2]) / den : 0;
+        return LP_SR / ((double)best + off);
+    }
+}
 /* the frame of the loudest sample of channel 0 in [from, to) */
 static long loudest_at(long from, long to)
 {
@@ -2761,8 +2788,8 @@ int main(int argc, char **argv)
         /* note repeat: track 8 as drums; a kick held for a beat: hit at once, then every 1/16 */
         loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
         btn(BTN_PATCH);                          /* the engine: knob 2 on the PATCH page (SHIFT + PATCH: SAVE AS) */
-        for (k = 0; k < 4 && synth_engine(7) != ENG_DRUMS; k++) {
-            turn(1, synth_engine(7) > ENG_DRUMS ? -1 : 1, 1);
+        for (k = 0; k < 10 && synth_engine(7) != ENG_DRUMS; k++) {   /* (the knob's order: VA DRUMS ... EXT) */
+            turn(1, synth_engine(7) == ENG_VA ? 1 : -1, 1);
             run_ms(20);
         }
         btn(BTN_PATCH);
@@ -4630,6 +4657,88 @@ int main(int argc, char **argv)
             synth_note(P, 72, 0, 0);
             run_ms(300);
             CHECK(synth_peak(P) == 0, "mallets: and the part goes quiet");
+        }
+        fx_dry(0);
+        synth_set_engine(P, ENG_VA);
+    }
+    /* the plucked strings: every preset under full scale; in tune from a high note to a low one (the string at a lower
+     * rate); letting go damps; the body; a held note rings out alone and the part sleeps */
+    {
+        const int P = 4;
+        int pr, silent = 0, hot = 0;
+        long t1, i;
+        fx_dry(1);
+        synth_set_engine(P, ENG_PLUCK);
+        CHECK(synth_engine(P) == ENG_PLUCK && synth_npages(P) == 2 && synth_page(P, 1)->p[7].id == XP_VOL,
+              "strings: an engine with its two pages");
+        for (pr = 0; pr < synth_npresets(ENG_PLUCK); pr++) {
+            int pk;
+            synth_load_preset(P, pr);
+            t1 = frame_pos;
+            synth_note(P, 48, 100, 1); synth_note(P, 55, 100, 1); synth_note(P, 64, 100, 1);
+            run_ms(300);
+            synth_note(P, 48, 0, 0); synth_note(P, 55, 0, 0); synth_note(P, 64, 0, 0);
+            pk = peak_in(t1, frame_pos);
+            printf("   %-12s peak %5d\n", synth_preset_name(ENG_PLUCK, pr), pk);
+            silent += pk < 2000;
+            hot += pk > 30000;
+            synth_all_off(P);
+            run_ms(300);
+        }
+        CHECK(!silent && !hot, "strings: every preset sounds, none near full scale");
+        {   /* in tune: A6, A4, A2 and A1 (rates /1, /1, /3, /6), by their zero crossings over a second */
+            static const int NOTE[4] = {93, 69, 45, 33};
+            static const double HZ[4] = {1760, 440, 110, 55};
+            int n, ok = 1;
+            synth_load_preset(P, 6);             /* HARP: long, rings on */
+            synth_set_param(P, PL_BODY, 0);
+            synth_set_param(P, PL_SPREAD, 0);
+            synth_set_param(P, PL_PICK, 0);
+            synth_set_param(P, PL_DECAY, 127);
+            synth_set_param(P, PL_BRIGHT, 30);   /* (dark: the fundamental leads) */
+            synth_set_param(P, PL_DAMP, 127);
+            for (n = 0; n < 4; n++) {
+                double hz;
+                synth_note(P, NOTE[n], 100, 1);
+                run_ms(n ? 150 : 30);
+                t1 = frame_pos;
+                run_ms(500);
+                hz = pitch_ac(t1, n ? 8820 : 2205, HZ[n]);
+                synth_note(P, NOTE[n], 0, 0);
+                synth_all_off(P);
+                run_ms(300);
+                printf("   strings note %d: %.1f Hz (%.0f)\n", NOTE[n], hz, HZ[n]);
+                ok &= fabs(hz - HZ[n]) <= HZ[n] * 0.006;   /* (10 cents) */
+            }
+            CHECK(ok, "strings: in tune from A6 down to A1");
+        }
+        {   /* letting go: REL 0 rings on, REL 127 stops it */
+            double ring[2];
+            int r;
+            for (r = 0; r < 2; r++) {
+                synth_load_preset(P, 0);
+                synth_set_param(P, PL_REL, r ? 127 : 0);
+                synth_note(P, 57, 100, 1);
+                run_ms(100);
+                synth_note(P, 57, 0, 0);
+                run_ms(400);
+                t1 = frame_pos;
+                run_ms(100);
+                ring[r] = rms_in(t1, frame_pos, 0);
+                synth_all_off(P);
+                run_ms(300);
+            }
+            printf("   strings 400 ms after the key: ringing %.0f, damped %.0f\n", ring[0], ring[1]);
+            CHECK(ring[0] > 100 && ring[1] < ring[0] * 0.05, "strings: REL 0 rings on, 127 stops the string");
+        }
+        {   /* a held note rings out by itself; the part goes quiet */
+            synth_load_preset(P, 12);            /* MUTED */
+            synth_note(P, 52, 100, 1);
+            run_ms(2500);
+            CHECK(synth_voices(P) == 0, "strings: a held note rings out");
+            synth_note(P, 52, 0, 0);
+            run_ms(400);
+            CHECK(synth_peak(P) == 0, "strings: and the part goes quiet");
         }
         fx_dry(0);
         synth_set_engine(P, ENG_VA);

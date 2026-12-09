@@ -31,7 +31,7 @@ The emulator runs the same C code that will run on the keyboard, compiled to Web
   of an overdub that changed something is its own step; the screen says which track it undid, or that nothing is left
 - per-track quantize (grid, strength), applied without losing the played timing
 - everything played is recorded: notes, velocity, knob moves, pitch bend, mod wheel, pressure
-- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4), an organ and mallets
+- sounds: drums (step 2), the VA synth (step 3), the DX7 keys (step 4), an organ, mallets and plucked strings
 - the screen: main view (the selected track as a piano roll: notes on pitch rows, a drum kit as a step grid, its knob
   moves as a curve; all 8 tracks under it as strips), sound pages (8 knobs in a row), loop, global and preset pages,
   pop-ups, count-in
@@ -228,11 +228,29 @@ MUSIC BOX.
 - the motor is a vibraphone's tremolo; spread places the notes across the stereo field, low to the left
 - 8 voices a track
 
+## Plucked strings
+
+Loupe's own code on the Karplus-Strong idea: a delay line as long as the note's period, fed back through a gentle
+low-pass, rings as a string does when a burst of noise is put in it. 13 presets: NYLON GUITAR, STEEL GUITAR, ELECTRIC,
+CRUNCH, FINGER BASS, PICK BASS, HARP, KOTO, SITAR, BANJO, HARPSICHORD, PIZZICATO, MUTED.
+
+| Page | Knobs |
+| --- | --- |
+| STRING | brightness, pluck position, decay, damping, release damp, body, buzz, velocity |
+| MORE | stereo spread, drive, tone, detune, key track, pick noise, tune, volume |
+
+- brightness is the pluck (a thumb to a pick; velocity adds to it); position is where: near the bridge (thin) to the
+  middle (round)
+- damping is how fast the highs fade while it rings; release damp is what letting go does (0 rings on, as a harp)
+- body adds a guitar body's two resonances; buzz a sitar's bridge; drive an amplifier and its cabinet
+- the strings are in tune from the top of the keyboard down to C1 (the low ones run at a lower rate: the part's memory
+  holds 192 samples a string); 8 voices a track
+
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `mallet.inc` the mallets, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
+| `src/` | the portable core: `looper.c` (the looper), `synth.c` (the sound: `va.inc` the synth, `drums.inc` the drums, `hand.inc` the PERC kit's hand percussion, `keys.inc` the DX7 keys, `organ.inc` the organ, `mallet.inc` the mallets, `pluck.inc` the plucked strings, `fx.inc` the effects), `arp.c` (arpeggiator and note repeat), `session.c` (sessions and settings), `remote.c` (the Library's link over USB), `mirror.c` (the screen for the Screen page), `app.c` (controls), `ui.c` + `gfx.c` (screen) |
 | `web/` | the browser emulator (WebAssembly wrapper, AudioWorklet, the panel) |
 | `tests/host.c` | scripted tests of the core with screenshots and audio (`tools/test.sh`) |
 | `third_party/` | Felucca-Engines (MIT: the DSP the synth is built on), Felucca's drum voices (GPL-3.0), msfa as Felucca ported it (Apache-2.0: the keys' FM), Barlow Condensed (OFL) |
