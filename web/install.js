@@ -198,6 +198,11 @@ function showDevice(id) {
   say('Ready.', 'muted');
 }
 
+// the counter (goatcounter.com, no cookies): what was installed, how often it finished. Nothing if it didn't load
+function count(name, title) {
+  try { window.goatcounter?.count?.({ path: name, title: title || name, event: true }); } catch (e) { /* (only a count) */ }
+}
+
 // ----------------------------------------------------------------- install ---
 async function install() {
   if (writing) return;
@@ -218,11 +223,14 @@ async function install() {
     say('Loading the package…');
     const image = await imageFor(entry);
     const step = stepper();
+    const kind = IS_OTA(dev.id) ? 'finish' : dev.id.version >= 800 && dev.id.version < 900 ? 'update' : 'install';
+    count(`loupe-${kind}-start`, `${kind} started (${modelName(dev.id)})`);
     if (IS_OTA(dev.id)) {
-      if (!(await up.resume(image, step, entry.product))) { say(MSG.unfinished, 'err'); return; }
+      if (!(await up.resume(image, step, entry.product))) { say(MSG.unfinished, 'err'); count(`loupe-${kind}-unfinished`); return; }
     } else {
       await up.install(image, entry.product, step);
     }
+    count(`loupe-${kind}-done`, `${kind} done (${modelName(dev.id)})`);
     say('Done: Loupe is installed. The keyboard shows its start screen, then its main screen.', 'ok');
     const back = await up.find((id) => !IS_OTA(id));
     if (back) { back.link.close(); showDevice(back.id); say('Done: Loupe is installed. Enjoy!', 'ok'); }
@@ -280,6 +288,7 @@ async function backToStock() {
         throw e;
       }
     }
+    count('stock-done', "back to M-VAVE's firmware");
     say("Done: M-VAVE's firmware is back.", 'ok');
   } catch (e) {
     sayErr(e);
