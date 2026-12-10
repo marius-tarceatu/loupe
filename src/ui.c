@@ -1356,24 +1356,26 @@ static void saveas_page(void)
 
 static void fx_page(void)
 {
-    static const char *const LBL[8] = {"RVB", "DLY", "PAN", "SIZE", "TONE", "TIME", "FDBK", "COMP"};
-    static const char *const NAME[8] = {"REVERB SEND", "DELAY SEND", "PAN", "REVERB SIZE", "REVERB TONE", "DELAY TIME",
-                                        "DELAY FEEDBACK", "MASTER COMP"};
-    static const uint8_t G[5] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP};
-    int t = APP.sel, ext = synth_engine(t) == ENG_EXT, i, k = APP.last_knob & 7;
+    const fxknob_t *pg = FX_PAGES[APP.fx_page % FX_NPAGES], *d;
+    int t = APP.sel, ext = synth_engine(t) == ENG_EXT, i, k = APP.last_knob & 7, n = APP.fx_page % FX_NPAGES;
     cell_t c[8];
-    char title[24], num[4], big[20], lbl[28];
+    char title[24], num[4], big[20], lbl[28], right[24], nl[16], nr[16];
     for (i = 0; i < 8; i++) {
-        int v = i < 2 ? synth_send(t, i) : i == 2 ? synth_param(t, FX_PAN) : synth_fx(G[i - 3]);
-        c[i].label = LBL[i];
+        int v;
+        d = &pg[i];
+        c[i].label = d->label;
         c[i].value[0] = 0;
-        if (i < 3 && ext) {
+        c[i].frac = -1;
+        if (!d->label)
+            continue;
+        if (d->track && ext) {
             scat(c[i].value, "-");
-            c[i].frac = -1;
             continue;
         }
-        fx_text(i < 3 ? -1 - i : G[i - 3], v, c[i].value, 0);
-        c[i].frac = i == 5 ? v * 256 / (FX_NTIMES - 1) : v * 2;
+        v = fx_knob_value(t, d);
+        fx_text(d->track ? -1 - (d->id - FX_REV) : d->id, v, c[i].value, 0);
+        c[i].frac = d->id == FXG_TIME && !d->track ? v * 256 / (FX_NTIMES - 1)
+                  : d->id == FXG_SCSRC && !d->track ? v * 32 : v * 2;
     }
     title[0] = 0;
     fmt_int(num, t + 1);
@@ -1381,24 +1383,39 @@ static void fx_page(void)
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - FX");
-    lbl[0] = 0;
-    scat(lbl, NAME[k]);
-    if (k < 3) {                                  /* the sends and the pan are the track's */
-        scat(lbl, ": ");
-        scat(lbl, TRACK_NAME[t]);
+    right[0] = 0;
+    scat(right, synth_fx(FXG_BYPASS) ? "BYPASSED " : "");
+    scat(right, FX_PAGE_NAME[n]);
+    scat(right, " ");
+    fmt_int(num, n + 1);
+    scat(right, num);
+    scat(right, "/");
+    fmt_int(num, FX_NPAGES);
+    scat(right, num);
+    d = &pg[k];
+    lbl[0] = big[0] = 0;
+    if (d->label) {
+        scat(lbl, d->name);
+        if (d->track) {                           /* the track's own */
+            scat(lbl, ": ");
+            scat(lbl, TRACK_NAME[t]);
+        }
+        if (d->track && ext)
+            scat(big, "EXTERNAL");
+        else
+            fx_text(d->track ? -1 - (d->id - FX_REV) : d->id, fx_knob_value(t, d), big, 1);
     }
-    big[0] = 0;
-    if (k < 3 && ext)
-        scat(big, "EXTERNAL");
-    else
-        fx_text(k < 3 ? -1 - k : G[k - 3],
-                k < 2 ? synth_send(t, k) : k == 2 ? synth_param(t, FX_PAN) : synth_fx(G[k - 3]), big, 1);
-    knob_page(title, synth_fx(FXG_BYPASS) ? "BYPASSED" : "TRACK + EFFECTS", c, lbl, big, c[k].frac,
-              k < 3 ? "SHIFT+FX: BYPASS" : 0, 0, 0, 0);
-    if (k == 7 && synth_fx(FXG_COMP)) {           /* its pull now, beside the readout */
-        int r = synth_fx_reduction(), h = 40 * r / 255;
-        gfx_fill(222, 40, 6, 40, C_LANE);
-        gfx_fill(222, 40, 6, h, C_REC_SOFT);
+    nl[0] = nr[0] = 0;
+    scat(nl, "< ");
+    scat(nl, FX_PAGE_NAME[(n + FX_NPAGES - 1) % FX_NPAGES]);
+    scat(nr, FX_PAGE_NAME[(n + 1) % FX_NPAGES]);
+    scat(nr, " >");
+    knob_page(title, right, c, lbl, big, d->label ? c[k].frac : -1, nl, nr, FX_NPAGES, n);
+    if (d->label && (d->track ? d->id == FX_DUCK : d->id == FXG_COMP && synth_fx(FXG_COMP))) {
+        /* its pull now, above the knob's number: the comp's, or the sidechain's as this track feels it */
+        int r = d->track ? synth_sc_pull() * synth_param(t, FX_DUCK) / 127 : synth_fx_reduction(), h = 30 * r / 255;
+        gfx_fill(222, 22, 6, 30, C_LANE);
+        gfx_fill(222, 22, 6, h, C_REC_SOFT);
     }
 }
 
@@ -1845,7 +1862,7 @@ static void lane_label(int i, int lane, char *out, int *mn, int *mx)
         }
     }
     out[0] = 0;
-    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : "KNOB");
+    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : lane == FX_DUCK ? "DUCK" : "KNOB");
 }
 
 static int ev_lane(const lev_t *e)

@@ -187,13 +187,19 @@ void synth_set_edit_slot(int part, int slot);         /* the drum sound the SOUN
 int synth_edit_slot(int part);
 /* the effects (fx.inc): a part's two sends are parameters (recorded like its knobs); the rest is global */
 enum { FX_REV = 32, FX_DLY = 33,                      /* the sends' ids (a drum kit's delay send is its SP_E6) */
-       FX_PAN = 34 };                                 /* the track's place in the stereo field: 0 left, 64, 127 right */
-enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS, FXG_COUNT };
+       FX_PAN = 34,                                   /* the track's place in the stereo field: 0 left, 64, 127 right */
+       FX_DUCK = 35 };                                /* how far the sidechain pulls the track down: 0 .. 127 (all) */
+enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS,
+       FXG_SCSRC,                                     /* the sidechain's source: 0 the kick (a kit's first sound), */
+                                                      /* 1..8 a track (any of its notes) */
+       FXG_SCREL,                                     /* its release: 30 ms .. ~1 s (fx_text says how long) */
+       FXG_COUNT };
 #define FX_NTIMES 11
 extern const char *const FX_TIME_NAME[FX_NTIMES];     /* the delay's TIME values, FXG_TIME */
 void synth_set_fx(int k, int v);                     /* audio context */
 int synth_fx(int k);
 int synth_fx_reduction(void);                        /* the compressor's pull now, 0..255 (UI) */
+int synth_sc_pull(void);                             /* the sidechain's pull now, 0..255 (UI) */
 int synth_send(int part, int which);                 /* 0 reverb, 1 delay: 0..127 */
 int synth_voices(int part);                          /* voices sounding (tests, UI) */
 int synth_bass(int part);                            /* a bass sound (the synth's first five): its keys an octave down */

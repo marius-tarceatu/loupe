@@ -64,11 +64,20 @@ typedef struct {
     int32_t peak;
     uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
     uint8_t pan;                 /* FX_PAN: 0 left .. 64 the middle .. 127 right (10 Dec) */
+    uint8_t duck;                /* FX_DUCK: how far the sidechain pulls it down (10 Dec) */
+    int32_t glast;               /* its gain into the mix at the last block's end (each block ramps from it) */
     uint8_t qeng;                /* the engine the quiet count is for */
     uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
 } part_t;
 
 static part_t part[NPART];
+
+/* the sidechain (10 Dec): its source's note (synth_note) pulls every track with a DUCK down, ~2 ms down, then back up
+ * along an S-curve over its release: the pump. Worked out once a block before the parts render (sc_step); a part
+ * ramps its gain across each block from where the last one ended (render_part) */
+static volatile uint8_t sc_trig;
+static uint8_t sc_att;
+static int32_t sc_r1, sc_x;                  /* the pull at this block's end (Q15); the release's way along (Q16) */
 #include "drums.inc"
 #include "fx.inc"
 static int32_t click_amp, click_k, click_level = 90;
@@ -372,6 +381,8 @@ int synth_param(int p, int id)
         return synth_send(p, id - FX_REV);
     if (id == FX_PAN)
         return part[p].pan;
+    if (id == FX_DUCK)
+        return part[p].duck;
     if (id >= SP_SLOT0)
         return dpart[p].sp[((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1)][(id - SP_SLOT0) % DS_COUNT];
     return id >= 0 && id < SP_COUNT ? trk[p].p[id] : 0;
@@ -527,6 +538,7 @@ void synth_copy(int s, int d)
     part[d].send[0] = part[s].send[0];
     part[d].send[1] = part[s].send[1];
     part[d].pan = part[s].pan;
+    part[d].duck = part[s].duck;
     part[d].level = part[s].level;
 }
 
@@ -538,6 +550,10 @@ void synth_set_param(int p, int id, int v)
     }
     if (id == FX_PAN) {
         part[p].pan = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id == FX_DUCK) {
+        part[p].duck = (uint8_t)lp_clamp(v, 0, 127);
         return;
     }
     if (id == FX_DLY)
@@ -610,7 +626,8 @@ void synth_init(void)
     static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, VP_SOFT_PAD, VP_SAW_LEAD,
                                            VP_PLUCK, VP_STRINGS};
     static const uint8_t def_send[NPART][2] = {{0, 0}, {12, 0}, {0, 0}, {28, 0}, {40, 0}, {24, 30}, {20, 36}, {36, 0}};
-    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0};   /* 2.2 s, a little dark, 1/8D, 35 % */
+    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56};   /* 2.2 s, a little dark, 1/8D, 35 %;
+                                                                              * the sidechain: the kick, ~150 ms */
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);
@@ -631,6 +648,9 @@ void synth_init(void)
 /* -------------------------------------------------------------- the API --- */
 void synth_note(int p, int note, int vel, int on)
 {
+    if (on && vel > 0 && (fxg[FXG_SCSRC] ? fxg[FXG_SCSRC] == p + 1
+                          : part[p].eng == ENG_DRUMS && ((note - 36) % NSLOT + NSLOT) % NSLOT == 0 && !synth_kit_hand(p)))
+        sc_trig = 1;                                 /* the sidechain: its source played (the kick: a kit's first sound) */
     if (part[p].eng == ENG_EXT) {
         note &= 127;
         if (on) {
@@ -730,13 +750,43 @@ typedef struct {
     uint32_t t_mix, t_parts;     /* (the CPU measure: this mix's mixing and its parts' rendering) */
 } mixctx_t;
 
+int synth_sc_pull(void) { return sc_r1 >> 7; }
+
+static void sc_step(void)
+{
+    int32_t r = sc_r1;
+    if (sc_trig) {
+        sc_trig = 0;
+        sc_att = 1;
+    }
+    if (sc_att) {                                /* down in 3 blocks */
+        r += 11000;
+        if (r >= 32767) {
+            r = 32767;
+            sc_att = 0;
+            sc_x = 0;
+        }
+    } else if (r > 0) {                          /* up: an S-curve over the release */
+        int32_t ms = (30 * xe_exp2q8(fxg[FXG_SCREL] * 10)) >> 8, s;   /* 30 ms x 2^(0..5) */
+        sc_x += 47554 / (ms > 1 ? ms : 1);
+        if (sc_x >= 65536) {
+            r = 0;
+        } else {
+            int64_t x = sc_x, x2 = (x * x) >> 16;
+            s = (int32_t)((x2 * (3 * 65536 - 2 * x)) >> 16);           /* smoothstep, Q16 */
+            r = 32767 - (int32_t)(((int64_t)s * 32767) >> 16);
+        }
+    }
+    sc_r1 = r;
+}
+
 static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
 {
     int32_t bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
     int i;
     uint32_t tp, tq;
     part_t *pt = &part[p];
-    int32_t g, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0, nv = 1;
+    int32_t g, g0, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0, nv = 1;
     if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
         pt->peak = 0;
         return;
@@ -786,6 +836,10 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
     if (pt->mute_live)
         g = 0;
+    if (pt->duck)                                /* the sidechain's pull, as much as its DUCK says */
+        g = (int32_t)(((int64_t)g * (32768 - ((pt->duck * 258 * (sc_r1 >> 3)) >> 12))) >> 15);
+    g0 = pt->glast;                              /* (the block ramps from the last one's gain: no steps) */
+    pt->glast = g;
     {
         int32_t any = 0;
         for (i = 0; i < LP_BLOCK; i++)
@@ -813,7 +867,8 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
             pw = 32768 - (q > 63 ? q - 63 : 63 - q) * 520;
         }
         for (i = 0; i < LP_BLOCK; i++) {
-            int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+            int32_t gi = g0 + (((g - g0) * i) >> 5);
+            int32_t l = (int32_t)(((int64_t)bl[i] * gi) >> 14), r = (int32_t)(((int64_t)br[i] * gi) >> 14);
             if (pn) {
                 int32_t m = (l >> 1) + (r >> 1), sd = (int32_t)(((int64_t)((l >> 1) - (r >> 1)) * pw) >> 15);
                 l = (int32_t)(((int64_t)m * pl) >> 15) + sd;
@@ -992,6 +1047,7 @@ void synth_render(int16_t *lr, int frames)
             prof_clear = 0;
         }
         looper_block_fn();                           /* the looper and the queued commands, once a block */
+        sc_step();
         tp = PROF_NOW();
         prof.t[PR_LOOP] += tp - tb;
         lp_memset(&m0, 0, sizeof m0);

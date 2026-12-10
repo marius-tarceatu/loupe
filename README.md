@@ -73,11 +73,16 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 
 ## Effects, arpeggiator and more (step 7)
 
-- **FX page** (FX): the selected track's reverb and delay sends and its **pan** (knobs 1-3, recorded like its knobs;
-  a drum kit's delay send is its KIT page's DLY, and each drum sound has its own REV on its SOUND page), then the
-  shared effects: reverb size (0.5 to 9 s) and tone, delay time in note values (1/32 to 1/2, dotted and triplet; it
-  follows the tempo, led or followed) and feedback, master comp. The master level is SHIFT + knob 1. **SHIFT + FX**
-  bypasses the effects (the header shows FX in red, the LED blinks)
+- **FX pages** (FX; FX again or the arrows for the next page, FX after the last closes them):
+  - TRACK: the selected track's reverb and delay sends, its **pan** and its sidechain **duck** (recorded like its
+    knobs; a drum kit's delay send is its KIT page's DLY, and each drum sound has its own REV on its SOUND page)
+  - SHARED: reverb size (0.5 to 9 s) and tone, delay time in note values (1/32 to 1/2, dotted and triplet; it follows
+    the tempo, led or followed) and feedback, master comp, the sidechain's source (SIDE: the kick, or a track) and its
+    release (PUMP: 30 ms to ~1 s). The master level is SHIFT + knob 1. **SHIFT + FX** bypasses the effects (the
+    header shows FX in red, the LED blinks)
+- **sidechain**: each note of its source (the kick: a kit's first sound, C; or any note of the track chosen) pulls
+  every track with a DUCK down within ~2 ms, as far as its DUCK says, and lets it back up along a smooth curve over
+  the release: the pump. A meter beside DUCK shows the pull
 - the pan places the track at constant power (as loud in the middle as before); a stereo sound pans whole, its width
   narrowing as it goes to one side
 - the reverb is Felucca's HALL (an 8-line feedback delay network, stereo); the delay is Felucca's, with a crossfade

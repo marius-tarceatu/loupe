@@ -472,10 +472,40 @@ void param_text(int p, int id, int v, char *out)
     fmt_int(out, v);
 }
 
+const fxknob_t FX_PAGES[FX_NPAGES][8] = {
+    {{"RVB", "REVERB SEND", 1, FX_REV}, {"DLY", "DELAY SEND", 1, FX_DLY}, {"PAN", "PAN", 1, FX_PAN},
+     {"DUCK", "SIDECHAIN DUCK", 1, FX_DUCK}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+    {{"SIZE", "REVERB SIZE", 0, FXG_SIZE}, {"TONE", "REVERB TONE", 0, FXG_TONE}, {"TIME", "DELAY TIME", 0, FXG_TIME},
+     {"FDBK", "DELAY FEEDBACK", 0, FXG_FDBK}, {"COMP", "MASTER COMP", 0, FXG_COMP},
+     {"SIDE", "SIDECHAIN SOURCE", 0, FXG_SCSRC}, {"PUMP", "SIDECHAIN RELEASE", 0, FXG_SCREL}, {0, 0, 0, 0}},
+};
+const char *const FX_PAGE_NAME[FX_NPAGES] = {"TRACK", "SHARED"};
+
+int fx_knob_value(int t, const fxknob_t *d)
+{
+    return d->track ? synth_param(t, d->id) : synth_fx(d->id);
+}
+
 void fx_text(int k, int v, char *out, int big)
 {
     out[0] = 0;
-    if (k == -3) {                               /* the pan: L 50 / C / R 50 (big: 50% LEFT / CENTRE / 50% RIGHT) */
+    if (k == -4 && v == 0) {                     /* the duck: OFF, or how far down */
+        scopy(out, "OFF", 16);
+    } else if (k == FXG_SCSRC) {                 /* the sidechain's source: the kick, or a track */
+        if (!v) {
+            scopy(out, "KICK", 16);
+        } else {
+            char n[4];
+            scopy(out, big ? TRACK_NAME[(v - 1) & 7] : "T", 16);
+            if (!big) {
+                fmt_int(n, v);
+                cat(out, n, 16);
+            }
+        }
+    } else if (k == FXG_SCREL) {                 /* its release: 30 ms x 2^(v / 25.6) */
+        fmt_int(out, (int)((30 * exp2_q16(v * 2560)) >> 16));
+        cat(out, big ? " ms RELEASE" : "ms", 16);
+    } else if (k == -3) {                               /* the pan: L 50 / C / R 50 (big: 50% LEFT / CENTRE / 50% RIGHT) */
         int d = v < 64 ? (64 - v) * 100 / 64 : (v - 64) * 100 / 63;
         if (v == 64) {
             scopy(out, big ? "CENTRE" : "C", 16);
@@ -1329,8 +1359,15 @@ void loupe_button(int id, int down)
         if (s) {
             push(OP_FX, FXG_BYPASS, !synth_fx(FXG_BYPASS), 0);
             toast(synth_fx(FXG_BYPASS) ? "FX ON" : "FX BYPASSED");
-        } else {
+        } else if (APP.page != PG_FX) {           /* FX: its pages in turn, then closed */
+            APP.page = PG_FX;
+            APP.fx_page = 0;
+            APP.dirty = 1;
+        } else if (++APP.fx_page >= FX_NPAGES) {
+            APP.fx_page = 0;
             toggle_page(PG_FX);
+        } else {
+            APP.dirty = 1;
         }
         break;
     case BTN_GLOBE:
@@ -1394,6 +1431,8 @@ void loupe_button(int id, int down)
         if (APP.page == PG_SOUND) {
             int n = synth_npages(t);
             APP.sound_page = (uint8_t)((APP.sound_page + n + d) % n);
+        } else if (APP.page == PG_FX) {
+            APP.fx_page = (uint8_t)((APP.fx_page + FX_NPAGES + d) % FX_NPAGES);
         } else if (APP.page == PG_PATCH) {
             patch_step(t, d, 1);
         } else if (APP.page == PG_SAVEAS) {      /* the user slot */
@@ -1552,23 +1591,24 @@ void loupe_encoder(int k, int delta)
             transpose(t, delta > 0 ? 1 : -1, 0);
         break;
     case PG_FX: {
-        /* knobs 1-3 the track's: its sends and its pan; 4-8 the shared effects (the master level: SHIFT + knob 1) */
-        static const uint8_t G[5] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP};
+        /* the FX pages (FX_PAGES): the track's (its sends, pan and duck: parameters, recorded like its knobs), then
+         * the shared effects (the master level: SHIFT + knob 1) */
+        const fxknob_t *d = &FX_PAGES[APP.fx_page % FX_NPAGES][k & 7];
         int step = APP.knob_speed;
-        if (k < 3) {                             /* the track's: parameters, recorded like its knobs */
+        if (!d->label)
+            break;
+        if (d->track) {
             if (synth_engine(t) == ENG_EXT) {
                 toast("EXTERNAL: ITS SOUND IS ELSEWHERE");
                 break;
             }
-            if (k == 2)
-                push(OP_PARAM, t, FX_PAN, lp_clamp(synth_param(t, FX_PAN) + delta * step, 0, 127));
-            else
-                push(OP_PARAM, t, !k ? FX_REV : synth_engine(t) == ENG_DRUMS ? SP_E6 : FX_DLY,   /* (a kit's: its DLY) */
-                     lp_clamp(synth_send(t, k) + delta * step, 0, 127));
-        } else if (G[k - 3] == FXG_TIME) {
-            push(OP_FX, FXG_TIME, lp_clamp(synth_fx(FXG_TIME) + (delta > 0 ? 1 : -1), 0, FX_NTIMES - 1), 0);
+            push(OP_PARAM, t, d->id == FX_DLY && synth_engine(t) == ENG_DRUMS ? SP_E6 : d->id,   /* (a kit's: its DLY) */
+                 lp_clamp(fx_knob_value(t, d) + delta * step, 0, 127));
+        } else if (d->id == FXG_TIME || d->id == FXG_SCSRC) {
+            push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + (delta > 0 ? 1 : -1), 0,
+                                        d->id == FXG_TIME ? FX_NTIMES - 1 : 8), 0);
         } else {
-            push(OP_FX, G[k - 3], lp_clamp(synth_fx(G[k - 3]) + delta * step, 0, 127), 0);
+            push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + delta * step, 0, 127), 0);
         }
         break;
     }

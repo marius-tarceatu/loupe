@@ -2578,11 +2578,6 @@ int main(int argc, char **argv)
         CHECK(APP.page == PG_FX, "FX opens the FX page");
         turn(0, 2, 15);
         CHECK(synth_send(4, 0) == 58, "FX knob 1: the track's reverb send");   /* (the first step slow: +2, then +4) */
-        loupe_encoder(5, 1);
-        run_ms(20);
-        CHECK(synth_fx(FXG_TIME) == 8, "FX knob 6: the delay time, a note value a turn (1/8D -> 1/4)");
-        loupe_encoder(5, -1);
-        run_ms(20);
         {   /* knob 3: the track's pan (10 Dec): to the left, the right side quiet, the level kept; back in the middle */
             double l0, r0, l1, r1;
             long t1;
@@ -2618,7 +2613,90 @@ int main(int argc, char **argv)
             synth_load_preset(4, pr0);
             fx_dry(0);
         }
+        btn(BTN_FX);                              /* FX again: the shared effects' page */
+        run_ms(20);
+        CHECK(APP.page == PG_FX && APP.fx_page == 1, "FX again: the shared effects");
+        shot("41_fx_shared");
+        loupe_encoder(2, 1);
+        run_ms(20);
+        CHECK(synth_fx(FXG_TIME) == 8, "FX page 2, knob 3: the delay time, a note value a turn (1/8D -> 1/4)");
+        loupe_encoder(2, -1);
+        run_ms(20);
         btn(BTN_FX);
+        CHECK(APP.page != PG_FX, "FX after the last page: closed");
+        {   /* the sidechain (10 Dec): the kick pulls a ducked pad down within ~3 ms, up again over its release; a track
+             * with no duck stays; FX page 1, knob 4 sets it */
+            double before, at, after, plain;
+            long t1;
+            int e0 = synth_engine(4), pr0 = synth_preset(4);
+            fx_dry(1);
+            synth_set_engine(4, ENG_ORGAN);
+            synth_load_preset(4, 7);
+            synth_set_param(4, OG_ROT, 0);
+            synth_set_param(4, OG_VIB, 0);
+            APP.sel = 4;                         /* (not its pad: an empty track's pad starts a recording) */
+            btn(BTN_FX);
+            turn(3, 2, 40);
+            run_ms(20);
+            CHECK(synth_param(4, FX_DUCK) == 127 && APP.fx_page == 0, "FX knob 4: the track's sidechain duck");
+            synth_set_param(4, FX_DUCK, 100);
+            shot("41_fx_duck");
+            while (APP.page == PG_FX)
+                btn(BTN_FX);
+            synth_set_fx(FXG_SCREL, 56);         /* (~140 ms) */
+            synth_set_param(0, SP_SLOT0 + 0 * 8 + 7, 0);
+            synth_note(4, 60, 100, 1);
+            run_ms(300);
+            t1 = frame_pos;
+            run_ms(20);
+            before = rms_in(t1, frame_pos, 0);
+            synth_set_level(0, 0);               /* (the kick itself silent: the pad alone is measured) */
+            synth_note(0, 36, 120, 1);
+            run_ms(5);
+            t1 = frame_pos;
+            run_ms(20);
+            at = rms_in(t1, frame_pos, 0);
+            run_ms(300);
+            t1 = frame_pos;
+            run_ms(20);
+            after = rms_in(t1, frame_pos, 0);
+            synth_set_param(4, FX_DUCK, 0);
+            synth_note(0, 36, 120, 1);
+            run_ms(5);
+            t1 = frame_pos;
+            run_ms(20);
+            plain = rms_in(t1, frame_pos, 0);
+            printf("   sidechain: pad %.0f, after the kick %.0f, 300 ms on %.0f; no duck %.0f\n", before, at, after,
+                   plain);
+            CHECK(at < before * 0.3 && after > before * 0.95 && plain > before * 0.95,
+                  "sidechain: the kick pulls the ducked track down, it comes back, an unducked one stays");
+            synth_set_fx(FXG_SCSRC, 3);          /* track 3 (BASS) as the source: its note pulls, the kick no more */
+            synth_set_param(4, FX_DUCK, 100);
+            run_ms(400);
+            synth_note(0, 36, 120, 1);
+            run_ms(5);
+            t1 = frame_pos;
+            run_ms(20);
+            plain = rms_in(t1, frame_pos, 0);
+            synth_set_level(2, 0);
+            synth_note(2, 40, 100, 1);
+            run_ms(5);
+            t1 = frame_pos;
+            run_ms(20);
+            at = rms_in(t1, frame_pos, 0);
+            synth_note(2, 40, 0, 0);
+            printf("   sidechain from track 3: kick %.0f, bass note %.0f\n", plain, at);
+            CHECK(plain > before * 0.95 && at < before * 0.3, "sidechain: another track as the source");
+            synth_set_fx(FXG_SCSRC, 0);
+            synth_set_param(4, FX_DUCK, 0);
+            synth_set_level(0, 100);
+            synth_set_level(2, 100);
+            synth_note(4, 60, 0, 0);
+            synth_set_engine(4, e0);
+            synth_load_preset(4, pr0);
+            fx_dry(0);
+            run_ms(500);
+        }
         /* the reverb: a snare's tail, louder with its send; stereo; SIZE makes it longer */
         synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 0);
         run_ms(500);
@@ -2656,7 +2734,8 @@ int main(int argc, char **argv)
         loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);
         btn(BTN_FX);
         turn(1, 2, 34);
-        btn(BTN_FX);
+        while (APP.page == PG_FX)
+            btn(BTN_FX);
         run_ms(20);
         CHECK(synth_param(0, SP_E6) == 127 && synth_send(0, 1) == 127, "a drum track's delay send is its kit's DLY");
         synth_set_fx(FXG_FDBK, 0);
@@ -2750,7 +2829,8 @@ int main(int argc, char **argv)
             run_ms(15);
         }
         loupe_pad(5, 100, 1); loupe_pad(5, 100, 0);   /* overdub off */
-        btn(BTN_FX);
+        while (APP.page == PG_FX)
+            btn(BTN_FX);
         run_ms(50);
         n = looper_auto_lanes(&LP.t[5]);
         CHECK(n == 1, "FX: a send moved in an overdub is recorded (a lane)");

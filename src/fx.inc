@@ -13,7 +13,8 @@
  * Memory: the delay's line 128 KB (1.49 s), the reverb's ~11 KB. Audio context. */
 
 /* ------------------------------------------------------------- settings --- */
-static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS */
+static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS SCSRC
+                                                                     * SCREL */
 
 /* the master volume's gain (Q12): squared, so the knob's travel is even to the ear and 0 is silence; 127 is 0.32
  * (-10 dB), the default 100 0.20 (it was 400 + 24 x: 0 still let a tenth through, and the output was ~12 dB hotter;
@@ -462,7 +463,7 @@ static void fx_reset(void)
 
 void synth_set_fx(int k, int v)
 {
-    static const uint8_t MAX[FXG_COUNT] = {127, 127, FX_NTIMES - 1, 127, 127, 127, 1};
+    static const uint8_t MAX[FXG_COUNT] = {127, 127, FX_NTIMES - 1, 127, 127, 127, 1, 8, 127};
     if (k >= 0 && k < FXG_COUNT)
         fxg[k] = (uint8_t)lp_clamp(v, 0, MAX[k]);
 }

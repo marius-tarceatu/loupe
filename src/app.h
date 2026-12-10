@@ -19,6 +19,7 @@ typedef struct {
     synth_prof_t prof;           /* the CPU page: the last second's measure (synth_prof_take) */
     uint32_t prof_at;
     uint8_t page, sound_page;
+    uint8_t fx_page;                             /* the FX pages: 0 the track's, 1 the shared effects (FX_PAGES) */
     uint8_t padmode;             /* PM_*: what the pads do (PAD BANK) */
     int8_t hold_trk;             /* SCENES: the track pad held last (its clips on the scene pads), -1 none */
     uint8_t hold_mask;           /* the track pads held (bits): a scene pad then moves those tracks alone, or with
@@ -79,14 +80,24 @@ extern const uint32_t THEME_RGB[LP_NTHEMES];
 extern app_t APP;
 
 extern const char *const TRACK_NAME[LP_NTRK];
+/* the FX pages' knobs (10 Dec): a track parameter (FX_REV, FX_DLY, FX_PAN, FX_DUCK: recorded like its knobs) or a
+   shared setting (FXG_*); an empty one has no label */
+typedef struct {
+    const char *label, *name;
+    uint8_t track, id;
+} fxknob_t;
+#define FX_NPAGES 2
+extern const fxknob_t FX_PAGES[FX_NPAGES][8];
+extern const char *const FX_PAGE_NAME[FX_NPAGES];
+int fx_knob_value(int t, const fxknob_t *d);
 extern const uint32_t TRACK_RGB[LP_NTRK];
 
 void app_audio_block(void);      /* audio context, once a block, before the synth renders it */
 #define SPLASH_MS 1900            /* the start screen's length (ui.c splash_draw) */
 void ui_draw(void);              /* the whole scene, clipped to the current band */
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
-void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send,
-                                                         * -3 a pan */
+void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 - (id - FX_REV) a track's
+                                                         * (-1 reverb send, -2 delay send, -3 pan, -4 duck) */
 void fmt_int(char *out, int v);
 int app_has_trs_in(void);
 int app_recording(void);                         /* (the Library, remote.c) a track arming, recording or overdubbing */

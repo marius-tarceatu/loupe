@@ -161,7 +161,9 @@ int session_save(int slot)
     w_u8(synth_fx(FXG_BYPASS));
     w_u8(ARP.rep_on);
     w_u8(ARP.rep_rate);
-    for (k = 0; k < 8; k++)
+    w_u8(1 + synth_fx(FXG_SCSRC));               /* (10 Dec: the sidechain's source + 1, its release; 0: before) */
+    w_u8(synth_fx(FXG_SCREL));
+    for (k = 0; k < 6; k++)
         w_u8(0);
     for (i = 0; i < LP_NTRK; i++) {
         const track_lp_t *t = &LP.t[i];
@@ -197,7 +199,8 @@ int session_save(int slot)
             w_u8(1);
             w_u8(synth_param(i, FX_PAN));        /* (10 Dec: the pan, and a 1 saying it's there; before: the middle) */
             w_u8(1);
-            for (k = 0; k < 3; k++)
+            w_u8(synth_param(i, FX_DUCK));       /* (10 Dec: the sidechain's duck; before: 0, none) */
+            for (k = 0; k < 2; k++)
                 w_u8(0);
         }
         if (loop)
@@ -296,9 +299,13 @@ static int parse(int slot, int apply)
             synth_set_fx(FXG_COMP, fx[4]);
             synth_set_fx(FXG_BYPASS, fx[5]);
             arp_repeat(fx[6], fx[7]);
+            synth_set_fx(FXG_SCSRC, fx[8] ? fx[8] - 1 : 0);
+            synth_set_fx(FXG_SCREL, fx[8] ? fx[9] : 56);
         } else {                                 /* (step 6's: no effects yet) */
             synth_set_fx(FXG_BYPASS, 0);
             arp_repeat(0, ARP.rep_rate);
+            synth_set_fx(FXG_SCSRC, 0);
+            synth_set_fx(FXG_SCREL, 56);
         }
     }
     for (i = 0; ok && i < LP_NTRK; i++) {
@@ -327,6 +334,7 @@ static int parse(int slot, int apply)
             if (th[0] != ENG_DRUMS)
                 synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
             synth_set_param(i, FX_PAN, tx[12] ? tx[11] : 64);
+            synth_set_param(i, FX_DUCK, tx[13]);
             arp_stop(i);
             arp_set(i, AS_MODE, tx[4]);
             arp_set(i, AS_RATE, tx[5]);
