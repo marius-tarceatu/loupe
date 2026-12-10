@@ -8,16 +8,20 @@
  * Format (little-endian), version 2:
  *   header (16): "LOUP", version, tracks (8), loops (tracks with a loop), bpm10 (2), close_q, countin, met_on,
  *                met_level, master, clock_src, 0
- *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, 0 x 8
+ *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, the sidechain's
+ *                source + 1 (0: before 10 Dec) and release, 0 x 6
  *   a track (12 + 32 + 129 [+ 16] + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing,
  *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
- *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), 0 x 5; the events, each
- *                tick (2), kind, d1, d2 (the loop each track plays)
- *   scenes (v3, 6 Dec: written when anything is beyond scene 1): the song's scene, 0; then each track: the scene it
+ *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), the pan, 1 (the pan is
+ *                kept: 0 before 10 Dec), the sidechain duck, 0 x 2; (v4, v5) its own effects (8: FX_LOW .. FX_CMP);
+ *                the events, each tick (2), kind, d1, d2 (the loop each track plays)
+ *   scenes (v3, v5; 6 Dec: written when anything is beyond scene 1): the song's scene, 0; then each track: the scene it
  *                plays, its kept clips (count); each clip: its scene, len (2), events (2), the events as above
  *   the FNV-1a hash of everything before it (4)
- * Version 1 (step 6) is read too: no effects (the defaults; sends 0), no transpose, no arp.
+ * Version 1 (step 6) is read too: no effects (the defaults; sends 0), no transpose, no arp. Versions: 2 the base,
+ * 3 with scenes, 4 with the tracks' own effects (10 Dec: written only when one is away from neutral, so a session
+ * without them still loads on older firmware), 5 with both.
  * A slot that doesn't match (magic, version, sizes, hash) is not loaded, and nothing changes.
  *
  * Control context. Saving reads the looper and the sound while they play (app.c refuses it while anything
@@ -30,7 +34,7 @@
 #include "session.h"
 #include "arp.h"
 
-#define S_VERSION 3            /* (written as 2 when the song has no scenes: older firmware loads it) */
+#define S_VERSION 5            /* (written as 2 .. 5: see above) */
 
 /* the stream: 256 bytes at a time through the platform's storage, hashed as it goes */
 static uint8_t sb[256];
@@ -134,7 +138,7 @@ static int has_loop(const track_lp_t *t) { return t->state == TS_PLAY && looper_
 /* ----------------------------------------------------------------- saving --- */
 int session_save(int slot)
 {
-    int i, k, loops = 0;
+    int i, k, loops = 0, mix;
     uint8_t h[4];
     if (!loupe_store_open(slot, 1))
         return 0;
@@ -142,7 +146,10 @@ int session_save(int slot)
     for (i = 0; i < LP_NTRK; i++)
         loops += has_loop(&LP.t[i]);
     w_put((const uint8_t *)"LOUP", 4);
-    w_u8(looper_scenes_in_use() ? 3 : 2);
+    for (i = 0, mix = 0; i < LP_NTRK; i++)      /* (10 Dec: a track's own effects away from neutral: v4, v5) */
+        for (k = FX_LOW; k <= FX_LAST; k++)
+            mix |= synth_param(i, k) != (k == FX_LCUT || k == FX_DRV || k == FX_CMP ? 0 : k == FX_HCUT ? 127 : 64);
+    w_u8((looper_scenes_in_use() ? 3 : 2) + (mix ? 2 : 0));
     w_u8(LP_NTRK);
     w_u8(loops);
     w_u16(LP.bpm10);
@@ -203,6 +210,9 @@ int session_save(int slot)
             for (k = 0; k < 2; k++)
                 w_u8(0);
         }
+        if (mix)                                 /* (v4, v5: the track's own effects, FX_LOW .. FX_CMP) */
+            for (k = FX_LOW; k <= FX_LAST; k++)
+                w_u8(synth_param(i, k));
         if (loop)
             for (k = 0; k < t->nev; k++)
                 n += visible(t, &t->ev[k]);
@@ -272,7 +282,7 @@ static int parse(int slot, int apply)
     if (!m_src && !loupe_store_open(slot, 0))
         return 0;
     s_begin();
-    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 3
+    ok = r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 5
          && h[5] == LP_NTRK;
     v = ok ? h[4] : 0;
     if (ok && apply)
@@ -310,8 +320,10 @@ static int parse(int slot, int apply)
     }
     for (i = 0; ok && i < LP_NTRK; i++) {
         uint8_t th[12], prm[SP_COUNT], dr[1 + 16 * 8], tx[16] = {0, 0, 64, 0, AM_UP, AR_16, 1, 60, 0}, nb[2] = {0, 0};
+        uint8_t ins[8] = {64, 64, 64, 64, 0, 127, 0, 0};   /* (before v4: flat and off) */
         int len, n;
         ok = r_get(th, 12) && r_get(prm, SP_COUNT) && r_get(dr, (int)sizeof dr) && (v < 2 || r_get(tx, 16))
+             && (v < 4 || r_get(ins, 8))
              && r_get(nb, 2);
         len = th[9] | th[10] << 8;
         n = nb[0] | nb[1] << 8;
@@ -335,6 +347,8 @@ static int parse(int slot, int apply)
                 synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
             synth_set_param(i, FX_PAN, tx[12] ? tx[11] : 64);
             synth_set_param(i, FX_DUCK, tx[13]);
+            for (k = 0; k < 8; k++)
+                synth_set_param(i, FX_LOW + k, ins[k]);
             arp_stop(i);
             arp_set(i, AS_MODE, tx[4]);
             arp_set(i, AS_RATE, tx[5]);
@@ -364,7 +378,7 @@ static int parse(int slot, int apply)
             looper_load_end(i);
         }
     }
-    if (ok && v >= 3) {                          /* the scenes */
+    if (ok && (v == 3 || v == 5)) {             /* the scenes */
         uint8_t sg[2];
         ok = r_get(sg, 2) && sg[0] < LP_SCENES;
         if (ok && apply)
@@ -443,7 +457,7 @@ void session_info(int slot, slot_info_t *out)
     if (!loupe_store_open(slot, 0))
         return;
     s_begin();
-    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 3) {
+    if (r_get(h, 16) && h[0] == 'L' && h[1] == 'O' && h[2] == 'U' && h[3] == 'P' && h[4] >= 1 && h[4] <= 5) {
         out->used = 1;
         out->loops = h[6];
         out->bpm10 = (uint16_t)(h[7] | h[8] << 8);

@@ -2613,9 +2613,10 @@ int main(int argc, char **argv)
             synth_load_preset(4, pr0);
             fx_dry(0);
         }
-        btn(BTN_FX);                              /* FX again: the shared effects' page */
+        btn(BTN_FX);                              /* FX again: the track's EQ, then the shared effects' page */
+        btn(BTN_FX);
         run_ms(20);
-        CHECK(APP.page == PG_FX && APP.fx_page == 1, "FX again: the shared effects");
+        CHECK(APP.page == PG_FX && APP.fx_page == 2, "FX three times: the shared effects");
         shot("41_fx_shared");
         loupe_encoder(2, 1);
         run_ms(20);
@@ -2696,6 +2697,122 @@ int main(int argc, char **argv)
             synth_load_preset(4, pr0);
             fx_dry(0);
             run_ms(500);
+        }
+        {   /* a track's own effects (10 Dec): the EQ page; a low cut, a low shelf, a bell, a high cut, drive, the comp;
+             * flat and off they change nothing; with an EQ on, the part still sleeps; sessions keep them (v4) */
+            const int P = 4;
+            int e0 = synth_engine(P), pr0 = synth_preset(P), k;
+            double a, b;
+            long t1;
+            fx_dry(1);
+            synth_set_engine(P, ENG_ORGAN);
+            synth_load_preset(P, 7);             /* FLUTE: one sine (8') */
+            synth_set_param(P, OG_ROT, 0);
+            synth_set_param(P, OG_VIB, 0);
+            synth_set_param(P, OG_CLICK, 0);
+#define TONE_RMS(note, out) do { synth_note(P, note, 100, 1); run_ms(250); t1 = frame_pos; run_ms(200); \
+                                 out = rms_in(t1, frame_pos, 0); synth_note(P, note, 0, 0); run_ms(150); } while (0)
+            APP.sel = P;
+            btn(BTN_FX);
+            btn(BTN_FX);
+            CHECK(APP.page == PG_FX && APP.fx_page == 1, "FX twice: the track's EQ");
+            TONE_RMS(45, a);                     /* 110 Hz */
+            turn(0, 2, 30);                      /* LCUT up */
+            run_ms(20);
+            shot("41_fx_eq");
+            synth_set_param(P, FX_LCUT, 110);    /* (20 Hz x 2^(110 x 11 / 256): ~530 Hz) */
+            TONE_RMS(45, b);
+            printf("   110 Hz: flat %.0f, low cut ~530 Hz %.0f\n", a, b);
+            CHECK(b < a * 0.1, "EQ: the low cut takes a 110 Hz tone away");
+            synth_set_param(P, FX_LCUT, 0);
+            synth_set_param(P, FX_LOW, 127);     /* +12 dB at 150 Hz */
+            TONE_RMS(45, b);
+            printf("   110 Hz: low shelf +12 dB %.0f (x%.2f)\n", b, b / a);
+            CHECK(b > a * 2.8 && b < a * 4.6, "EQ: the low shelf lifts the lows ~10-12 dB");
+            synth_set_param(P, FX_LOW, 64);
+            TONE_RMS(81, a);                     /* 880 Hz */
+            synth_set_param(P, FX_FREQ, 50);     /* (150 x 2^(50 x 11 / 256) = 664 Hz .. near) */
+            for (k = 0; k < 127 && (150 * exp2((double)k * 11 / 256)) < 880; k++)
+                ;
+            synth_set_param(P, FX_FREQ, k);
+            synth_set_param(P, FX_MID, 0);       /* -12 dB there */
+            TONE_RMS(81, b);
+            printf("   880 Hz: bell -12 dB at FREQ %d: %.0f (x%.2f)\n", k, b, b / a);
+            CHECK(b < a * 0.33 && b > a * 0.2, "EQ: the bell at its frequency cuts ~12 dB");
+            synth_set_param(P, FX_MID, 64);
+            synth_set_param(P, FX_FREQ, 64);
+            synth_set_param(P, FX_HCUT, 40);     /* (~1.5 kHz) */
+            TONE_RMS(93, a);                     /* 1760 Hz */
+            synth_set_param(P, FX_HCUT, 127);
+            TONE_RMS(93, b);
+            printf("   1760 Hz: high cut ~1.5 kHz %.0f, off %.0f\n", a, b);
+            CHECK(a < b * 0.8, "EQ: the high cut");
+            {   /* drive: a sine gains harmonics (the slope's share) at about the same level */
+                double d[2], lv[2];
+                int dv;
+                for (dv = 0; dv < 2; dv++) {
+                    double sl = 0, e = 0;
+                    synth_set_param(P, FX_DRV, dv ? 110 : 0);
+                    synth_note(P, 57, 100, 1);
+                    run_ms(250);
+                    t1 = frame_pos;
+                    run_ms(200);
+                    for (k = (int)t1 + 1; k < frame_pos; k++) {
+                        double x = wav[k * 2] - wav[(k - 1) * 2];
+                        sl += x * x;
+                        e += (double)wav[k * 2] * wav[k * 2];
+                    }
+                    d[dv] = sl / e;
+                    lv[dv] = sqrt(e / (frame_pos - t1));
+                    synth_note(P, 57, 0, 0);
+                    run_ms(150);
+                }
+                printf("   drive: brightness %.4f -> %.4f, level %.0f -> %.0f\n", d[0], d[1], lv[0], lv[1]);
+                CHECK(d[1] > d[0] * 1.3 && lv[1] > lv[0] * 0.7 && lv[1] < lv[0] * 1.4, "drive: harmonics, the same level");
+                synth_set_param(P, FX_DRV, 0);
+            }
+            {   /* the comp: the 8' drawbar at 8 and at 4 (12 dB apart): much less apart after it */
+                double q[2], l[2];
+                int c;
+                for (c = 0; c < 2; c++) {
+                    synth_set_param(P, FX_CMP, c ? 127 : 0);
+                    synth_set_param(P, OG_B8, 8);
+                    TONE_RMS(57, l[c]);
+                    synth_set_param(P, OG_B8, 4);
+                    TONE_RMS(57, q[c]);
+                }
+                synth_set_param(P, OG_B8, 8);
+                printf("   comp: 8' at 8 against 4: off x%.2f, on x%.2f\n", l[0] / q[0], l[1] / q[1]);
+                CHECK(l[1] / q[1] < l[0] / q[0] * 0.6, "comp: the loud and the soft closer together");
+                synth_set_param(P, FX_CMP, 0);
+            }
+            synth_set_param(P, FX_LOW, 90);      /* an EQ on: the part still goes quiet */
+            synth_note(P, 60, 100, 1);
+            run_ms(300);
+            synth_note(P, 60, 0, 0);
+            run_ms(1500);
+            CHECK(synth_peak(P) == 0, "EQ on: the part goes quiet");
+            {   /* sessions: v4 with them, v2 without */
+                int ok;
+                synth_set_param(P, FX_HCUT, 99);
+                ok = session_save(7);
+                CHECK(ok && store_data[7][4] >= 4, "a session with a track's EQ: version 4 or 5");
+                synth_set_param(P, FX_LOW, 64);
+                synth_set_param(P, FX_HCUT, 127);
+                ok = session_load(7);
+                CHECK(ok && synth_param(P, FX_LOW) == 90 && synth_param(P, FX_HCUT) == 99, "sessions keep a track's EQ");
+                synth_set_param(P, FX_LOW, 64);
+                synth_set_param(P, FX_HCUT, 127);
+                ok = session_save(7);
+                CHECK(ok && store_data[7][4] <= 3, "without them: version 2 or 3 (older firmware loads it)");
+            }
+            while (APP.page == PG_FX)
+                btn(BTN_FX);
+#undef TONE_RMS
+            synth_set_engine(P, e0);
+            synth_load_preset(P, pr0);
+            fx_dry(0);
+            run_ms(300);
         }
         /* the reverb: a snare's tail, louder with its send; stereo; SIZE makes it longer */
         synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 0);

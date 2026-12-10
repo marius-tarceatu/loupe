@@ -65,12 +65,16 @@ typedef struct {
     uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
     uint8_t pan;                 /* FX_PAN: 0 left .. 64 the middle .. 127 right (10 Dec) */
     uint8_t duck;                /* FX_DUCK: how far the sidechain pulls it down (10 Dec) */
+    uint8_t ins[8];              /* FX_LOW .. FX_CMP: its own effects (trackfx.inc) */
+    uint8_t ins_on;              /* any of them away from neutral */
     int32_t glast;               /* its gain into the mix at the last block's end (each block ramps from it) */
     uint8_t qeng;                /* the engine the quiet count is for */
     uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
 } part_t;
 
 static part_t part[NPART];
+static const uint8_t TF_NEUTRAL[8] = {64, 64, 64, 64, 0, 127, 0, 0};   /* a track's own effects, flat and off: LOW MID
+                                                                     * FREQ HIGH LCUT HCUT DRIVE COMP (trackfx.inc) */
 
 /* the sidechain (10 Dec): its source's note (synth_note) pulls every track with a DUCK down, ~2 ms down, then back up
  * along an S-curve over its release: the pump. Worked out once a block before the parts render (sc_step); a part
@@ -383,6 +387,8 @@ int synth_param(int p, int id)
         return part[p].pan;
     if (id == FX_DUCK)
         return part[p].duck;
+    if (id >= FX_LOW && id <= FX_LAST)
+        return part[p].ins[id - FX_LOW];
     if (id >= SP_SLOT0)
         return dpart[p].sp[((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1)][(id - SP_SLOT0) % DS_COUNT];
     return id >= 0 && id < SP_COUNT ? trk[p].p[id] : 0;
@@ -539,6 +545,8 @@ void synth_copy(int s, int d)
     part[d].send[1] = part[s].send[1];
     part[d].pan = part[s].pan;
     part[d].duck = part[s].duck;
+    lp_memcpy(part[d].ins, part[s].ins, sizeof part[d].ins);
+    part[d].ins_on = part[s].ins_on;
     part[d].level = part[s].level;
 }
 
@@ -554,6 +562,14 @@ void synth_set_param(int p, int id, int v)
     }
     if (id == FX_DUCK) {
         part[p].duck = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id >= FX_LOW && id <= FX_LAST) {
+        int k;
+        part[p].ins[id - FX_LOW] = (uint8_t)lp_clamp(v, 0, 127);
+        part[p].ins_on = 0;
+        for (k = 0; k < 8; k++)
+            part[p].ins_on |= part[p].ins[k] != TF_NEUTRAL[k];
         return;
     }
     if (id == FX_DLY)
@@ -640,6 +656,7 @@ void synth_init(void)
         part[p].send[0] = def_send[p][0];
         part[p].send[1] = def_send[p][1];
         part[p].pan = 64;
+        lp_memcpy(part[p].ins, TF_NEUTRAL, sizeof part[p].ins);
     }
     lp_memcpy(fxg, def_fx, sizeof fxg);
     fx_reset();
@@ -752,6 +769,10 @@ typedef struct {
 
 int synth_sc_pull(void) { return sc_r1 >> 7; }
 
+#include "trackfx.inc"
+static void (*volatile const TRACKFX)(int, int32_t *, int32_t *) = track_fx;   /* (from RAM to flash) */
+int synth_track_comp(int p) { return p >= 0 && p < NPART && part[p].ins[7] ? tfx[p].red : 0; }
+
 static void sc_step(void)
 {
     int32_t r = sc_r1;
@@ -833,6 +854,8 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
         int32_t per = (int32_t)(((tq - tp) * (uint32_t)q12[nv]) >> 12);
         cost_voice[p] += (per - cost_voice[p]) >> 3;
     }
+    if (pt->ins_on)                              /* its own effects, before its fader */
+        TRACKFX(p, bl, br);
     g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
     if (pt->mute_live)
         g = 0;

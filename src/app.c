@@ -474,12 +474,34 @@ void param_text(int p, int id, int v, char *out)
 
 const fxknob_t FX_PAGES[FX_NPAGES][8] = {
     {{"RVB", "REVERB SEND", 1, FX_REV}, {"DLY", "DELAY SEND", 1, FX_DLY}, {"PAN", "PAN", 1, FX_PAN},
-     {"DUCK", "SIDECHAIN DUCK", 1, FX_DUCK}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
+     {"DUCK", "SIDECHAIN DUCK", 1, FX_DUCK}, {"DRV", "DRIVE", 1, FX_DRV}, {"CMP", "COMPRESSOR", 1, FX_CMP},
+     {0, 0, 0, 0}, {0, 0, 0, 0}},
+    {{"LCUT", "LOW CUT", 1, FX_LCUT}, {"LOW", "LOW SHELF 150 HZ", 1, FX_LOW}, {"MID", "MID", 1, FX_MID},
+     {"FREQ", "MID FREQUENCY", 1, FX_FREQ}, {"HIGH", "HIGH SHELF 5 KHZ", 1, FX_HIGH}, {"HCUT", "HIGH CUT", 1, FX_HCUT},
+     {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{"SIZE", "REVERB SIZE", 0, FXG_SIZE}, {"TONE", "REVERB TONE", 0, FXG_TONE}, {"TIME", "DELAY TIME", 0, FXG_TIME},
      {"FDBK", "DELAY FEEDBACK", 0, FXG_FDBK}, {"COMP", "MASTER COMP", 0, FXG_COMP},
      {"SIDE", "SIDECHAIN SOURCE", 0, FXG_SCSRC}, {"PUMP", "SIDECHAIN RELEASE", 0, FXG_SCREL}, {0, 0, 0, 0}},
 };
-const char *const FX_PAGE_NAME[FX_NPAGES] = {"TRACK", "SHARED"};
+const char *const FX_PAGE_NAME[FX_NPAGES] = {"TRACK", "EQ", "SHARED"};
+
+/* a frequency as the screen shows it: 450 / 1.2k (big: 450 HZ / 1.2 KHZ) */
+static void hz_text(char *out, int32_t hz, int big)
+{
+    char n[8];
+    if (hz < 1000) {
+        fmt_int(out, (int)hz);
+        cat(out, big ? " HZ" : "", 16);
+    } else {
+        fmt_int(out, (int)(hz / 1000));
+        if (hz < 10000) {
+            cat(out, ".", 16);
+            fmt_int(n, (int)(hz / 100 % 10));
+            cat(out, n, 16);
+        }
+        cat(out, big ? " KHZ" : "k", 16);
+    }
+}
 
 int fx_knob_value(int t, const fxknob_t *d)
 {
@@ -489,8 +511,35 @@ int fx_knob_value(int t, const fxknob_t *d)
 void fx_text(int k, int v, char *out, int big)
 {
     out[0] = 0;
-    if (k == -4 && v == 0) {                     /* the duck: OFF, or how far down */
+    if ((k == -4 || k == -11 || k == -12) && v == 0) {   /* the duck, the drive, the comp: OFF, or how much */
         scopy(out, "OFF", 16);
+    } else if (k == -5 || k == -6 || k == -8) {  /* a shelf, the bell: +-12 dB */
+        int d10 = (v - 64) * 120 / 63;
+        char n[8];
+        if (!d10) {
+            scopy(out, big ? "FLAT" : "0", 16);
+        } else {
+            scopy(out, d10 > 0 ? "+" : "-", 16);
+            d10 = d10 < 0 ? -d10 : d10;
+            fmt_int(n, d10 / 10);
+            cat(out, n, 16);
+            cat(out, ".", 16);
+            fmt_int(n, d10 % 10);
+            cat(out, n, 16);
+            cat(out, big ? " DB" : "", 16);
+        }
+    } else if (k == -7) {                        /* the bell's frequency: 150 Hz x 2^(v x 11 / 256) */
+        hz_text(out, (150 * exp2_q16(v * 2816)) >> 16, big);
+    } else if (k == -9) {                        /* the low cut: off, or 20 Hz x 2^(v x 11 / 256) */
+        if (!v)
+            scopy(out, "OFF", 16);
+        else
+            hz_text(out, (20 * exp2_q16(v * 2816)) >> 16, big);
+    } else if (k == -10) {                       /* the high cut: 500 Hz x 2^(v x 10 / 256), or off */
+        if (v >= 127)
+            scopy(out, "OFF", 16);
+        else
+            hz_text(out, (500 * exp2_q16(v * 2560)) >> 16, big);
     } else if (k == FXG_SCSRC) {                 /* the sidechain's source: the kick, or a track */
         if (!v) {
             scopy(out, "KICK", 16);

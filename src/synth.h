@@ -188,7 +188,12 @@ int synth_edit_slot(int part);
 /* the effects (fx.inc): a part's two sends are parameters (recorded like its knobs); the rest is global */
 enum { FX_REV = 32, FX_DLY = 33,                      /* the sends' ids (a drum kit's delay send is its SP_E6) */
        FX_PAN = 34,                                   /* the track's place in the stereo field: 0 left, 64, 127 right */
-       FX_DUCK = 35 };                                /* how far the sidechain pulls the track down: 0 .. 127 (all) */
+       FX_DUCK = 35,                                  /* how far the sidechain pulls the track down: 0 .. 127 (all) */
+       /* the track's own effects (trackfx.inc, 10 Dec; neutral: 64 64 64 64 0 127 0 0) */
+       FX_LOW = 36, FX_MID, FX_FREQ, FX_HIGH,         /* a low shelf, a bell at FREQ, a high shelf: +-12 dB, 64 flat */
+       FX_LCUT, FX_HCUT,                              /* a low cut (0 off) and a high cut (127 off) */
+       FX_DRV, FX_CMP,                                /* saturation, a one-knob compressor (0 off) */
+       FX_LAST = FX_CMP };
 enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS,
        FXG_SCSRC,                                     /* the sidechain's source: 0 the kick (a kit's first sound), */
                                                       /* 1..8 a track (any of its notes) */
@@ -200,6 +205,7 @@ void synth_set_fx(int k, int v);                     /* audio context */
 int synth_fx(int k);
 int synth_fx_reduction(void);                        /* the compressor's pull now, 0..255 (UI) */
 int synth_sc_pull(void);                             /* the sidechain's pull now, 0..255 (UI) */
+int synth_track_comp(int part);                      /* the track compressor's pull now, 0..255 (UI) */
 int synth_send(int part, int which);                 /* 0 reverb, 1 delay: 0..127 */
 int synth_voices(int part);                          /* voices sounding (tests, UI) */
 int synth_bass(int part);                            /* a bass sound (the synth's first five): its keys an octave down */

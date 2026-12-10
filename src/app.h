@@ -19,7 +19,7 @@ typedef struct {
     synth_prof_t prof;           /* the CPU page: the last second's measure (synth_prof_take) */
     uint32_t prof_at;
     uint8_t page, sound_page;
-    uint8_t fx_page;                             /* the FX pages: 0 the track's, 1 the shared effects (FX_PAGES) */
+    uint8_t fx_page;                             /* the FX pages: the track's, its EQ, the shared effects (FX_PAGES) */
     uint8_t padmode;             /* PM_*: what the pads do (PAD BANK) */
     int8_t hold_trk;             /* SCENES: the track pad held last (its clips on the scene pads), -1 none */
     uint8_t hold_mask;           /* the track pads held (bits): a scene pad then moves those tracks alone, or with
@@ -86,7 +86,7 @@ typedef struct {
     const char *label, *name;
     uint8_t track, id;
 } fxknob_t;
-#define FX_NPAGES 2
+#define FX_NPAGES 3
 extern const fxknob_t FX_PAGES[FX_NPAGES][8];
 extern const char *const FX_PAGE_NAME[FX_NPAGES];
 int fx_knob_value(int t, const fxknob_t *d);

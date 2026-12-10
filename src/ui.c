@@ -1411,9 +1411,10 @@ static void fx_page(void)
     scat(nr, FX_PAGE_NAME[(n + 1) % FX_NPAGES]);
     scat(nr, " >");
     knob_page(title, right, c, lbl, big, d->label ? c[k].frac : -1, nl, nr, FX_NPAGES, n);
-    if (d->label && (d->track ? d->id == FX_DUCK : d->id == FXG_COMP && synth_fx(FXG_COMP))) {
-        /* its pull now, above the knob's number: the comp's, or the sidechain's as this track feels it */
-        int r = d->track ? synth_sc_pull() * synth_param(t, FX_DUCK) / 127 : synth_fx_reduction(), h = 30 * r / 255;
+    if (d->label && (d->track ? d->id == FX_DUCK || d->id == FX_CMP : d->id == FXG_COMP && synth_fx(FXG_COMP))) {
+        /* its pull now, above the knob's number: a comp's, or the sidechain's as this track feels it */
+        int r = !d->track ? synth_fx_reduction() : d->id == FX_CMP ? synth_track_comp(t)
+              : synth_sc_pull() * synth_param(t, FX_DUCK) / 127, h = 30 * r / 255;
         gfx_fill(222, 22, 6, 30, C_LANE);
         gfx_fill(222, 22, 6, h, C_REC_SOFT);
     }
@@ -1862,7 +1863,11 @@ static void lane_label(int i, int lane, char *out, int *mn, int *mx)
         }
     }
     out[0] = 0;
-    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : lane == FX_DUCK ? "DUCK" : "KNOB");
+    {
+        static const char *const TF[8] = {"LOW", "MID", "FREQ", "HIGH", "LCUT", "HCUT", "DRV", "CMP"};
+        scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : lane == FX_DUCK ? "DUCK"
+                  : lane >= FX_LOW && lane <= FX_LAST ? TF[lane - FX_LOW] : "KNOB");
+    }
 }
 
 static int ev_lane(const lev_t *e)

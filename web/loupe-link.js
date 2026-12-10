@@ -141,7 +141,7 @@ export function sessionSummary(b) {
   for (let i = 0; i < b[5]; i++) {
     if (o + 12 > b.length) return null;
     const eng = b[o], len = b[o + 9] | b[o + 10] << 8;
-    o += 12 + 32 + 129 + (v >= 2 ? 16 : 0);
+    o += 12 + 32 + 129 + (v >= 2 ? 16 : 0) + (v >= 4 ? 8 : 0);   // (v4, v5: the track's own effects)
     const n = b[o] | b[o + 1] << 8;
     o += 2 + n * 5;
     out.tracks.push({ engine: ENGINES[eng] || '?', bars: len / 1920, events: n });

@@ -74,8 +74,11 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 ## Effects, arpeggiator and more (step 7)
 
 - **FX pages** (FX; FX again or the arrows for the next page, FX after the last closes them):
-  - TRACK: the selected track's reverb and delay sends, its **pan** and its sidechain **duck** (recorded like its
-    knobs; a drum kit's delay send is its KIT page's DLY, and each drum sound has its own REV on its SOUND page)
+  - TRACK: the selected track's reverb and delay sends, its **pan**, its sidechain **duck**, its **drive** and its
+    **compressor** (recorded like its knobs; a drum kit's delay send is its KIT page's DLY, and each drum sound has
+    its own REV on its SOUND page)
+  - EQ: the selected track's low cut (off, 20 Hz to ~900 Hz), low shelf (150 Hz), mid bell and its frequency (150 Hz
+    to 8 kHz), high shelf (5 kHz), all +-12 dB, and high cut (~500 Hz to 15 kHz, or off)
   - SHARED: reverb size (0.5 to 9 s) and tone, delay time in note values (1/32 to 1/2, dotted and triplet; it follows
     the tempo, led or followed) and feedback, master comp, the sidechain's source (SIDE: the kick, or a track) and its
     release (PUMP: 30 ms to ~1 s). The master level is SHIFT + knob 1. **SHIFT + FX** bypasses the effects (the
@@ -83,6 +86,9 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - **sidechain**: each note of its source (the kick: a kit's first sound, C; or any note of the track chosen) pulls
   every track with a DUCK down within ~2 ms, as far as its DUCK says, and lets it back up along a smooth curve over
   the release: the pump. A meter beside DUCK shows the pull
+- a track's own effects run between its sound and its fader: the EQ, then the drive (a soft clip, brought back to the
+  level that went in: it adds harmonics, not loudness), then the compressor (one knob: the threshold down to -30 dB
+  at 4:1, the level made up after; a meter beside it shows its pull). Flat and off they cost nothing
 - the pan places the track at constant power (as loud in the middle as before); a stereo sound pans whole, its width
   narrowing as it goes to one side
 - the reverb is Felucca's HALL (an 8-line feedback delay network, stereo); the delay is Felucca's, with a crossfade
