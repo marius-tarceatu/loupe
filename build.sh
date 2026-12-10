@@ -18,7 +18,7 @@ mkdir -p build
 rm -f build/loupe-*
 for model in elite pro mke; do
     if [ "$model" = elite ]; then                 # (the log: the sound's inner loops' machine code, to read)
-        LOUPE_SYMBOLS_LOG=1 LOUPE_DISASM="${LOUPE_DISASM:-va_voice_fast,va_osc_pass,va_voice_run,fm6_op_run,keys_render,fm1_timer5_irq,fm1_alnk0_irq,fm1_fault_c,isr_timer5,isr_alnk0}" \
+        LOUPE_SYMBOLS_LOG=1 LOUPE_DISASM="${LOUPE_DISASM:-wave_render,wave_render_old,va_voice_fast,va_osc_pass,va_voice_run,fm6_op_run,keys_render,fm1_timer5_irq,fm1_alnk0_irq,fm1_fault_c,isr_timer5,isr_alnk0}" \
             python3 tools/build_fw.py --model "$model" "$@"
     else
         python3 tools/build_fw.py --model "$model" "$@"

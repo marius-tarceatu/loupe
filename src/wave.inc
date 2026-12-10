@@ -70,9 +70,11 @@ typedef struct {
 
 static wave_part_t *wave_of(int p);     /* synth.c: the part's engine memory */
 
+static void (*volatile const WAVE_OLD)(int, int32_t *, int32_t *);   /* (DIAG) */
 static void wave_reset(int p)
 {
     lp_memset(wave_of(p), 0, sizeof *wave_of(p));
+    (void)WAVE_OLD;                              /* (DIAG: keeps the old render linked) */
 }
 
 static void wave_note(int p, int note, int vel, int on)
@@ -275,3 +277,103 @@ static void wave_render(int p, int32_t *L, int32_t *R)
         v->ps = ps;
     }
 }
+
+/* (DIAG, to remove: build 51's render, for its machine code in the CI log beside wave_render's) */
+static __attribute__((noinline, used)) void wave_render_old(int p, int32_t *L, int32_t *R)
+{
+    wave_part_t *wp = wave_of(p);
+    const int16_t *m = trk[p].p;
+    const part_t *pt = &part[p];
+    int32_t i, k, lfo;
+    int32_t atk = 23777 / ((xe_exp2q8(m[WT_ATK] * 26) >> 8) + 1);    /* (linear: 1 ms .. ~8 s to full) */
+    int32_t kd = 65536 - xe_halfk(((5 * xe_exp2q8(m[WT_DEC] * 21)) >> 8) / 6);   /* -36 dB in 5 ms .. ~8 s */
+    int32_t kr = 65536 - xe_halfk(((5 * xe_exp2q8(m[WT_REL] * 21)) >> 8) / 6);
+    int32_t sus = m[WT_SUS] * 258, gb = m[WT_OSCB] * 258, gs = m[WT_SUB] * 258;
+    const int16_t (*bank)[WT_LEN] = WT_DATA[lp_clamp(m[WT_BANK], 0, WT_NB - 1)];
+    wp->lph += (97391u * 32u / 100u) * (uint32_t)(5 + (m[WT_RATE] * m[WT_RATE] * 2000) / 16129);   /* 0.05 .. 20 Hz */
+    lfo = sine_i(wp->lph);
+    for (k = 0; k < NVOICE; k++) {
+        wvoice_t *v = &wp->v[k];
+        int32_t e0, e1, pos, fi, ff, cut, lv, p16, gl, gr, vg;
+        uint32_t ia, ib, is, pa, pb, ps;
+        const int16_t *w0, *w1;
+        tsvf_t f;
+        if (!v->live)
+            continue;
+        e0 = v->env;                             /* the envelope at this block's end */
+        switch (v->stage) {
+        case 0:
+            e1 = e0 + atk;
+            if (e1 >= 32767) {
+                e1 = 32767;
+                v->stage = 1;
+            }
+            break;
+        case 1:
+        case 2:
+            e1 = sus + (int32_t)(((int64_t)(e0 - sus) * (65536 - kd)) >> 16);
+            if (e1 - sus < 64 && e1 - sus > -64)
+                e1 = sus;
+            break;
+        default:
+            e1 = e0 - (int32_t)(((int64_t)e0 * kr) >> 16) - 2;
+            break;
+        }
+        if (e1 <= 0 && v->stage == 3) {
+            v->live = 0;
+            v->env = 0;
+            continue;
+        }
+        if (e1 < 0)
+            e1 = 0;
+        v->env = e1;
+        /* the position (Q8 of 0..127): the knob, the envelope, the LFO, the mod wheel */
+        pos = (m[WT_POS] << 8) + ((m[WT_PENV] - 64) * e1 >> 6) + ((lfo * m[WT_PLFO]) >> 8) + (pt->mod << 7);
+        pos = clamp(pos, 0, 127 << 8);
+        fi = pos * 7 / (127 << 8);               /* between wave fi and fi + 1 */
+        ff = (pos * 7 - fi * (127 << 8)) / 127;  /* (Q8) */
+        if (fi >= 7) {
+            fi = 6;
+            ff = 256;
+        }
+        w0 = bank[fi];
+        w1 = bank[fi + 1];
+        p16 = v->note * 16 + pt->bend16;
+        lv = clamp((p16 - 995 + 191) / 192, 0, 4);   /* the copy: 64 harmonics up to D4, an octave fewer each 12 */
+        ia = xe_pinc(p16);
+        ib = xe_pinc(p16 + m[WT_DTUN] / 16);
+        is = ia >> 1;
+        /* the filter: the knob, the envelope, the key (half) */
+        cut = (m[WT_CUT] << 8) + ((m[WT_FENV] - 64) * e1 >> 6) + ((v->note - 60) * 128);
+        wt_coef(&f, cut, 8192 - m[WT_RES] * 7600 / 127);
+        vg = 16384 + v->vel * 129;               /* velocity: 0.5 .. 1 */
+        e0 = (e0 * (vg >> 1)) >> 14;
+        e1 = (e1 * (vg >> 1)) >> 14;
+        gl = v->side ? 2600 : 3100;              /* (a little apart; Q12) */
+        gr = v->side ? 3100 : 2600;
+        pa = v->pa;
+        pb = v->pb;
+        ps = v->ps;
+        for (i = 0; i < LP_BLOCK; i++) {
+            int32_t a0 = wt_read(w0, pa, lv), a1 = wt_read(w1, pa, lv), s, y;
+            s = a0 + (((a1 - a0) * ff) >> 8);
+            if (gb) {
+                int32_t b0 = wt_read(w0, pb, lv), b1 = wt_read(w1, pb, lv);
+                s += ((b0 + (((b1 - b0) * ff) >> 8)) * gb) >> 15;
+            }
+            if (gs)
+                s += (sine_i(ps) * gs) >> 16;
+            y = tsvf_lp(&f, s >> 1, &v->ic1, &v->ic2);
+            y = (int32_t)(((int64_t)y * (e0 + (((e1 - e0) * i) >> 5))) >> 15);
+            L[i] += (y * gl) >> 10;              /* (x4: about the keys' level) */
+            R[i] += (y * gr) >> 10;
+            pa += ia;
+            pb += ib;
+            ps += is;
+        }
+        v->pa = pa;
+        v->pb = pb;
+        v->ps = ps;
+    }
+}
+static void (*volatile const WAVE_OLD)(int, int32_t *, int32_t *) = wave_render_old;
