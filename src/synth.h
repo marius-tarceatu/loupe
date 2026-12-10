@@ -193,11 +193,13 @@ enum { FX_REV = 32, FX_DLY = 33,                      /* the sends' ids (a drum 
        FX_LOW = 36, FX_MID, FX_FREQ, FX_HIGH,         /* a low shelf, a bell at FREQ, a high shelf: +-12 dB, 64 flat */
        FX_LCUT, FX_HCUT,                              /* a low cut (0 off) and a high cut (127 off) */
        FX_DRV, FX_CMP,                                /* saturation, a one-knob compressor (0 off) */
-       FX_LAST = FX_CMP };
+       FX_LAST = FX_CMP,
+       FX_MOD = 44 };                                 /* the send into the chorus / flanger (modfx.inc) */
 enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS,
        FXG_SCSRC,                                     /* the sidechain's source: 0 the kick (a kit's first sound), */
                                                       /* 1..8 a track (any of its notes) */
        FXG_SCREL,                                     /* its release: 30 ms .. ~1 s (fx_text says how long) */
+       FXG_MTYPE, FXG_MRATE, FXG_MDEPTH, FXG_MFDBK,   /* the chorus / flanger: 0 chorus, 1 flanger; its sweep */
        FXG_COUNT };
 #define FX_NTIMES 11
 extern const char *const FX_TIME_NAME[FX_NTIMES];     /* the delay's TIME values, FXG_TIME */

@@ -2578,7 +2578,7 @@ int main(int argc, char **argv)
         CHECK(APP.page == PG_FX, "FX opens the FX page");
         turn(0, 2, 15);
         CHECK(synth_send(4, 0) == 58, "FX knob 1: the track's reverb send");   /* (the first step slow: +2, then +4) */
-        {   /* knob 3: the track's pan (10 Dec): to the left, the right side quiet, the level kept; back in the middle */
+        {   /* knob 4: the track's pan (10 Dec): to the left, the right side quiet, the level kept; back in the middle */
             double l0, r0, l1, r1;
             long t1;
             int e0 = synth_engine(4), pr0 = synth_preset(4);
@@ -2593,9 +2593,9 @@ int main(int argc, char **argv)
             run_ms(200);
             l0 = rms_in(t1, frame_pos, 0);
             r0 = rms_in(t1, frame_pos, 1);
-            turn(2, -2, 40);                      /* (all the way left) */
+            turn(3, -2, 40);                      /* (all the way left) */
             run_ms(20);
-            CHECK(synth_param(4, FX_PAN) == 0, "FX knob 3: the track's pan");
+            CHECK(synth_param(4, FX_PAN) == 0, "FX knob 4: the track's pan");
             t1 = frame_pos;
             run_ms(200);
             l1 = rms_in(t1, frame_pos, 0);
@@ -2605,7 +2605,7 @@ int main(int argc, char **argv)
                   "pan: hard left, the right side silent, the same power");
             shot("40_fx_page");
             synth_note(4, 60, 0, 0);
-            turn(2, 2, 40);
+            turn(3, 2, 40);
             run_ms(20);
             CHECK(synth_param(4, FX_PAN) > 64, "pan: back to the right");
             synth_set_param(4, FX_PAN, 64);
@@ -2624,7 +2624,52 @@ int main(int argc, char **argv)
         loupe_encoder(2, -1);
         run_ms(20);
         btn(BTN_FX);
+        CHECK(APP.page == PG_FX && APP.fx_page == 3, "FX again: the chorus / flanger");
+        shot("41_fx_mod");
+        btn(BTN_FX);
         CHECK(APP.page != PG_FX, "FX after the last page: closed");
+        {   /* the chorus / flanger (10 Dec): a mono sound with no MOD send stays mono; with it, the two sides differ;
+             * FX knob 3 sets the send; the flanger's feedback */
+            double dif[3];
+            long t1, i;
+            int e0 = synth_engine(4), pr0 = synth_preset(4), c;
+            synth_set_engine(4, ENG_ORGAN);
+            synth_load_preset(4, 7);
+            synth_set_param(4, OG_ROT, 0);
+            synth_set_param(4, OG_VIB, 0);
+            synth_set_param(4, FX_REV, 0);
+            synth_set_param(4, FX_DLY, 0);
+            APP.sel = 4;
+            btn(BTN_FX);
+            turn(2, 2, 40);
+            run_ms(20);
+            CHECK(synth_param(4, FX_MOD) == 127, "FX knob 3: the track's chorus / flanger send");
+            while (APP.page == PG_FX)
+                btn(BTN_FX);
+            for (c = 0; c < 3; c++) {
+                double d = 0;
+                synth_set_param(4, FX_MOD, c ? 100 : 0);
+                synth_set_fx(FXG_MTYPE, c == 2);
+                synth_set_fx(FXG_MFDBK, c == 2 ? 100 : 0);
+                synth_note(4, 60, 100, 1);
+                run_ms(300);
+                t1 = frame_pos;
+                run_ms(300);
+                for (i = t1; i < frame_pos; i++)
+                    d += fabs((double)wav[i * 2] - wav[i * 2 + 1]);
+                dif[c] = d / (double)(frame_pos - t1);
+                synth_note(4, 60, 0, 0);
+                run_ms(300);
+            }
+            printf("   L-R: no send %.1f, chorus %.1f, flanger %.1f\n", dif[0], dif[1], dif[2]);
+            CHECK(dif[0] < 1 && dif[1] > 50 && dif[2] > 50, "chorus / flanger: a mono sound made wide");
+            synth_set_param(4, FX_MOD, 0);
+            synth_set_fx(FXG_MTYPE, 0);
+            synth_set_fx(FXG_MFDBK, 0);
+            synth_set_engine(4, e0);
+            synth_load_preset(4, pr0);
+            run_ms(300);
+        }
         {   /* the sidechain (10 Dec): the kick pulls a ducked pad down within ~3 ms, up again over its release; a track
              * with no duck stays; FX page 1, knob 4 sets it */
             double before, at, after, plain;
@@ -2637,9 +2682,9 @@ int main(int argc, char **argv)
             synth_set_param(4, OG_VIB, 0);
             APP.sel = 4;                         /* (not its pad: an empty track's pad starts a recording) */
             btn(BTN_FX);
-            turn(3, 2, 40);
+            turn(4, 2, 40);
             run_ms(20);
-            CHECK(synth_param(4, FX_DUCK) == 127 && APP.fx_page == 0, "FX knob 4: the track's sidechain duck");
+            CHECK(synth_param(4, FX_DUCK) == 127 && APP.fx_page == 0, "FX knob 5: the track's sidechain duck");
             synth_set_param(4, FX_DUCK, 100);
             shot("41_fx_duck");
             while (APP.page == PG_FX)

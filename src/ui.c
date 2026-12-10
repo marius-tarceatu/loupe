@@ -1375,7 +1375,7 @@ static void fx_page(void)
         v = fx_knob_value(t, d);
         fx_text(d->track ? -1 - (d->id - FX_REV) : d->id, v, c[i].value, 0);
         c[i].frac = d->id == FXG_TIME && !d->track ? v * 256 / (FX_NTIMES - 1)
-                  : d->id == FXG_SCSRC && !d->track ? v * 32 : v * 2;
+                  : d->id == FXG_SCSRC && !d->track ? v * 32 : d->id == FXG_MTYPE && !d->track ? v * 256 : v * 2;
     }
     title[0] = 0;
     fmt_int(num, t + 1);
@@ -1865,7 +1865,8 @@ static void lane_label(int i, int lane, char *out, int *mn, int *mx)
     out[0] = 0;
     {
         static const char *const TF[8] = {"LOW", "MID", "FREQ", "HIGH", "LCUT", "HCUT", "DRV", "CMP"};
-        scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : lane == FX_DUCK ? "DUCK"
+        scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_MOD ? "MOD" : lane == FX_PAN ? "PAN"
+                  : lane == FX_DUCK ? "DUCK"
                   : lane >= FX_LOW && lane <= FX_LAST ? TF[lane - FX_LOW] : "KNOB");
     }
 }

@@ -473,17 +473,19 @@ void param_text(int p, int id, int v, char *out)
 }
 
 const fxknob_t FX_PAGES[FX_NPAGES][8] = {
-    {{"RVB", "REVERB SEND", 1, FX_REV}, {"DLY", "DELAY SEND", 1, FX_DLY}, {"PAN", "PAN", 1, FX_PAN},
-     {"DUCK", "SIDECHAIN DUCK", 1, FX_DUCK}, {"DRV", "DRIVE", 1, FX_DRV}, {"CMP", "COMPRESSOR", 1, FX_CMP},
-     {0, 0, 0, 0}, {0, 0, 0, 0}},
+    {{"RVB", "REVERB SEND", 1, FX_REV}, {"DLY", "DELAY SEND", 1, FX_DLY}, {"MOD", "CHORUS / FLANGER SEND", 1, FX_MOD},
+     {"PAN", "PAN", 1, FX_PAN}, {"DUCK", "SIDECHAIN DUCK", 1, FX_DUCK}, {"DRV", "DRIVE", 1, FX_DRV},
+     {"CMP", "COMPRESSOR", 1, FX_CMP}, {0, 0, 0, 0}},
     {{"LCUT", "LOW CUT", 1, FX_LCUT}, {"LOW", "LOW SHELF 150 HZ", 1, FX_LOW}, {"MID", "MID", 1, FX_MID},
      {"FREQ", "MID FREQUENCY", 1, FX_FREQ}, {"HIGH", "HIGH SHELF 5 KHZ", 1, FX_HIGH}, {"HCUT", "HIGH CUT", 1, FX_HCUT},
      {0, 0, 0, 0}, {0, 0, 0, 0}},
     {{"SIZE", "REVERB SIZE", 0, FXG_SIZE}, {"TONE", "REVERB TONE", 0, FXG_TONE}, {"TIME", "DELAY TIME", 0, FXG_TIME},
      {"FDBK", "DELAY FEEDBACK", 0, FXG_FDBK}, {"COMP", "MASTER COMP", 0, FXG_COMP},
      {"SIDE", "SIDECHAIN SOURCE", 0, FXG_SCSRC}, {"PUMP", "SIDECHAIN RELEASE", 0, FXG_SCREL}, {0, 0, 0, 0}},
+    {{"TYPE", "MOD EFFECT", 0, FXG_MTYPE}, {"RATE", "MOD RATE", 0, FXG_MRATE}, {"DPTH", "MOD DEPTH", 0, FXG_MDEPTH},
+     {"FDBK", "MOD FEEDBACK", 0, FXG_MFDBK}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}},
 };
-const char *const FX_PAGE_NAME[FX_NPAGES] = {"TRACK", "EQ", "SHARED"};
+const char *const FX_PAGE_NAME[FX_NPAGES] = {"TRACK", "EQ", "SHARED", "MOD"};
 
 /* a frequency as the screen shows it: 450 / 1.2k (big: 450 HZ / 1.2 KHZ) */
 static void hz_text(char *out, int32_t hz, int big)
@@ -551,6 +553,22 @@ void fx_text(int k, int v, char *out, int big)
                 cat(out, n, 16);
             }
         }
+    } else if (k == FXG_MTYPE) {
+        scopy(out, v ? "FLANGER" : "CHORUS", 16);
+        if (!big)
+            out[v ? 5 : 6] = 0;                  /* (FLANG / CHORU: the column's 5) */
+    } else if (k == FXG_MRATE) {                 /* 0.05 Hz + v^2 x 7.95 / 127^2 */
+        int32_t h100 = 5 + v * v * 795 / 16129;
+        char n[8];
+        fmt_int(out, (int)(h100 / 100));
+        cat(out, ".", 16);
+        fmt_int(n, (int)(h100 % 100 / 10));
+        cat(out, n, 16);
+        if (h100 < 100) {
+            fmt_int(n, (int)(h100 % 10));
+            cat(out, n, 16);
+        }
+        cat(out, big ? " HZ" : "", 16);
     } else if (k == FXG_SCREL) {                 /* its release: 30 ms x 2^(v / 25.6) */
         fmt_int(out, (int)((30 * exp2_q16(v * 2560)) >> 16));
         cat(out, big ? " ms RELEASE" : "ms", 16);
@@ -1653,9 +1671,9 @@ void loupe_encoder(int k, int delta)
             }
             push(OP_PARAM, t, d->id == FX_DLY && synth_engine(t) == ENG_DRUMS ? SP_E6 : d->id,   /* (a kit's: its DLY) */
                  lp_clamp(fx_knob_value(t, d) + delta * step, 0, 127));
-        } else if (d->id == FXG_TIME || d->id == FXG_SCSRC) {
+        } else if (d->id == FXG_TIME || d->id == FXG_SCSRC || d->id == FXG_MTYPE) {
             push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + (delta > 0 ? 1 : -1), 0,
-                                        d->id == FXG_TIME ? FX_NTIMES - 1 : 8), 0);
+                                        d->id == FXG_TIME ? FX_NTIMES - 1 : d->id == FXG_MTYPE ? 1 : 8), 0);
         } else {
             push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + delta * step, 0, 127), 0);
         }

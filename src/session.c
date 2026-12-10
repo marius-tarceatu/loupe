@@ -9,12 +9,14 @@
  *   header (16): "LOUP", version, tracks (8), loops (tracks with a loop), bpm10 (2), close_q, countin, met_on,
  *                met_level, master, clock_src, 0
  *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, the sidechain's
- *                source + 1 (0: before 10 Dec) and release, 0 x 6
+ *                source + 1 (0: before 10 Dec) and release, the chorus / flanger's type + 1 (0: before), rate,
+ *                depth, feedback, 0 x 2
  *   a track (12 + 32 + 129 [+ 16] + 2 + 5 x events): engine, preset, level, muted, q_on, q_grid, q_str, swing,
  *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
  *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), the pan, 1 (the pan is
- *                kept: 0 before 10 Dec), the sidechain duck, 0 x 2; (v4, v5) its own effects (8: FX_LOW .. FX_CMP);
+ *                kept: 0 before 10 Dec), the sidechain duck, the chorus / flanger send, 0; (v4, v5) its own
+ *                effects (8: FX_LOW .. FX_CMP);
  *                the events, each tick (2), kind, d1, d2 (the loop each track plays)
  *   scenes (v3, v5; 6 Dec: written when anything is beyond scene 1): the song's scene, 0; then each track: the scene it
  *                plays, its kept clips (count); each clip: its scene, len (2), events (2), the events as above
@@ -170,7 +172,11 @@ int session_save(int slot)
     w_u8(ARP.rep_rate);
     w_u8(1 + synth_fx(FXG_SCSRC));               /* (10 Dec: the sidechain's source + 1, its release; 0: before) */
     w_u8(synth_fx(FXG_SCREL));
-    for (k = 0; k < 6; k++)
+    w_u8(1 + synth_fx(FXG_MTYPE));               /* (10 Dec: the chorus / flanger's type + 1, rate, depth, feedback) */
+    w_u8(synth_fx(FXG_MRATE));
+    w_u8(synth_fx(FXG_MDEPTH));
+    w_u8(synth_fx(FXG_MFDBK));
+    for (k = 0; k < 2; k++)
         w_u8(0);
     for (i = 0; i < LP_NTRK; i++) {
         const track_lp_t *t = &LP.t[i];
@@ -207,8 +213,8 @@ int session_save(int slot)
             w_u8(synth_param(i, FX_PAN));        /* (10 Dec: the pan, and a 1 saying it's there; before: the middle) */
             w_u8(1);
             w_u8(synth_param(i, FX_DUCK));       /* (10 Dec: the sidechain's duck; before: 0, none) */
-            for (k = 0; k < 2; k++)
-                w_u8(0);
+            w_u8(synth_param(i, FX_MOD));        /* (10 Dec: the chorus / flanger send; before: 0) */
+            w_u8(0);
         }
         if (mix)                                 /* (v4, v5: the track's own effects, FX_LOW .. FX_CMP) */
             for (k = FX_LOW; k <= FX_LAST; k++)
@@ -311,11 +317,19 @@ static int parse(int slot, int apply)
             arp_repeat(fx[6], fx[7]);
             synth_set_fx(FXG_SCSRC, fx[8] ? fx[8] - 1 : 0);
             synth_set_fx(FXG_SCREL, fx[8] ? fx[9] : 56);
+            synth_set_fx(FXG_MTYPE, fx[10] ? fx[10] - 1 : 0);
+            synth_set_fx(FXG_MRATE, fx[10] ? fx[11] : 40);
+            synth_set_fx(FXG_MDEPTH, fx[10] ? fx[12] : 64);
+            synth_set_fx(FXG_MFDBK, fx[10] ? fx[13] : 0);
         } else {                                 /* (step 6's: no effects yet) */
             synth_set_fx(FXG_BYPASS, 0);
             arp_repeat(0, ARP.rep_rate);
             synth_set_fx(FXG_SCSRC, 0);
             synth_set_fx(FXG_SCREL, 56);
+            synth_set_fx(FXG_MTYPE, 0);
+            synth_set_fx(FXG_MRATE, 40);
+            synth_set_fx(FXG_MDEPTH, 64);
+            synth_set_fx(FXG_MFDBK, 0);
         }
     }
     for (i = 0; ok && i < LP_NTRK; i++) {
@@ -347,6 +361,7 @@ static int parse(int slot, int apply)
                 synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
             synth_set_param(i, FX_PAN, tx[12] ? tx[11] : 64);
             synth_set_param(i, FX_DUCK, tx[13]);
+            synth_set_param(i, FX_MOD, tx[14]);
             for (k = 0; k < 8; k++)
                 synth_set_param(i, FX_LOW + k, ins[k]);
             arp_stop(i);

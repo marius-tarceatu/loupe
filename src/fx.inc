@@ -13,8 +13,8 @@
  * Memory: the delay's line 128 KB (1.49 s), the reverb's ~11 KB. Audio context. */
 
 /* ------------------------------------------------------------- settings --- */
-static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56};   /* SIZE TONE TIME FDBK COMP MASTER BYPASS SCSRC
-                                                                     * SCREL */
+static uint8_t fxg[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56, 0, 40, 64, 0};   /* SIZE TONE TIME FDBK COMP MASTER
+                                                         * BYPASS SCSRC SCREL MTYPE MRATE MDEPTH MFDBK */
 
 /* the master volume's gain (Q12): squared, so the knob's travel is even to the ear and 0 is silence; 127 is 0.32
  * (-10 dB), the default 100 0.20 (it was 400 + 24 x: 0 still let a tenth through, and the output was ~12 dB hotter;
@@ -394,9 +394,12 @@ static void fx_master(int32_t *l, int32_t *r, const int32_t *click, int16_t *out
 
 /* the buses for a block: the sends in, the wet added to the mix (both sides; the reverb's side + left, - right).
  * Bypassed, the sends and the wet fade out together (the tails stop, nothing builds up meanwhile) */
-static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
+static int mod_fx(const int32_t *in, int32_t *wl, int32_t *wr);   /* modfx.inc (after this file) */
+static int (*volatile const MODFX)(const int32_t *, int32_t *, int32_t *) = mod_fx;   /* (from RAM to flash) */
+
+static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *mod_in, int32_t *l, int32_t *r)
 {
-    int32_t wet[CTL], i, w0 = fx_wet_g, w1;
+    int32_t wet[CTL], ml[CTL], mr[CTL], i, w0 = fx_wet_g, w1, mon;
     w1 = fxg[FXG_BYPASS] ? (w0 > 2048 ? w0 - 2048 : 0) : (w0 < 32768 - 2048 ? w0 + 2048 : 32768);
     fx_wet_g = w1;
     if (!w0 && !w1)
@@ -406,8 +409,12 @@ static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
             int32_t g = w0 + (((w1 - w0) * i) >> 5);
             rev_in[i] = (int32_t)(((int64_t)rev_in[i] * g) >> 15);
             dly_in[i] = (int32_t)(((int64_t)dly_in[i] * g) >> 15);
+            mod_in[i] = (int32_t)(((int64_t)mod_in[i] * g) >> 15);
         }
     lp_memset(wet, 0, sizeof wet);
+    lp_memset(ml, 0, sizeof ml);
+    lp_memset(mr, 0, sizeof mr);
+    mon = MODFX(mod_in, ml, mr);                 /* (the chorus / flanger: from flash) */
     {
         int32_t din = 0, rin = 0;
         for (i = 0; i < CTL; i++) {
@@ -442,6 +449,17 @@ static void fx_buses(int32_t *rev_in, int32_t *dly_in, int32_t *l, int32_t *r)
         l[i] += wet[i] + sd;
         r[i] += wet[i] - sd;
     }
+    if (mon)
+        for (i = 0; i < CTL; i++) {
+            int32_t a = ml[i], b = mr[i];
+            if (w0 != 32768 || w1 != 32768) {
+                int32_t g = w0 + (((w1 - w0) * i) >> 5);
+                a = (int32_t)(((int64_t)a * g) >> 15);
+                b = (int32_t)(((int64_t)b * g) >> 15);
+            }
+            l[i] += a;
+            r[i] += b;
+        }
 }
 
 static void fx_reset(void)
@@ -463,7 +481,7 @@ static void fx_reset(void)
 
 void synth_set_fx(int k, int v)
 {
-    static const uint8_t MAX[FXG_COUNT] = {127, 127, FX_NTIMES - 1, 127, 127, 127, 1, 8, 127};
+    static const uint8_t MAX[FXG_COUNT] = {127, 127, FX_NTIMES - 1, 127, 127, 127, 1, 8, 127, 1, 127, 127, 127};
     if (k >= 0 && k < FXG_COUNT)
         fxg[k] = (uint8_t)lp_clamp(v, 0, MAX[k]);
 }

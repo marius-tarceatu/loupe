@@ -65,6 +65,7 @@ typedef struct {
     uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
     uint8_t pan;                 /* FX_PAN: 0 left .. 64 the middle .. 127 right (10 Dec) */
     uint8_t duck;                /* FX_DUCK: how far the sidechain pulls it down (10 Dec) */
+    uint8_t msend;               /* FX_MOD: its send into the chorus / flanger (10 Dec) */
     uint8_t ins[8];              /* FX_LOW .. FX_CMP: its own effects (trackfx.inc) */
     uint8_t ins_on;              /* any of them away from neutral */
     int32_t glast;               /* its gain into the mix at the last block's end (each block ramps from it) */
@@ -84,6 +85,7 @@ static uint8_t sc_att;
 static int32_t sc_r1, sc_x;                  /* the pull at this block's end (Q15); the release's way along (Q16) */
 #include "drums.inc"
 #include "fx.inc"
+#include "modfx.inc"
 static int32_t click_amp, click_k, click_level = 90;
 static uint32_t click_ph, click_inc;
 
@@ -387,6 +389,8 @@ int synth_param(int p, int id)
         return part[p].pan;
     if (id == FX_DUCK)
         return part[p].duck;
+    if (id == FX_MOD)
+        return part[p].msend;
     if (id >= FX_LOW && id <= FX_LAST)
         return part[p].ins[id - FX_LOW];
     if (id >= SP_SLOT0)
@@ -545,6 +549,7 @@ void synth_copy(int s, int d)
     part[d].send[1] = part[s].send[1];
     part[d].pan = part[s].pan;
     part[d].duck = part[s].duck;
+    part[d].msend = part[s].msend;
     lp_memcpy(part[d].ins, part[s].ins, sizeof part[d].ins);
     part[d].ins_on = part[s].ins_on;
     part[d].level = part[s].level;
@@ -562,6 +567,10 @@ void synth_set_param(int p, int id, int v)
     }
     if (id == FX_DUCK) {
         part[p].duck = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id == FX_MOD) {
+        part[p].msend = (uint8_t)lp_clamp(v, 0, 127);
         return;
     }
     if (id >= FX_LOW && id <= FX_LAST) {
@@ -642,8 +651,8 @@ void synth_init(void)
     static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, VP_SOFT_PAD, VP_SAW_LEAD,
                                            VP_PLUCK, VP_STRINGS};
     static const uint8_t def_send[NPART][2] = {{0, 0}, {12, 0}, {0, 0}, {28, 0}, {40, 0}, {24, 30}, {20, 36}, {36, 0}};
-    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56};   /* 2.2 s, a little dark, 1/8D, 35 %;
-                                                                              * the sidechain: the kick, ~150 ms */
+    static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56, 0, 40, 64, 0};   /* 2.2 s, a little dark,
+                                     * 1/8D, 35 %; the sidechain: the kick, ~150 ms; a chorus at ~1 Hz, half deep */
     int p;
     lp_memset(trk, 0, sizeof trk);
     lp_memset(part, 0, sizeof part);
@@ -660,6 +669,7 @@ void synth_init(void)
     }
     lp_memcpy(fxg, def_fx, sizeof fxg);
     fx_reset();
+    md_reset();
 }
 
 /* -------------------------------------------------------------- the API --- */
@@ -763,7 +773,7 @@ static void cost_seed(int p)
 /* one part's block into a mix (its sends into the mix's buses): either core's, two parts never share anything here
  * (each engine's state is its part's; fm6's buses on the stack) */
 typedef struct {
-    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], rev_in[LP_BLOCK], dly_in[LP_BLOCK];
+    int32_t mixl[LP_BLOCK], mixr[LP_BLOCK], rev_in[LP_BLOCK], dly_in[LP_BLOCK], mod_in[LP_BLOCK];
     uint32_t t_mix, t_parts;     /* (the CPU measure: this mix's mixing and its parts' rendering) */
 } mixctx_t;
 
@@ -907,14 +917,16 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
             bl[i] = l;
             br[i] = r;
         }
-        if (rs || ds) {                      /* the sends: after the fader, mono */
-            int32_t *ri = mx->rev_in, *di = mx->dly_in;
+        if (rs || ds || pt->msend) {         /* the sends: after the fader, mono */
+            int32_t *ri = mx->rev_in, *di = mx->dly_in, *mi = mx->mod_in, ms = pt->msend;
             for (i = 0; i < LP_BLOCK; i++) {
                 int32_t m = ((bl[i] >> 1) + (br[i] >> 1)) >> 1;
                 if (rs)
                     ri[i] += (m * rs) >> 6;
                 if (ds)
                     di[i] += (m * ds) >> 6;
+                if (ms)
+                    mi[i] += (m * ms) >> 6;
             }
         }
         if (dr) {
@@ -1098,6 +1110,7 @@ void synth_render(int16_t *lr, int frames)
                         m0.mixr[i] += c1ctx.mixr[i];
                         m0.rev_in[i] += c1ctx.rev_in[i];
                         m0.dly_in[i] += c1ctx.dly_in[i];
+                        m0.mod_in[i] += c1ctx.mod_in[i];
                     }
                     prof.t[PR_C1] += c1ctx.t_parts;
                     prof.t[PR_MIX] += c1ctx.t_mix;
@@ -1107,7 +1120,7 @@ void synth_render(int16_t *lr, int frames)
             }
             prof.t[PR_MIX] += m0.t_mix;
         }
-        fx_buses(rev_in, dly_in, mixl, mixr);
+        fx_buses(rev_in, dly_in, m0.mod_in, mixl, mixr);
         tp = PROF_NOW();
         lp_memset(clk, 0, sizeof clk);
         if (click_amp > 64) {                        /* the click: after the effects and the compressor */

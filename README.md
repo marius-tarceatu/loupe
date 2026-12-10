@@ -74,15 +74,17 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 ## Effects, arpeggiator and more (step 7)
 
 - **FX pages** (FX; FX again or the arrows for the next page, FX after the last closes them):
-  - TRACK: the selected track's reverb and delay sends, its **pan**, its sidechain **duck**, its **drive** and its
-    **compressor** (recorded like its knobs; a drum kit's delay send is its KIT page's DLY, and each drum sound has
-    its own REV on its SOUND page)
+  - TRACK: the selected track's reverb, delay and **chorus / flanger** sends, its **pan**, its sidechain **duck**, its
+    **drive** and its **compressor** (recorded like its knobs; a drum kit's delay send is its KIT page's DLY, and each
+    drum sound has its own REV on its SOUND page)
   - EQ: the selected track's low cut (off, 20 Hz to ~900 Hz), low shelf (150 Hz), mid bell and its frequency (150 Hz
     to 8 kHz), high shelf (5 kHz), all +-12 dB, and high cut (~500 Hz to 15 kHz, or off)
   - SHARED: reverb size (0.5 to 9 s) and tone, delay time in note values (1/32 to 1/2, dotted and triplet; it follows
     the tempo, led or followed) and feedback, master comp, the sidechain's source (SIDE: the kick, or a track) and its
     release (PUMP: 30 ms to ~1 s). The master level is SHIFT + knob 1. **SHIFT + FX** bypasses the effects (the
     header shows FX in red, the LED blinks)
+  - MOD: the third shared effect, CHORUS (two taps around 12 ms swept a quarter turn apart: wider, thicker) or
+    FLANGER (swept from 0.3 ms to ~4 ms, fed back: the jet sweep), its rate (0.05 to 8 Hz), depth and feedback
 - **sidechain**: each note of its source (the kick: a kit's first sound, C; or any note of the track chosen) pulls
   every track with a DUCK down within ~2 ms, as far as its DUCK says, and lets it back up along a smooth curve over
   the release: the pump. A meter beside DUCK shows the pull
