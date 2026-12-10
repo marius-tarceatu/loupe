@@ -815,7 +815,7 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
 {
     int32_t bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
     int i;
-    uint32_t tp, tq;
+    uint32_t tp, tq, tfx = 0;
     part_t *pt = &part[p];
     int32_t g, g0, pk = 0, rs = synth_send(p, 0), ds = synth_send(p, 1), dr = 0, nv = 1;
     if (pt->eng == ENG_EXT) {                /* its sound is elsewhere */
@@ -864,8 +864,11 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
         int32_t per = (int32_t)(((tq - tp) * (uint32_t)q12[nv]) >> 12);
         cost_voice[p] += (per - cost_voice[p]) >> 3;
     }
-    if (pt->ins_on)                              /* its own effects, before its fader */
+    if (pt->ins_on) {                            /* its own effects, before its fader (the CPU page: the track's row) */
         TRACKFX(p, bl, br);
+        tfx = PROF_NOW() - tq;
+        prof.t[PR_PART0 + p] += tfx;
+    }
     g = (pt->level * pt->level) * trk[p].p[pt->eng == ENG_VA ? VA_VOL : pt->eng == ENG_KEYS ? KY_VOL : SP_VOL] / 127;
     if (pt->mute_live)
         g = 0;
@@ -899,28 +902,58 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
             pr = (int32_t)(((int64_t)sine_i(a) * 46341) >> 15);
             pw = 32768 - (q > 63 ? q - 63 : 63 - q) * 520;
         }
-        for (i = 0; i < LP_BLOCK; i++) {
-            int32_t gi = g0 + (((g - g0) * i) >> 5);
-            int32_t l = (int32_t)(((int64_t)bl[i] * gi) >> 14), r = (int32_t)(((int64_t)br[i] * gi) >> 14);
-            if (pn) {
-                int32_t m = (l >> 1) + (r >> 1), sd = (int32_t)(((int64_t)((l >> 1) - (r >> 1)) * pw) >> 15);
-                l = (int32_t)(((int64_t)m * pl) >> 15) + sd;
-                r = (int32_t)(((int64_t)m * pr) >> 15) - sd;
+        /* (bl: then the middle for the sends. A block at a steady gain, most of them, without the ramp; a panned one
+         * as one 2 x 2 of fader and pan: l = (L (pl + pw) + R (pl - pw)) g / 2, r = (L (pr - pw) + R (pr + pw)) g / 2) */
+        if (g == g0 && !pn) {
+            for (i = 0; i < LP_BLOCK; i++) {
+                int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+                if (al > pk)
+                    pk = al;
+                if (ar > pk)
+                    pk = ar;
+                ml[i] += l;
+                mr[i] += r;
+                bl[i] = ((l >> 1) + (r >> 1)) >> 1;
             }
-            int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
-            if (al > pk)
-                pk = al;
-            if (ar > pk)
-                pk = ar;
-            ml[i] += l;
-            mr[i] += r;
-            bl[i] = l;
-            br[i] = r;
+        } else if (g == g0) {
+            int32_t ca = (int32_t)(((int64_t)g * (pl + pw)) >> 14), cb = (int32_t)(((int64_t)g * (pl - pw)) >> 14);
+            int32_t cc = (int32_t)(((int64_t)g * (pr - pw)) >> 14), cd = (int32_t)(((int64_t)g * (pr + pw)) >> 14);
+            for (i = 0; i < LP_BLOCK; i++) {
+                int32_t l = (int32_t)(((int64_t)bl[i] * ca + (int64_t)br[i] * cb) >> 16);
+                int32_t r = (int32_t)(((int64_t)bl[i] * cc + (int64_t)br[i] * cd) >> 16);
+                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+                if (al > pk)
+                    pk = al;
+                if (ar > pk)
+                    pk = ar;
+                ml[i] += l;
+                mr[i] += r;
+                bl[i] = ((l >> 1) + (r >> 1)) >> 1;
+            }
+        } else {
+            for (i = 0; i < LP_BLOCK; i++) {
+                int32_t gi = g0 + (((g - g0) * i) >> 5);
+                int32_t l = (int32_t)(((int64_t)bl[i] * gi) >> 14), r = (int32_t)(((int64_t)br[i] * gi) >> 14);
+                if (pn) {
+                    int32_t m = (l >> 1) + (r >> 1), sd = (int32_t)(((int64_t)((l >> 1) - (r >> 1)) * pw) >> 15);
+                    l = (int32_t)(((int64_t)m * pl) >> 15) + sd;
+                    r = (int32_t)(((int64_t)m * pr) >> 15) - sd;
+                }
+                int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+                if (al > pk)
+                    pk = al;
+                if (ar > pk)
+                    pk = ar;
+                ml[i] += l;
+                mr[i] += r;
+                bl[i] = ((l >> 1) + (r >> 1)) >> 1;
+            }
         }
         if (rs || ds || pt->msend) {         /* the sends: after the fader, mono */
             int32_t *ri = mx->rev_in, *di = mx->dly_in, *mi = mx->mod_in, ms = pt->msend;
             for (i = 0; i < LP_BLOCK; i++) {
-                int32_t m = ((bl[i] >> 1) + (br[i] >> 1)) >> 1;
+                int32_t m = bl[i];
                 if (rs)
                     ri[i] += (m * rs) >> 6;
                 if (ds)
@@ -943,7 +976,7 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
         pt->peak = 0;
     {
         uint32_t tm = PROF_NOW() - tq;
-        mx->t_mix += tm;
+        mx->t_mix += tm - tfx;                   /* (its own effects: in its row) */
         if (PROF_LIVE)
             cost_mix[p] += ((int32_t)tm - cost_mix[p]) >> 3;
     }

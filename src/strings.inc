@@ -241,16 +241,22 @@ static void strings_render(int p, int32_t *L, int32_t *R)
             d1[t] = clamp(d1[t], 8 << 8, (SM_EB - 4) << 8);
             sp->ed[t] = d1[t];
         }
+        for (t = 0; t < 3; t++) {                /* (the sweeps a sample on: d0 + (d1 - d0) i / 32, by adding) */
+            d1[t] -= d0[t];
+            d0[t] <<= 5;
+        }
         for (i = 0; i < LP_BLOCK; i++) {
             int32_t x = mono[i], y[3], mo, l, r;
             sp->ebuf[w] = (int16_t)clamp(x >> 4, -32768, 32767);
             for (t = 0; t < 3; t++) {
-                int32_t d = d0[t] + (((d1[t] - d0[t]) * i) >> 5), fr = d & 255;
+                int32_t d = d0[t] >> 5, fr = d & 255;
                 uint32_t at = (w - (uint32_t)(d >> 8)) & (SM_EB - 1u);
                 int32_t a = sp->ebuf[at], c = sp->ebuf[(at - 1u) & (SM_EB - 1u)];
                 y[t] = (a + (((c - a) * fr) >> 8)) * 16;
+                d0[t] += d1[t];
             }
-            mo = (y[0] + y[1] + y[2]) / 3;       /* the middle, and the outer taps' difference to the sides */
+            mo = (int32_t)(((int64_t)(y[0] + y[1] + y[2]) * 21845) >> 16);   /* (/ 3, no divide) the middle, and the
+                                                                            * outer taps' difference to the sides */
             l = (int32_t)(((int64_t)(y[0] - y[2]) * wd) >> 17);
             r = mo - l;
             l = mo + l;

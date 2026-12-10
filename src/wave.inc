@@ -163,6 +163,20 @@ static inline __attribute__((always_inline)) int32_t wt_read(const int16_t *w, u
     return a + (((c - a) * (int32_t)fr) >> 14);
 }
 
+/* two waves' copies at one phase, mixed ff / 256 of the second: one look-up of the place for both */
+static inline __attribute__((always_inline)) int32_t wt_read2(const int16_t *w0, const int16_t *w1, uint32_t ph, int lv,
+                                                              int32_t ff)
+{
+    static const uint16_t OFF[5] = {0, 256, 384, 448, 480};
+    static const uint8_t BITS[5] = {8, 7, 6, 5, 5};
+    uint32_t b = BITS[lv], n = 1u << b, i = ph >> (32 - b), j = (i + 1u) & (n - 1u), fr = (ph >> (18 - b)) & 0x3FFFu;
+    const int16_t *t0 = w0 + OFF[lv], *t1 = w1 + OFF[lv];
+    int32_t a = t0[i], c = t0[j];
+    a += ((t1[i] - a) * ff) >> 8;
+    c += ((t1[j] - c) * ff) >> 8;
+    return a + (((c - a) * (int32_t)fr) >> 14);
+}
+
 static void wave_render(int p, int32_t *L, int32_t *R)
 {
     wave_part_t *wp = wave_of(p);
@@ -222,6 +236,10 @@ static void wave_render(int p, int32_t *L, int32_t *R)
         }
         w0 = bank[fi];
         w1 = bank[fi + 1];
+        if (ff >= 256) {                         /* (on a wave: that one alone) */
+            w0 = w1;
+            ff = 0;
+        }
         p16 = v->note * 16 + pt->bend16;
         lv = clamp((p16 - 995 + 191) / 192, 0, 4);   /* the copy: 64 harmonics up to D4, an octave fewer each 12 */
         ia = xe_pinc(p16);
@@ -239,12 +257,9 @@ static void wave_render(int p, int32_t *L, int32_t *R)
         pb = v->pb;
         ps = v->ps;
         for (i = 0; i < LP_BLOCK; i++) {
-            int32_t a0 = wt_read(w0, pa, lv), a1 = wt_read(w1, pa, lv), s, y;
-            s = a0 + (((a1 - a0) * ff) >> 8);
-            if (gb) {
-                int32_t b0 = wt_read(w0, pb, lv), b1 = wt_read(w1, pb, lv);
-                s += ((b0 + (((b1 - b0) * ff) >> 8)) * gb) >> 15;
-            }
+            int32_t s = ff ? wt_read2(w0, w1, pa, lv, ff) : wt_read(w0, pa, lv), y;
+            if (gb)
+                s += ((ff ? wt_read2(w0, w1, pb, lv, ff) : wt_read(w0, pb, lv)) * gb) >> 15;
             if (gs)
                 s += (sine_i(ps) * gs) >> 16;
             y = tsvf_lp(&f, s >> 1, &v->ic1, &v->ic2);
