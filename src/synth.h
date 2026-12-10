@@ -186,7 +186,8 @@ const char *synth_drum_name(int part, int slot);
 void synth_set_edit_slot(int part, int slot);         /* the drum sound the SOUND page shows (UI) */
 int synth_edit_slot(int part);
 /* the effects (fx.inc): a part's two sends are parameters (recorded like its knobs); the rest is global */
-enum { FX_REV = 32, FX_DLY = 33 };                    /* the sends' ids (a drum kit's delay send is its SP_E6) */
+enum { FX_REV = 32, FX_DLY = 33,                      /* the sends' ids (a drum kit's delay send is its SP_E6) */
+       FX_PAN = 34 };                                 /* the track's place in the stereo field: 0 left, 64, 127 right */
 enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS, FXG_COUNT };
 #define FX_NTIMES 11
 extern const char *const FX_TIME_NAME[FX_NTIMES];     /* the delay's TIME values, FXG_TIME */

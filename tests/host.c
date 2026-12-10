@@ -2578,12 +2578,46 @@ int main(int argc, char **argv)
         CHECK(APP.page == PG_FX, "FX opens the FX page");
         turn(0, 2, 15);
         CHECK(synth_send(4, 0) == 58, "FX knob 1: the track's reverb send");   /* (the first step slow: +2, then +4) */
-        loupe_encoder(4, 1);
+        loupe_encoder(5, 1);
         run_ms(20);
-        CHECK(synth_fx(FXG_TIME) == 8, "FX knob 5: the delay time, a note value a turn (1/8D -> 1/4)");
-        loupe_encoder(4, -1);
+        CHECK(synth_fx(FXG_TIME) == 8, "FX knob 6: the delay time, a note value a turn (1/8D -> 1/4)");
+        loupe_encoder(5, -1);
         run_ms(20);
-        shot("40_fx_page");
+        {   /* knob 3: the track's pan (10 Dec): to the left, the right side quiet, the level kept; back in the middle */
+            double l0, r0, l1, r1;
+            long t1;
+            int e0 = synth_engine(4), pr0 = synth_preset(4);
+            fx_dry(1);
+            synth_set_engine(4, ENG_ORGAN);
+            synth_load_preset(4, 7);             /* FLUTE: one bar, no rotary needed */
+            synth_set_param(4, OG_ROT, 0);
+            synth_set_param(4, OG_VIB, 0);       /* (a steady level) */
+            synth_note(4, 60, 100, 1);
+            run_ms(200);
+            t1 = frame_pos;
+            run_ms(200);
+            l0 = rms_in(t1, frame_pos, 0);
+            r0 = rms_in(t1, frame_pos, 1);
+            turn(2, -2, 40);                      /* (all the way left) */
+            run_ms(20);
+            CHECK(synth_param(4, FX_PAN) == 0, "FX knob 3: the track's pan");
+            t1 = frame_pos;
+            run_ms(200);
+            l1 = rms_in(t1, frame_pos, 0);
+            r1 = rms_in(t1, frame_pos, 1);
+            printf("   pan: middle %.0f / %.0f, left %.0f / %.0f\n", l0, r0, l1, r1);
+            CHECK(fabs(l0 - r0) < 1 && r1 < l0 * 0.02 && l1 > l0 * 1.3 && l1 < l0 * 1.5,
+                  "pan: hard left, the right side silent, the same power");
+            shot("40_fx_page");
+            synth_note(4, 60, 0, 0);
+            turn(2, 2, 40);
+            run_ms(20);
+            CHECK(synth_param(4, FX_PAN) > 64, "pan: back to the right");
+            synth_set_param(4, FX_PAN, 64);
+            synth_set_engine(4, e0);
+            synth_load_preset(4, pr0);
+            fx_dry(0);
+        }
         btn(BTN_FX);
         /* the reverb: a snare's tail, louder with its send; stereo; SIZE makes it longer */
         synth_set_param(0, SP_SLOT0 + 1 * 8 + 7, 0);
@@ -2971,6 +3005,7 @@ int main(int argc, char **argv)
 
         /* sessions v2: the sends, transpose, the arp and the effects come back */
         synth_set_param(4, FX_REV, 77);
+        synth_set_param(4, FX_PAN, 20);
         synth_set_fx(FXG_SIZE, 99);
         synth_set_fx(FXG_TIME, 3);
         arp_set(4, AS_MODE, AM_RANDOM);
@@ -2979,6 +3014,7 @@ int main(int argc, char **argv)
         n6 = looper_visible_count(&LP.t[6]);
         ok = session_save(5);
         synth_set_param(4, FX_REV, 0);
+        synth_set_param(4, FX_PAN, 64);
         synth_set_param(7, FX_REV, 0);
         synth_set_fx(FXG_SIZE, 10);
         synth_set_fx(FXG_TIME, 0);
@@ -2989,8 +3025,8 @@ int main(int argc, char **argv)
         ok = ok && session_load(5);
         CHECK(ok && synth_send(4, 0) == 77 && synth_fx(FXG_SIZE) == 99 && synth_fx(FXG_TIME) == 3 && ARP.s[4].on
               && ARP.s[4].mode == AM_RANDOM && ARP.rep_on && ARP.rep_rate == AR_8 && LP.t[7].transpose == 1
-              && synth_engine(7) == ENG_VA,
-              "session v2: sends, effects, arp, note repeat, transpose come back");
+              && synth_engine(7) == ENG_VA && synth_param(4, FX_PAN) == 20 && synth_param(3, FX_PAN) == 64,
+              "session v2: sends, pan, effects, arp, note repeat, transpose come back");
         {   /* the same session as version 1 (step 6's format): it loads, dry, untransposed */
             static uint8_t v1[sizeof store_data[0]];
             const uint8_t *s2 = store_data[5];

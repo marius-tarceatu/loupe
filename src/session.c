@@ -195,7 +195,9 @@ int session_save(int slot)
             w_u8(as->latch);
             w_u8((uint8_t)APP.oct[i]);           /* (5 Dec: the track's octave on the keys, and a 1 saying it's there) */
             w_u8(1);
-            for (k = 0; k < 5; k++)
+            w_u8(synth_param(i, FX_PAN));        /* (10 Dec: the pan, and a 1 saying it's there; before: the middle) */
+            w_u8(1);
+            for (k = 0; k < 3; k++)
                 w_u8(0);
         }
         if (loop)
@@ -324,6 +326,7 @@ static int parse(int slot, int apply)
             synth_set_param(i, FX_REV, tx[0]);
             if (th[0] != ENG_DRUMS)
                 synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
+            synth_set_param(i, FX_PAN, tx[12] ? tx[11] : 64);
             arp_stop(i);
             arp_set(i, AS_MODE, tx[4]);
             arp_set(i, AS_RATE, tx[5]);

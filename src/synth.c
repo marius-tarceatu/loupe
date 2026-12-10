@@ -63,6 +63,7 @@ typedef struct {
     int32_t mod;                 /* mod wheel 0..127: more of the VA's LFO */
     int32_t peak;
     uint8_t send[2];             /* FX_REV, FX_DLY (a drum kit's delay send: its SP_E6) */
+    uint8_t pan;                 /* FX_PAN: 0 left .. 64 the middle .. 127 right (10 Dec) */
     uint8_t qeng;                /* the engine the quiet count is for */
     uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
 } part_t;
@@ -369,6 +370,8 @@ int synth_param(int p, int id)
 {
     if (id == FX_REV || id == FX_DLY)
         return synth_send(p, id - FX_REV);
+    if (id == FX_PAN)
+        return part[p].pan;
     if (id >= SP_SLOT0)
         return dpart[p].sp[((id - SP_SLOT0) / DS_COUNT) & (NSLOT - 1)][(id - SP_SLOT0) % DS_COUNT];
     return id >= 0 && id < SP_COUNT ? trk[p].p[id] : 0;
@@ -523,6 +526,7 @@ void synth_copy(int s, int d)
         dpart[d].L[k].key.type = 0xFF;               /* the drum voices set up again from the copied values */
     part[d].send[0] = part[s].send[0];
     part[d].send[1] = part[s].send[1];
+    part[d].pan = part[s].pan;
     part[d].level = part[s].level;
 }
 
@@ -530,6 +534,10 @@ void synth_set_param(int p, int id, int v)
 {
     if (id == FX_REV || (id == FX_DLY && part[p].eng != ENG_DRUMS)) {
         part[p].send[id - FX_REV] = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id == FX_PAN) {
+        part[p].pan = (uint8_t)lp_clamp(v, 0, 127);
         return;
     }
     if (id == FX_DLY)
@@ -614,6 +622,7 @@ void synth_init(void)
         part[p].level = 100;
         part[p].send[0] = def_send[p][0];
         part[p].send[1] = def_send[p][1];
+        part[p].pan = 64;
     }
     lp_memcpy(fxg, def_fx, sizeof fxg);
     fx_reset();
@@ -794,9 +803,22 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
     }
     {   /* the fader into the mix; the sends after, each its own loop only when on (the same sums: no choice made a
          * sample; a part's block reused for the sends: bl/br hold the faded signal) */
-        int32_t *ml = mx->mixl, *mr = mx->mixr;
+        int32_t *ml = mx->mixl, *mr = mx->mixr, pl = 0, pr = 0, pw = 0, pn = pt->pan != 64;
+        if (pn) {   /* the pan (10 Dec): the middle (L + R) / 2 placed at constant power, 1 and 1 at the centre (cos and
+                     * sin x sqrt 2), the sides (L - R) / 2 narrowed as it goes out (a stereo sound pans whole) */
+            int32_t q = lp_clamp(pt->pan, 1, 127) - 1;   /* 0 .. 126 */
+            uint32_t a = (uint32_t)q * (0x40000000u / 126u);
+            pl = (int32_t)(((int64_t)sine_i(a + 0x40000000u) * 46341) >> 15);   /* Q15 */
+            pr = (int32_t)(((int64_t)sine_i(a) * 46341) >> 15);
+            pw = 32768 - (q > 63 ? q - 63 : 63 - q) * 520;
+        }
         for (i = 0; i < LP_BLOCK; i++) {
             int32_t l = (int32_t)(((int64_t)bl[i] * g) >> 14), r = (int32_t)(((int64_t)br[i] * g) >> 14);
+            if (pn) {
+                int32_t m = (l >> 1) + (r >> 1), sd = (int32_t)(((int64_t)((l >> 1) - (r >> 1)) * pw) >> 15);
+                l = (int32_t)(((int64_t)m * pl) >> 15) + sd;
+                r = (int32_t)(((int64_t)m * pr) >> 15) - sd;
+            }
             int32_t al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
             if (al > pk)
                 pk = al;

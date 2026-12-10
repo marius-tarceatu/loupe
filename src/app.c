@@ -475,7 +475,20 @@ void param_text(int p, int id, int v, char *out)
 void fx_text(int k, int v, char *out, int big)
 {
     out[0] = 0;
-    if (k == FXG_SIZE) {                         /* the reverb's RT60: 0.5 s x 2^(SIZE / 30) */
+    if (k == -3) {                               /* the pan: L 50 / C / R 50 (big: 50% LEFT / CENTRE / 50% RIGHT) */
+        int d = v < 64 ? (64 - v) * 100 / 64 : (v - 64) * 100 / 63;
+        if (v == 64) {
+            scopy(out, big ? "CENTRE" : "C", 16);
+        } else if (big) {
+            fmt_int(out, d);
+            cat(out, v < 64 ? "% LEFT" : "% RIGHT", 16);
+        } else {
+            char n[8];
+            scopy(out, v < 64 ? "L" : "R", 16);
+            fmt_int(n, d);
+            cat(out, n, 16);
+        }
+    } else if (k == FXG_SIZE) {                         /* the reverb's RT60: 0.5 s x 2^(SIZE / 30) */
         int32_t t10 = (int32_t)(((int64_t)exp2_q16(v * 65536 / 30) * 5 + 32768) >> 16);
         fmt_tenths(out, t10);
         cat(out, big ? " s DECAY" : "s", 16);
@@ -1539,21 +1552,23 @@ void loupe_encoder(int k, int delta)
             transpose(t, delta > 0 ? 1 : -1, 0);
         break;
     case PG_FX: {
-        static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};
+        /* knobs 1-3 the track's: its sends and its pan; 4-8 the shared effects (the master level: SHIFT + knob 1) */
+        static const uint8_t G[5] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP};
         int step = APP.knob_speed;
-        if (k < 2) {                             /* the track's sends: parameters, recorded like its knobs */
+        if (k < 3) {                             /* the track's: parameters, recorded like its knobs */
             if (synth_engine(t) == ENG_EXT) {
                 toast("EXTERNAL: ITS SOUND IS ELSEWHERE");
                 break;
             }
-            push(OP_PARAM, t, !k ? FX_REV : synth_engine(t) == ENG_DRUMS ? SP_E6 : FX_DLY,   /* (a kit's: its DLY) */
-                 lp_clamp(synth_send(t, k) + delta * step, 0, 127));
-        } else if (G[k - 2] == FXG_TIME) {
+            if (k == 2)
+                push(OP_PARAM, t, FX_PAN, lp_clamp(synth_param(t, FX_PAN) + delta * step, 0, 127));
+            else
+                push(OP_PARAM, t, !k ? FX_REV : synth_engine(t) == ENG_DRUMS ? SP_E6 : FX_DLY,   /* (a kit's: its DLY) */
+                     lp_clamp(synth_send(t, k) + delta * step, 0, 127));
+        } else if (G[k - 3] == FXG_TIME) {
             push(OP_FX, FXG_TIME, lp_clamp(synth_fx(FXG_TIME) + (delta > 0 ? 1 : -1), 0, FX_NTIMES - 1), 0);
         } else {
-            push(OP_FX, G[k - 2], lp_clamp(synth_fx(G[k - 2]) + delta * step, 0, 127), 0);
-            if (G[k - 2] == FXG_MASTER)
-                settings_changed();
+            push(OP_FX, G[k - 3], lp_clamp(synth_fx(G[k - 3]) + delta * step, 0, 127), 0);
         }
         break;
     }

@@ -1356,24 +1356,24 @@ static void saveas_page(void)
 
 static void fx_page(void)
 {
-    static const char *const LBL[8] = {"RVB", "DLY", "SIZE", "TONE", "TIME", "FDBK", "COMP", "MSTR"};
-    static const char *const NAME[8] = {"REVERB SEND", "DELAY SEND", "REVERB SIZE", "REVERB TONE", "DELAY TIME",
-                                        "DELAY FEEDBACK", "MASTER COMP", "MASTER LEVEL"};
-    static const uint8_t G[6] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER};
+    static const char *const LBL[8] = {"RVB", "DLY", "PAN", "SIZE", "TONE", "TIME", "FDBK", "COMP"};
+    static const char *const NAME[8] = {"REVERB SEND", "DELAY SEND", "PAN", "REVERB SIZE", "REVERB TONE", "DELAY TIME",
+                                        "DELAY FEEDBACK", "MASTER COMP"};
+    static const uint8_t G[5] = {FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP};
     int t = APP.sel, ext = synth_engine(t) == ENG_EXT, i, k = APP.last_knob & 7;
     cell_t c[8];
     char title[24], num[4], big[20], lbl[28];
     for (i = 0; i < 8; i++) {
-        int v = i < 2 ? synth_send(t, i) : synth_fx(G[i - 2]);
+        int v = i < 2 ? synth_send(t, i) : i == 2 ? synth_param(t, FX_PAN) : synth_fx(G[i - 3]);
         c[i].label = LBL[i];
         c[i].value[0] = 0;
-        if (i < 2 && ext) {
+        if (i < 3 && ext) {
             scat(c[i].value, "-");
             c[i].frac = -1;
             continue;
         }
-        fx_text(i < 2 ? -1 - i : G[i - 2], v, c[i].value, 0);
-        c[i].frac = i == 4 ? v * 256 / (FX_NTIMES - 1) : v * 2;
+        fx_text(i < 3 ? -1 - i : G[i - 3], v, c[i].value, 0);
+        c[i].frac = i == 5 ? v * 256 / (FX_NTIMES - 1) : v * 2;
     }
     title[0] = 0;
     fmt_int(num, t + 1);
@@ -1383,18 +1383,19 @@ static void fx_page(void)
     scat(title, " - FX");
     lbl[0] = 0;
     scat(lbl, NAME[k]);
-    if (k < 2) {                                  /* the sends are the track's */
+    if (k < 3) {                                  /* the sends and the pan are the track's */
         scat(lbl, ": ");
         scat(lbl, TRACK_NAME[t]);
     }
     big[0] = 0;
-    if (k < 2 && ext)
+    if (k < 3 && ext)
         scat(big, "EXTERNAL");
     else
-        fx_text(k < 2 ? -1 - k : G[k - 2], k < 2 ? synth_send(t, k) : synth_fx(G[k - 2]), big, 1);
-    knob_page(title, synth_fx(FXG_BYPASS) ? "BYPASSED" : "SENDS + MASTER", c, lbl, big, c[k].frac,
-              k < 2 ? "SHIFT+FX: BYPASS" : 0, 0, 0, 0);
-    if (k == 6 && synth_fx(FXG_COMP)) {           /* its pull now, beside the readout */
+        fx_text(k < 3 ? -1 - k : G[k - 3],
+                k < 2 ? synth_send(t, k) : k == 2 ? synth_param(t, FX_PAN) : synth_fx(G[k - 3]), big, 1);
+    knob_page(title, synth_fx(FXG_BYPASS) ? "BYPASSED" : "TRACK + EFFECTS", c, lbl, big, c[k].frac,
+              k < 3 ? "SHIFT+FX: BYPASS" : 0, 0, 0, 0);
+    if (k == 7 && synth_fx(FXG_COMP)) {           /* its pull now, beside the readout */
         int r = synth_fx_reduction(), h = 40 * r / 255;
         gfx_fill(222, 40, 6, 40, C_LANE);
         gfx_fill(222, 40, 6, h, C_REC_SOFT);
@@ -1844,7 +1845,7 @@ static void lane_label(int i, int lane, char *out, int *mn, int *mx)
         }
     }
     out[0] = 0;
-    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : "KNOB");
+    scat(out, lane == FX_REV ? "REV" : lane == FX_DLY ? "DLY" : lane == FX_PAN ? "PAN" : "KNOB");
 }
 
 static int ev_lane(const lev_t *e)

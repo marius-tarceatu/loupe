@@ -85,7 +85,8 @@ void app_audio_block(void);      /* audio context, once a block, before the synt
 #define SPLASH_MS 1900            /* the start screen's length (ui.c splash_draw) */
 void ui_draw(void);              /* the whole scene, clipped to the current band */
 void param_text(int part, int id, int v, char *out);   /* a parameter's value as shown */
-void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send */
+void fx_text(int k, int v, char *out, int big);        /* an effect's value: FXG_*, or -1 / -2 a reverb / delay send,
+                                                         * -3 a pan */
 void fmt_int(char *out, int v);
 int app_has_trs_in(void);
 int app_recording(void);                         /* (the Library, remote.c) a track arming, recording or overdubbing */
