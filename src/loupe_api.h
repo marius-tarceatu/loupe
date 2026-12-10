@@ -28,7 +28,10 @@ void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C
 void loupe_pad(int index, int velocity, int down);    /* pad 0..15: 0..7 the top row, 8..15 the bottom, left to right */
 void loupe_pad_pressure(int index, int value);        /* 0..127 */
 void loupe_button(int id, int down);                  /* BTN_* (loupe.h) */
-void loupe_encoder(int index, int delta);             /* knob 0..7: detents since the last call, + clockwise */
+void loupe_encoder(int index, int delta);             /* knob 0..7: steps since the last call, + clockwise; a list
+                                                       * moves one a step (the emulator's wheel, a MIDI knob) */
+void loupe_knob(int index, int steps);                /* the SMK's knobs: half cycles since the last call, + clockwise;
+                                                       * a list moves one a whole cycle turned the same way (2) */
 void loupe_fader(int index, int value);               /* fader 0..3: 0..127 */
 void loupe_wheel(int which, int value);               /* 0: pitch bend 0..16383 (8192 centre), 1: modulation 0..127 */
 void loupe_midi_in(const uint8_t *msg, int len);      /* a complete short MIDI message from outside */

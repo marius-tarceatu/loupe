@@ -35,6 +35,9 @@ Local changes (marked "Loupe, local change" in the files):
   (after JIANT-BYTE 0.9.9-stab). Both for a crash at 99 % with two cores (5 Dec).
 - `hal/smk_input.h`: the knobs give a step every half quadrature cycle (2 transitions), not on returning to the
   detent state: the SMK's knobs have no detents, and 12 turns took the master volume from 100 to 0 (2026-12-02).
+  A two-state jump of a knob that had been still for over `SMK_ENC_GO` frames counts nothing (it counted on the way
+  the last part turn went: a contact flickering both ways walked the knob on), and the core takes the knobs through
+  `loupe_knob()`, where a choice takes a whole cycle (2026-12-10).
 - `hal/smk_input.h`: a pad's release takes 4 low samples in a row (~10 ms; was 2), then the pad may not hit again for
   10 samples (~24 ms): one press that wobbled at the threshold counted twice, selecting a track and recording it
   (2026-12-05).

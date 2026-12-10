@@ -659,7 +659,7 @@ static void inputs_poll(void)
     for (i = 0; i < FM1_NENC; i++) {                   /* knobs */
         int32_t d = fm1_enc_take(i);
         if (d)
-            loupe_encoder((int)i, (int)d);
+            loupe_knob((int)i, (int)d);
     }
     for (i = 0; i < 4u; i++)                           /* faders */
         if (fm1_in.fader[i] != fader_seen[i]) {

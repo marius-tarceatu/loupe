@@ -1981,6 +1981,57 @@ int main(int argc, char **argv)
         loupe_encoder(1, 1);
         run_ms(20);
         CHECK(synth_engine(3) == ENG_KEYS && synth_preset(3) == 0, "and back to the keys, their first preset");
+        {   /* the keyboard's knobs (loupe_knob: half cycles): a choice takes a whole cycle the same way (10 Dec:
+             * ORGAN went on to MALLETS) */
+            int i, ok = 1;
+            run_ms(1100);
+            loupe_knob(1, 1);                    /* half a turn's step, and left there */
+            run_ms(20);
+            ok &= synth_engine(3) == ENG_KEYS;
+            loupe_knob(1, -1);                   /* a wobble back and forth */
+            run_ms(5);
+            loupe_knob(1, 1);
+            run_ms(20);
+            ok &= synth_engine(3) == ENG_KEYS;
+            for (i = 0; i < 40; i++) {           /* a knob flickering a step back and forth */
+                loupe_knob(1, i & 1 ? 1 : -1);
+                run_ms(3);
+            }
+            run_ms(20);
+            CHECK(ok && synth_engine(3) == ENG_KEYS, "knob: half steps, wobbles and a flicker leave the engine");
+            run_ms(1100);
+            loupe_knob(1, 1);                    /* a whole cycle, slowly: the next one */
+            run_ms(60);
+            ok = synth_engine(3) == ENG_KEYS;
+            loupe_knob(1, 1);
+            run_ms(20);
+            CHECK(ok && synth_engine(3) == ENG_ORGAN, "knob: a whole cycle picks the next engine (KEYS -> ORGAN)");
+            loupe_knob(1, 1);                    /* a nudge on letting go */
+            run_ms(1100);
+            loupe_knob(1, 1);                    /* and another a while later: the half was forgotten */
+            run_ms(20);
+            CHECK(synth_engine(3) == ENG_ORGAN, "knob: a nudge on letting go stays on ORGAN");
+            run_ms(1100);
+            loupe_knob(1, 5);                    /* a fast turn: two and a half */
+            run_ms(20);
+            ok = synth_engine(3) == ENG_PLUCK;
+            loupe_knob(1, 1);                    /* the half kept: one more */
+            run_ms(20);
+            ok &= synth_engine(3) == ENG_STRINGS;
+            loupe_knob(1, -8);                   /* back four */
+            run_ms(20);
+            CHECK(ok && synth_engine(3) == ENG_KEYS, "knob: a fast turn moves on, the halves counted");
+            run_ms(1100);
+            loupe_knob(0, 1);                    /* the preset list the same */
+            run_ms(20);
+            ok = synth_preset(3) == 0;
+            loupe_knob(0, 1);
+            run_ms(20);
+            ok &= synth_preset(3) == 1;
+            loupe_knob(0, -2);
+            run_ms(20);
+            CHECK(ok && synth_preset(3) == 0, "knob: a preset a whole cycle");
+        }
         loupe_button(BTN_PATCH, 1); loupe_button(BTN_PATCH, 0);
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(300);

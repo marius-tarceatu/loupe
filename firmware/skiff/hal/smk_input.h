@@ -378,6 +378,7 @@ static void smk__encoders(void)                    /* (Skiff) fm1_input.h fm1__f
     uint32_t e;
     for (e = 0; e < FM1_NENC; e++) {
         uint32_t cur = smk__closed(SMK_ENCC[e][0]) << 1 | smk__closed(SMK_ENCC[e][1]), idx;
+        uint32_t still = fm1_in.enc_still[e];      /* (Loupe) frames the knob had been still */
         volatile int8_t *sub = &fm1_in.enc_sub[e];
         if (cur != fm1_in.enc_last[e]) {           /* (no 2-sample filter: every frame's state counts) */
             fm1_in.enc_last[e] = (uint8_t)cur;
@@ -400,7 +401,9 @@ static void smk__encoders(void)                    /* (Skiff) fm1_input.h fm1__f
         else if ((0x2814u >> idx) & 1u)
             (*sub)--;
         else {                                     /* two states in one frame: the way it was going */
-            int32_t d = *sub > 0 ? 1 : *sub < 0 ? -1 :
+            int32_t d = still > SMK_ENC_GO ? 0 :   /* (Loupe: a knob that was still is not turning fast, either way
+                                                    * is a guess, and a wrong one each time walked it on: nothing) */
+                        *sub > 0 ? 1 : *sub < 0 ? -1 :
                         (uint32_t)(fm1_in.frames - fm1_in.enc_dfr[e]) <= SMK_ENC_GO ? fm1_in.enc_dir[e] : 0;
             *sub = (int8_t)(*sub + 2 * d);
         }

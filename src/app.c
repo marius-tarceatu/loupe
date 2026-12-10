@@ -1534,17 +1534,23 @@ void loupe_button(int id, int down)
     }
 }
 
-static void edit_param(int k, int delta)
+static void edit_param(int k, int delta, int pick)
 {
     const pdesc_t *d = knob_param(k);
-    int t = APP.sel, v, step;
+    int t = APP.sel, v;
     char b[16];
     if (!d) {
         return;
     }
-    step = d->fmt == PF_ENUM || d->max - d->min < 64 || (synth_engine(t) == ENG_EXT && d->id >= 8 && d->id < 16)
-         ? 1 : APP.knob_speed;                   /* (an External knob's CC number: every one reachable) */
-    v = lp_clamp(synth_param(t, d->id) + delta * step, d->min, d->max);
+    if (d->fmt == PF_ENUM || d->max - d->min < 64) {   /* a choice (a wave, an algorithm, an octave) */
+        if (!pick)
+            return;
+        v = lp_clamp(synth_param(t, d->id) + pick, d->min, d->max);
+    } else if (synth_engine(t) == ENG_EXT && d->id >= 8 && d->id < 16) {
+        v = lp_clamp(synth_param(t, d->id) + delta, d->min, d->max);   /* (an External knob's CC number: each one) */
+    } else {
+        v = lp_clamp(synth_param(t, d->id) + delta * APP.knob_speed, d->min, d->max);
+    }
     push(OP_PARAM, t, d->id, v);
     APP.last_knob = (uint8_t)k;
     param_text(t, d->id, v, b);
@@ -1601,18 +1607,33 @@ static void volume_knob(int k, int delta)
     }
 }
 
-void loupe_encoder(int k, int delta)
+/* The keyboard's knobs step every half cycle (smk_input.h): right for a 0..127 setting, too fine for a choice (an
+ * engine, a preset, a mode, a switch, a small range), which moves one a whole cycle (NOTCH steps) turned the same way.
+ * Turning back starts over and a pause forgets a part turn, so a knob nudged on letting go, or half turned and left,
+ * never picks the next one (10 Dec: ORGAN went on to MALLETS). A fast turn keeps what is over a choice */
+#define NOTCH 2
+#define NOTCH_FORGET_MS 1000u
+
+static int notch(int k, int delta)
+{
+    static int8_t acc[LP_NENC];
+    static uint32_t at[LP_NENC];
+    int a = acc[k], n;
+    if (APP.now - at[k] >= NOTCH_FORGET_MS || (a < 0) != (delta < 0))
+        a = 0;
+    at[k] = APP.now;
+    a = lp_clamp(a + delta, -100, 100);
+    n = a / NOTCH;
+    acc[k] = (int8_t)(a - n * NOTCH);
+    return n;
+}
+
+/* pick: the choices to move (a list, a switch); delta: the steps, for a setting */
+static void knob_turn(int k, int delta, int pick)
 {
     int t = APP.sel;
     track_lp_t *tr = &LP.t[t];
     char b[16];
-    if (APP.splash) {                            /* (a knob ends the start screen too: it has no release) */
-        APP.splash = 0;
-        APP.dirty = 1;
-        return;
-    }
-    if (!delta || k < 0 || k >= LP_NENC)
-        return;
     {   /* the knobs have no detents: slow turns move a step at a time, faster ones further (x2, x4, x8), so a
          * 0..127 setting crosses in about a turn turned briskly (it took 12 turns) */
         static uint32_t at[LP_NENC];
@@ -1634,28 +1655,30 @@ void loupe_encoder(int k, int delta)
     switch (APP.page) {
     case PG_MAIN:
     case PG_SOUND:
-        edit_param(k, delta);
+        edit_param(k, delta, pick);
         return;
     case PG_LOOP:
-        if (k == 0)
-            set_quant(t, delta > 0, tr->q_grid, tr->q_str);
-        else if (k == 1)
-            set_quant(t, tr->q_on, lp_clamp(tr->q_grid + delta, 0, QG_COUNT - 1), tr->q_str);
-        else if (k == 2)
-            set_quant(t, tr->q_on, tr->q_grid, lp_clamp(tr->q_str + delta * 5, 0, 100));
-        else if (k == 3)
-            push(OP_MODE, t, delta > 0, 0);
-        else if (k == 4)
+        if (k == 4)                              /* (swing: a setting; the rest are choices) */
             push(OP_SWING, t, lp_clamp(tr->swing + delta * 2 * APP.knob_speed, 0, 127), 0);
+        else if (!pick)
+            break;
+        else if (k == 0)
+            set_quant(t, pick > 0, tr->q_grid, tr->q_str);
+        else if (k == 1)
+            set_quant(t, tr->q_on, lp_clamp(tr->q_grid + pick, 0, QG_COUNT - 1), tr->q_str);
+        else if (k == 2)
+            set_quant(t, tr->q_on, tr->q_grid, lp_clamp(tr->q_str + pick * 5, 0, 100));
+        else if (k == 3)
+            push(OP_MODE, t, pick > 0, 0);
         else if (k == 5)
-            loop_length(t, delta);
-        else if (k == 6 && delta < 0) {
+            loop_length(t, pick);
+        else if (k == 6 && pick < 0) {
             if (looper_auto_lanes(tr)) {
                 push(OP_CLEARAUTO, t, 0, 0);
                 toast("KNOB MOVES CLEARED");
             }
         } else if (k == 7)
-            transpose(t, delta > 0 ? 1 : -1, 0);
+            transpose(t, pick > 0 ? 1 : -1, 0);
         break;
     case PG_FX: {
         /* the FX pages (FX_PAGES): the track's (its sends, pan and duck: parameters, recorded like its knobs), then
@@ -1672,18 +1695,21 @@ void loupe_encoder(int k, int delta)
             push(OP_PARAM, t, d->id == FX_DLY && synth_engine(t) == ENG_DRUMS ? SP_E6 : d->id,   /* (a kit's: its DLY) */
                  lp_clamp(fx_knob_value(t, d) + delta * step, 0, 127));
         } else if (d->id == FXG_TIME || d->id == FXG_SCSRC || d->id == FXG_MTYPE) {
-            push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + (delta > 0 ? 1 : -1), 0,
+            if (pick)
+                push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + (pick > 0 ? 1 : -1), 0,
                                         d->id == FXG_TIME ? FX_NTIMES - 1 : d->id == FXG_MTYPE ? 1 : 8), 0);
         } else {
             push(OP_FX, d->id, lp_clamp(synth_fx(d->id) + delta * step, 0, 127), 0);
         }
         break;
     }
-    case PG_ARP: {
+    case PG_ARP: {                               /* (all choices) */
         const arp_set_t *as = &ARP.s[t];
-        int d1 = delta > 0 ? 1 : -1;
+        int d1 = pick > 0 ? 1 : -1;
+        if (!pick)
+            break;
         if (k == 0)
-            push(OP_ARP, t, AS_ON, delta > 0);
+            push(OP_ARP, t, AS_ON, pick > 0);
         else if (k == 1)
             push(OP_ARP, t, AS_MODE, lp_clamp(as->mode + d1, 0, AM_COUNT - 1));
         else if (k == 2)
@@ -1693,23 +1719,23 @@ void loupe_encoder(int k, int delta)
         else if (k == 4)
             push(OP_ARP, t, AS_GATE, lp_clamp(as->gate + d1 * 5, 10, 100));
         else if (k == 5)
-            push(OP_ARP, t, AS_LATCH, delta > 0);
+            push(OP_ARP, t, AS_LATCH, pick > 0);
         else if (k == 6)
-            push(OP_REPEAT, delta > 0, ARP.rep_rate, 0);
+            push(OP_REPEAT, pick > 0, ARP.rep_rate, 0);
         else if (k == 7)
             push(OP_REPEAT, ARP.rep_on, lp_clamp(ARP.rep_rate + d1, 0, AR_COUNT - 1), 0);
         break;
     }
     case PG_SESSION:
-        if (k == 0) {
-            APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (delta > 0 ? 1 : -1), SM_SAVE, SM_DELETE);
+        if (k == 0 && pick) {
+            APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_DELETE);
             APP.sess_pending = -1;
         }
         break;
     case PG_CPU:                                 /* knob 1: the second core off / on (to compare, 4 Dec) */
-        if (k == 0 && (delta < 0) == (synth_cores() == 2)) {
-            synth_second_core_on(delta > 0);
-            toast(synth_cores() == 2 ? "2 CORES" : delta > 0 ? "CORE 2 NOT AVAILABLE" : "1 CORE");
+        if (k == 0 && pick && (pick < 0) == (synth_cores() == 2)) {
+            synth_second_core_on(pick > 0);
+            toast(synth_cores() == 2 ? "2 CORES" : pick > 0 ? "CORE 2 NOT AVAILABLE" : "1 CORE");
             APP.dirty = 1;
         }
         return;
@@ -1719,22 +1745,22 @@ void loupe_encoder(int k, int delta)
         } else if (k == 0) {
             int bpm10 = lp_clamp(LP.bpm10 + delta * 10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
             push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
-        } else if (k == 1) {
-            push(OP_CLOSEQ, lp_clamp(LP.close_q + delta, 0, 2), 0, 0);
-        } else if (k == 2) {
-            push(OP_COUNTIN, delta > 0, 0, 0);
+        } else if (k == 1 && pick) {
+            push(OP_CLOSEQ, lp_clamp(LP.close_q + pick, 0, 2), 0, 0);
+        } else if (k == 2 && pick) {
+            push(OP_COUNTIN, pick > 0, 0, 0);
         } else if (k == 3) {
             APP.met_level = (uint8_t)lp_clamp(APP.met_level + delta * 4, 0, 127);
             push(OP_CLICK, APP.met_level, 0, 0);
-        } else if (k == 5) {                     /* (knob 5: nothing; the metronome is CHORD's alone, 4 Dec) */
-            int src = lp_clamp(LP.clock_src + (delta > 0 ? 1 : -1), CLK_INT, caps & LP_CAP_NO_TRS_IN ? CLK_USB : CLK_TRS);
+        } else if (k == 5 && pick) {             /* (knob 5: nothing; the metronome is CHORD's alone, 4 Dec) */
+            int src = lp_clamp(LP.clock_src + (pick > 0 ? 1 : -1), CLK_INT, caps & LP_CAP_NO_TRS_IN ? CLK_USB : CLK_TRS);
             if (src != LP.clock_src) {
                 push(OP_CLKSRC, src, 0, 0);
                 toast(src == CLK_INT ? "CLOCK: LOUPE LEADS" : src == CLK_USB ? "CLOCK: FOLLOWS USB" : "CLOCK: FOLLOWS TRS");
                 settings_changed();
             }
-        } else if (k == 6) {
-            APP.theme = (uint8_t)lp_clamp(APP.theme + (delta > 0 ? 1 : -1), 0, LP_NTHEMES - 1);
+        } else if (k == 6 && pick) {
+            APP.theme = (uint8_t)lp_clamp(APP.theme + (pick > 0 ? 1 : -1), 0, LP_NTHEMES - 1);
             settings_changed();
         } else if (k == 7 && looper_following()) {
             toast("THE TEMPO FOLLOWS THE CLOCK");
@@ -1743,9 +1769,10 @@ void loupe_encoder(int k, int delta)
             push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
         }
         break;
-    case PG_PATCH:
-        if (k == 0) {
-            patch_step(t, delta, 0);
+    case PG_PATCH:                               /* (choices: the preset, the engine) */
+        if (!pick) {
+        } else if (k == 0) {
+            patch_step(t, pick, 0);
         } else if (k == 1) {
             static const char *const full[ENG_COUNT] = {"VA SYNTH", "DRUMS", "DX7 KEYS", "EXTERNAL", "ORGAN",
                                                         "MALLETS", "PLUCKED", "STRING MACHINE",
@@ -1757,7 +1784,7 @@ void loupe_encoder(int k, int delta)
             char b[24] = "ENGINE: ";
             while (at < ENG_COUNT - 1 && order[at] != synth_engine(t))
                 at++;
-            e = order[lp_clamp(at + (delta > 0 ? 1 : -1), 0, ENG_COUNT - 1)];
+            e = order[lp_clamp(at + pick, 0, ENG_COUNT - 1)];
             if (e != synth_engine(t)) {
                 push(OP_ENGINE, t, e, 0);
                 cat(b, full[e], sizeof b);
@@ -1766,13 +1793,36 @@ void loupe_encoder(int k, int delta)
         }
         break;
     case PG_SAVEAS:                              /* a letter a knob */
-        saveas_letter(k, delta);                 /* (a step a detent's worth, no speed-up: letters are few) */
+        if (pick)
+            saveas_letter(k, pick);              /* (a choice: no speed-up, letters are few) */
         break;
     default:
         break;
     }
     (void)b;
     APP.dirty = 1;
+}
+
+static int knob_ok(int k, int delta)
+{
+    if (APP.splash) {                            /* (a knob ends the start screen too: it has no release) */
+        APP.splash = 0;
+        APP.dirty = 1;
+        return 0;
+    }
+    return delta && k >= 0 && k < LP_NENC;
+}
+
+void loupe_encoder(int k, int delta)             /* each step a choice too (the emulator's wheel, a MIDI knob) */
+{
+    if (knob_ok(k, delta))
+        knob_turn(k, delta, delta);
+}
+
+void loupe_knob(int k, int steps)                /* the keyboard's own knobs: a choice a whole cycle */
+{
+    if (knob_ok(k, steps))
+        knob_turn(k, steps, notch(k, steps));
 }
 
 void loupe_fader(int i, int v)
