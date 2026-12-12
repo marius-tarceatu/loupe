@@ -775,8 +775,9 @@ static void track_tap(int i)
 {
     if (i != APP.sel)
         select_track(i);
-    else if (APP.sel_at && APP.now - (APP.sel_at & ~1u) < 300u)   /* (| 1 only marks it set: the same ms counts) */
-        ;                                        /* (5 Dec) a second hit within 300 ms of selecting: a bounce */
+    else if (APP.sel_at && APP.now - (APP.sel_at & ~1u) < 60u)    /* (| 1 only marks it set: the same ms counts) */
+        ;                                        /* a second hit within 60 ms of selecting: a bounce (5 Dec: 300 ms;
+                                                  * 12 Dec: a quick double tap, select and record, must record) */
     else
         push(OP_REC, i, 0, 0);
 }

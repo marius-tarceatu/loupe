@@ -1126,7 +1126,7 @@ int main(int argc, char **argv)
     loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);   /* overdub on track 1 */
     run_ms(10);
     loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* select track 7 (ends the overdub) */
-    run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
+    run_ms(350);                              /* (a second press within 60 ms of selecting is a bounce) */
     loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);  /* and arm it */
     run_ms(10);
     {
@@ -2235,7 +2235,7 @@ int main(int argc, char **argv)
         loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
         run_to_tick(LP_BAR + 100);
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
+        run_ms(350);                              /* (a second press within 60 ms of selecting is a bounce) */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* arm track 3 on the next bar */
         run_to_tick(2 * LP_BAR + 200);
         tap_key(12, 100, 100);
@@ -3221,7 +3221,7 @@ int main(int argc, char **argv)
             run_ms(20);
         }
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* track 3, empty: record from stop */
-        run_ms(350);                              /* (a second press within 300 ms of selecting is a bounce) */
+        run_ms(350);                              /* (a second press within 60 ms of selecting is a bounce) */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         {   /* the count-in: four clicks, the first on the press (it went missing: three heard, 2 Dec) */
             long c0 = frame_pos, bf = (long)LP_SR * 600 / LP.bpm10;
@@ -3764,10 +3764,9 @@ int main(int argc, char **argv)
         run_ms(20);
         CHECK(APP.sel == T && LP.t[T].state != TS_ARMED && LP.t[T].state != TS_REC && !LP.t[T].od,
               "pads: a bounced press selects the track without recording");
-        run_ms(400);
-        loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);               /* a real second press */
+        loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);               /* a quick double tap's second (12 Dec) */
         run_ms(20);
-        CHECK(LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC, "pads: a second press after it records");
+        CHECK(LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC, "pads: a quick double tap (~90 ms) records");
         loupe_pad(T, 100, 1); loupe_pad(T, 0, 0);               /* (cancel the take) */
         run_ms(20);
         if (LP.t[T].state == TS_ARMED || LP.t[T].state == TS_REC)
