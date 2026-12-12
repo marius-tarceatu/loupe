@@ -929,6 +929,35 @@ static void scene_pad(int i, int down)
     }
 }
 
+/* a bottom pad (12 Dec): a double tap mutes or unmutes its track (one tap did, and tracks went quiet by
+ * themselves); SHIFT + it clears the track (was a 0.7 s hold). The second tap 60 ms to 0.4 s after the first: a
+ * bounce is quicker, and the pads already wait ~24 ms after a release */
+static void mute_pad(int i)
+{
+    static uint32_t first[LP_NTRK];
+    uint32_t dt = APP.now - first[i];
+    char m[32];
+    if (APP.shift) {
+        APP.shift_used = 1;
+        if (!APP.shift_held)
+            APP.shift = 0;
+        first[i] = 0;
+        push(OP_CLEAR, i, 0, 0);
+        m[0] = 0;
+        cat(m, TRACK_NAME[i], (int)sizeof m);
+        cat(m, " CLEARED", (int)sizeof m);
+        toast(m);
+        return;
+    }
+    if (first[i] && dt >= 60u && dt <= 400u) {
+        first[i] = 0;
+        push(OP_MUTE, i, !LP.t[i].muted, 0);
+        return;
+    }
+    if (!first[i] || dt >= 60u)                  /* (a bounce keeps the first tap's time) */
+        first[i] = APP.now | 1u;
+}
+
 void loupe_pad(int i, int vel, int down)
 {
     if (i < 0 || i >= LP_NPADS || splash_input(SPL_PAD, i, down))
@@ -959,15 +988,8 @@ void loupe_pad(int i, int vel, int down)
             track_tap(i);
         return;
     }
-    i -= 8;                                      /* bottom row: tap mutes, hold clears */
-    if (down) {
-        APP.pad_down[i + 8] = APP.now | 1u;
-        APP.pad_long[i + 8] = 0;
-    } else {
-        if (APP.pad_down[i + 8] && !APP.pad_long[i + 8])
-            push(OP_MUTE, i, !LP.t[i].muted, 0);
-        APP.pad_down[i + 8] = 0;
-    }
+    if (down)
+        mute_pad(i - 8);
 }
 
 void loupe_pad_pressure(int i, int v)
@@ -1995,7 +2017,7 @@ void loupe_control(uint32_t now)
         cat(m, " FULL: NOT COPIED", (int)sizeof m);
         toast(m);
     }
-    for (i = 8; i < 16; i++) {                   /* bottom pads held: clear (a track; SCENES: SHIFT + a scene, 1 s) */
+    for (i = 8; i < 16; i++) {                   /* SCENES: SHIFT + a scene held 1 s clears it */
         uint32_t held = now - APP.pad_down[i];
         if (!APP.pad_down[i])
             continue;
@@ -2016,10 +2038,6 @@ void loupe_control(uint32_t now)
                     scene_msg("SCENE ", s + 1, " CLEARED");
                 }
             }
-        } else if (!APP.pad_long[i] && held > 700u) {
-            APP.pad_long[i] = 1;
-            push(OP_CLEAR, i - 8, 0, 0);
-            toast("TRACK CLEARED");
         }
     }
     if (APP.pop_until && (int32_t)(now - APP.pop_until) >= 0) {

@@ -1174,11 +1174,25 @@ int main(int argc, char **argv)
     /* 5. mute with a bottom pad, then stop */
     loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
     run_ms(20);
-    CHECK(LP.t[0].muted, "a bottom pad tap mutes");
+    CHECK(!LP.t[0].muted, "a bottom pad: one tap doesn't mute (12 Dec)");
+    run_ms(100);
+    loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
+    run_ms(20);
+    CHECK(LP.t[0].muted, "a bottom pad double tap mutes");
     shot("13_muted");
     grab();
     CHECK(count_in(10, 131 + 2, 234, 131 + 9, is_drums) == 0, "main screen: a muted track's strip is greyed");
     loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
+    run_ms(100);
+    loupe_pad(8, 100, 1); run_ms(50); loupe_pad(8, 100, 0);
+    run_ms(20);
+    CHECK(!LP.t[0].muted, "a bottom pad double tap unmutes");
+    loupe_pad(8, 100, 1); run_ms(3); loupe_pad(8, 0, 0); run_ms(4);   /* one tap and its bounce */
+    loupe_pad(8, 100, 1); run_ms(30); loupe_pad(8, 0, 0);
+    run_ms(600);
+    loupe_pad(8, 100, 1); loupe_pad(8, 0, 0);    /* and one more, long after */
+    run_ms(20);
+    CHECK(!LP.t[0].muted, "a bottom pad: a bounced tap, or two taps far apart, don't mute");
     run_ms(1000);
     loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
     run_ms(300);
@@ -2111,11 +2125,13 @@ int main(int argc, char **argv)
         run_ms(20);
         CHECK(t->cur_pass == p2 && synth_param(5, VA_CUT) == lane_at(t, VA_CUT, t->pos), "redo: the moves and the value back");
         /* unmute and play chase the knob too */
+        loupe_pad(13, 100, 1); loupe_pad(13, 100, 0); run_ms(100);
         loupe_pad(13, 100, 1); loupe_pad(13, 100, 0);  /* mute track 6 */
         run_ms(20);
         loupe_encoder(0, -20);                   /* moved live, not recording */
         run_ms(20);
         cut = synth_param(5, VA_CUT);
+        loupe_pad(13, 100, 1); loupe_pad(13, 100, 0); run_ms(100);
         loupe_pad(13, 100, 1); loupe_pad(13, 100, 0);  /* unmute */
         run_ms(20);
         CHECK(t->muted == 0 && synth_param(5, VA_CUT) != cut && synth_param(5, VA_CUT) == lane_at(t, VA_CUT, t->pos),
@@ -2492,6 +2508,7 @@ int main(int argc, char **argv)
         loupe_button(BTN_GLOBE, 1); loupe_button(BTN_GLOBE, 0);
         run_ms(10);
         synth_set_param(0, SP_SLOT0 + 3 * 8 + 0, 90);   /* a drum sound's tune */
+        loupe_pad(10, 100, 1); loupe_pad(10, 100, 0); run_ms(100);
         loupe_pad(10, 100, 1); loupe_pad(10, 100, 0);    /* mute track 3 */
         run_ms(20);
         bpm = LP.bpm10;
