@@ -30,7 +30,8 @@
 
 static uint16_t mr_hash[MR_NTILES];      /* what the page has (0: nothing yet) */
 static uint8_t mr_q[MR_Q] LP_BIG;        /* the records waiting, a ring */
-static uint32_t mr_last[MR_NTILES] LP_BIG;   /* (format 2) where each tile's newest record starts (mr_w then) */
+static uint16_t mr_last[MR_NTILES] LP_BIG;   /* (format 2) a tile's record still waiting: 0x8000 | where it starts (low
+                                              * 15 bits: the queue spans less); 0 none (cleared as it leaves) */
 static uint32_t mr_r, mr_w;              /* (byte counts; r == w empty) */
 static uint32_t mr_stale_rows, mr_until;
 static uint8_t mr_active, mr_fmt = 1;
@@ -46,7 +47,7 @@ void mirror_set(int on, uint32_t now, int fmt)
             mr_fmt = (uint8_t)fmt;
             for (i = 0; i < MR_NTILES; i++) {
                 mr_hash[i] = 0;
-                mr_last[i] = ~0u;
+                mr_last[i] = 0;
             }
             mr_r = mr_w = 0;
             mr_stale_rows = (1u << MR_ROWS) - 1u;   /* the whole screen, from its next drawing */
@@ -173,10 +174,11 @@ void mirror_band(const uint16_t *px, int y0, int h)
                     n = np;
                 }
                 if (mr_fmt >= 2) {               /* its last record still waiting: replaced */
-                    uint32_t old = mr_last[id];
-                    if (mr_w - old <= mr_w - mr_r)   /* (~0u: none; a sent one is behind mr_r) */
-                        mr_q[(old + 2u) % MR_Q] |= MR_OLD;
-                    mr_last[id] = at;
+                    if (mr_last[id]) {
+                        uint32_t d = ((at & 0x7FFFu) - (mr_last[id] & 0x7FFFu)) & 0x7FFFu;
+                        mr_q[(at - d + 2u) % MR_Q] |= MR_OLD;
+                    }
+                    mr_last[id] = (uint16_t)(0x8000u | (at & 0x7FFFu));
                 }
                 q_put((uint8_t)(3 + n));
                 q_put((uint8_t)id);
@@ -207,13 +209,15 @@ int mirror_take(uint8_t *out, int max)
 {
     int n = 0;
     while (mr_r != mr_w) {
-        int len = mr_q[mr_r % MR_Q], k;
-        if (mr_q[(mr_r + 2u) % MR_Q] & MR_OLD) { /* replaced by a newer drawing of the tile */
+        int len = mr_q[mr_r % MR_Q], k, hi = mr_q[(mr_r + 2u) % MR_Q], id = mr_q[(mr_r + 1u) % MR_Q] | (hi & 15) << 8;
+        if (hi & MR_OLD) {                       /* replaced by a newer drawing of the tile */
             mr_r += (uint32_t)len;
             continue;
         }
         if (n + len > max)
             break;
+        if (!(hi & 0x20) && id < MR_NTILES && mr_last[id] == (uint16_t)(0x8000u | (mr_r & 0x7FFFu)))
+            mr_last[id] = 0;                     /* (sent: no longer waiting) */
         for (k = 0; k < len; k++)
             out[n + k] = mr_q[(mr_r + (uint32_t)k) % MR_Q];
         n += len;
