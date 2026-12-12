@@ -132,8 +132,10 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
 - **the Screen page** (the site's screen.html, Chrome or Edge; the keyboard on USB): the keyboard's screen on the
   computer at 720, 960 or 1200 pixels, sharp, to record as a video (MP4 where the browser makes one, with the
   keyboard's sound from its USB audio if picked), save as a picture, or capture with OBS. The keyboard sends only the
-  8 x 8 tiles that change (src/mirror.c, ~20 KB for a whole screen, a few KB a second while playing), and only while
-  the page asks
+  8 x 8 tiles that change (src/mirror.c: as runs or a small palette, whichever is shorter, ~15 KB for a whole screen,
+  ~35 KB a second with 8 loops playing), only the newest of a tile when the link falls behind, and only while the page
+  asks. Timing Steady shows each whole frame 250 ms after the keyboard drew it, always, so the picture keeps one
+  delay behind the sound: in OBS, the keyboard's sound gets that Sync Offset (the page says it)
 - **USB audio** comes with the hardware stage
 
 ## Quantize and knob recording (step 5)

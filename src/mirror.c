@@ -11,7 +11,18 @@
  *
  * The queue holds 12 KB. A tile that doesn't fit stays as the page had it and its row is marked; once the queue has
  * room again the firmware draws those rows again (mirror_stale), and the changed tiles go then. Nothing here costs
- * anything while the mirror is off. Control context (the firmware's main loop draws the screen). */
+ * anything while the mirror is off. Control context (the firmware's main loop draws the screen).
+ *
+ * Format 2 (12 Dec; when the page asks for it): the id's high byte carries a kind in bits 4..6 and the records are
+ *   kind 0: the runs above
+ *   kind 1: a palette, for a tile of 16 colours or fewer, when it is the shorter: k (1..16), the k colours (RGB565,
+ *           high byte first), then each pixel's index in b bits (b = 0, 1, 2, 3, 4 for k = 1, 2, 3..4, 5..8,
+ *           9..16), packed from each byte's low bit up (the piano roll's tiles, 3 to 5 colours: half the bytes)
+ *   kind 2: a frame's end: the screen as drawn at that time is complete up to here. 4 bytes, the keyboard's
+ *           milliseconds (low byte first), then 1 if some rows didn't fit the queue (they follow)
+ * and a tile drawn again while its last record still waits replaces it (the old one is never sent: when the link
+ * falls behind, only the newest of each tile goes). The page shows each frame a fixed time after it was drawn,
+ * so the picture keeps one steady delay behind the sound (web/screen.js). */
 #include "mirror.h"
 #include "loupe.h"
 
@@ -19,17 +30,24 @@
 
 static uint16_t mr_hash[MR_NTILES];      /* what the page has (0: nothing yet) */
 static uint8_t mr_q[MR_Q] LP_BIG;        /* the records waiting, a ring */
+static uint32_t mr_last[MR_NTILES] LP_BIG;   /* (format 2) where each tile's newest record starts (mr_w then) */
 static uint32_t mr_r, mr_w;              /* (byte counts; r == w empty) */
 static uint32_t mr_stale_rows, mr_until;
-static uint8_t mr_active;
+static uint8_t mr_active, mr_fmt = 1;
+#define MR_MARK 8                        /* a frame's end record */
+#define MR_OLD 0x80u                     /* (in a waiting record's third byte: replaced, skipped) */
 
-void mirror_set(int on, uint32_t now)
+void mirror_set(int on, uint32_t now, int fmt)
 {
+    fmt = fmt >= 2 ? 2 : 1;
     if (on) {
-        if (!mr_active) {
+        if (!mr_active || fmt != mr_fmt) {
             int i;
-            for (i = 0; i < MR_NTILES; i++)
+            mr_fmt = (uint8_t)fmt;
+            for (i = 0; i < MR_NTILES; i++) {
                 mr_hash[i] = 0;
+                mr_last[i] = ~0u;
+            }
             mr_r = mr_w = 0;
             mr_stale_rows = (1u << MR_ROWS) - 1u;   /* the whole screen, from its next drawing */
         }
@@ -41,10 +59,12 @@ void mirror_set(int on, uint32_t now)
     }
 }
 
+int mirror_format(void) { return mr_fmt; }
+
 int mirror_on(uint32_t now)
 {
     if (mr_active && (int32_t)(now - mr_until) > 0)
-        mirror_set(0, now);
+        mirror_set(0, now, mr_fmt);
     return mr_active;
 }
 
@@ -54,31 +74,66 @@ static void q_put(uint8_t b)
     mr_w++;
 }
 
-/* a tile's 64 pixels (row-major) as runs, into the queue (room checked by the caller) */
-static void tile_code(const uint16_t *t)
+/* a tile's 64 pixels (row-major) as runs, into o (MR_RECMAX - 3 bytes at most): the bytes */
+static int tile_runs(const uint16_t *t, uint8_t *o)
 {
-    int i = 0;
+    int i = 0, w = 0;
     while (i < MR_T * MR_T) {
         int r = 1;
         while (i + r < MR_T * MR_T && t[i + r] == t[i] && r < 128)
             r++;
         if (r >= 2) {                            /* a run */
-            q_put((uint8_t)(r - 1));
-            q_put((uint8_t)(t[i] >> 8));
-            q_put((uint8_t)t[i]);
+            o[w++] = (uint8_t)(r - 1);
+            o[w++] = (uint8_t)(t[i] >> 8);
+            o[w++] = (uint8_t)t[i];
             i += r;
         } else {                                 /* literals, up to the next run of two */
             int n = 1, k;
             while (i + n < MR_T * MR_T && n < 128 && !(i + n + 1 < MR_T * MR_T && t[i + n] == t[i + n + 1]))
                 n++;
-            q_put((uint8_t)(0x7F + n));
+            o[w++] = (uint8_t)(0x7F + n);
             for (k = 0; k < n; k++) {
-                q_put((uint8_t)(t[i + k] >> 8));
-                q_put((uint8_t)t[i + k]);
+                o[w++] = (uint8_t)(t[i + k] >> 8);
+                o[w++] = (uint8_t)t[i + k];
             }
             i += n;
         }
     }
+    return w;
+}
+
+/* (format 2) the tile as a palette into o: the bytes, 0 if it has more than 16 colours */
+static int tile_palette(const uint16_t *t, uint8_t *o)
+{
+    uint16_t pal[16];
+    uint8_t ix[MR_T * MR_T];
+    int k = 0, i, j, b, w;
+    for (i = 0; i < MR_T * MR_T; i++) {
+        for (j = 0; j < k && pal[j] != t[i]; j++)
+            ;
+        if (j == k) {
+            if (k == 16)
+                return 0;
+            pal[k++] = t[i];
+        }
+        ix[i] = (uint8_t)j;
+    }
+    b = k <= 1 ? 0 : k <= 2 ? 1 : k <= 4 ? 2 : k <= 8 ? 3 : 4;
+    o[0] = (uint8_t)k;
+    for (j = 0; j < k; j++) {
+        o[1 + 2 * j] = (uint8_t)(pal[j] >> 8);
+        o[2 + 2 * j] = (uint8_t)pal[j];
+    }
+    w = 1 + 2 * k;
+    for (j = 0; j < 8 * b; j++)
+        o[w + j] = 0;
+    for (i = 0; b && i < MR_T * MR_T; i++) {
+        int bit = i * b;
+        o[w + (bit >> 3)] |= (uint8_t)(ix[i] << (bit & 7));
+        if ((bit & 7) + b > 8)
+            o[w + (bit >> 3) + 1] |= (uint8_t)(ix[i] >> (8 - (bit & 7)));
+    }
+    return w + 8 * b;
 }
 
 void mirror_band(const uint16_t *px, int y0, int h)
@@ -103,21 +158,49 @@ void mirror_band(const uint16_t *px, int y0, int h)
                 hs = 1;
             if (hs == mr_hash[id])
                 continue;
-            if (MR_Q - (mr_w - mr_r) < MR_RECMAX) {   /* no room: the page keeps the old one for now */
+            if (MR_Q - (mr_w - mr_r) < MR_RECMAX + MR_MARK) {   /* no room: the page keeps the old one for now (a
+                                                               * frame's end always fits) */
                 mr_stale_rows |= 1u << ty;
                 continue;
             }
             {
+                uint8_t runs[MR_RECMAX], pal[1 + 32 + 32];
+                int nr = tile_runs(t, runs), np = mr_fmt >= 2 ? tile_palette(t, pal) : 0, k, n = nr;
+                const uint8_t *body = runs;
                 uint32_t at = mr_w;
-                q_put(0);
+                if (np && np < nr) {
+                    body = pal;
+                    n = np;
+                }
+                if (mr_fmt >= 2) {               /* its last record still waiting: replaced */
+                    uint32_t old = mr_last[id];
+                    if (mr_w - old <= mr_w - mr_r)   /* (~0u: none; a sent one is behind mr_r) */
+                        mr_q[(old + 2u) % MR_Q] |= MR_OLD;
+                    mr_last[id] = at;
+                }
+                q_put((uint8_t)(3 + n));
                 q_put((uint8_t)id);
-                q_put((uint8_t)(id >> 8));
-                tile_code(t);
-                mr_q[at % MR_Q] = (uint8_t)(mr_w - at);
+                q_put((uint8_t)(id >> 8 | (body == pal ? 0x10 : 0)));
+                for (k = 0; k < n; k++)
+                    q_put(body[k]);
             }
             mr_hash[id] = (uint16_t)hs;
         }
     }
+}
+
+void mirror_frame(uint32_t now)
+{
+    if (!mr_active || mr_fmt < 2 || MR_Q - (mr_w - mr_r) < MR_MARK)
+        return;
+    q_put(MR_MARK);
+    q_put(0);
+    q_put(0x20);
+    q_put((uint8_t)now);
+    q_put((uint8_t)(now >> 8));
+    q_put((uint8_t)(now >> 16));
+    q_put((uint8_t)(now >> 24));
+    q_put(mr_stale_rows ? 1 : 0);
 }
 
 int mirror_take(uint8_t *out, int max)
@@ -125,6 +208,10 @@ int mirror_take(uint8_t *out, int max)
     int n = 0;
     while (mr_r != mr_w) {
         int len = mr_q[mr_r % MR_Q], k;
+        if (mr_q[(mr_r + 2u) % MR_Q] & MR_OLD) { /* replaced by a newer drawing of the tile */
+            mr_r += (uint32_t)len;
+            continue;
+        }
         if (n + len > max)
             break;
         for (k = 0; k < len; k++)

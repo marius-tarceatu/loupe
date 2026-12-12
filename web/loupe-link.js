@@ -75,10 +75,11 @@ export class LoupeLink {
     });
   }
   // the screen mirror on or off (the Screen page; say it again every few seconds or it stops after 20 s)
-  async screen(on) {
-    const r = await this.req(CMD.SCREEN, [on ? 1 : 0]);
+  // fmt: the records this page reads (2: palettes, frame ends; src/mirror.c); the reply's fmt: what it will send
+  async screen(on, fmt = 2) {
+    const r = await this.req(CMD.SCREEN, [on ? 1 : 0, fmt]);
     if (r.length < 11) throw new Error('this Loupe build has no screen mirror yet: install a newer one');
-    return { on: !!r[5], w: get7(r, 6, 2), h: get7(r, 8, 2), tile: r[10] };
+    return { on: !!r[5], w: get7(r, 6, 2), h: get7(r, 8, 2), tile: r[10], fmt: r.length >= 12 ? r[11] : 1 };
   }
   async info() {
     const r = await this.req(CMD.INFO);

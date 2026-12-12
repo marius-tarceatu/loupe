@@ -58,17 +58,22 @@
       <option value="4" selected>960 &times; 960</option>
       <option value="5">1200 &times; 1200</option>
     </select></label>
+    <label class="muted small">Timing <select id="timing">
+      <option value="steady" selected>Steady (for recording)</option>
+      <option value="fast">As fast as possible</option>
+    </select></label>
     <label class="muted small">Sound <select id="sound"><option value="">No sound</option></select></label>
     <button id="rec" class="chip rec" type="button">Record</button>
     <button id="snap" class="chip" type="button">Save a picture</button>
     <span id="live" class="muted small live"></span>
   </div>
+  <p id="timing-note" class="hint muted" style="text-align:center"></p>
 
   <p class="hint muted" style="margin-top:22px">Works in Chrome or Edge on a computer. Allow the page to use MIDI when the
     browser asks. <b>Record</b> saves a video of the screen (MP4 where the browser can make one, otherwise WebM) when you
     stop it; pick the keyboard under <b>Sound</b> to have its sound in the same file (the browser asks to use it the first
-    time). Keep this tab in front while recording. With OBS, capture this window instead (the screen only changes where
-    the keyboard's does). On Windows one program at a time can use the keyboard's MIDI, so close Ableton or other music
+    time). Keep this tab in front while recording. With OBS, capture this window instead (Window Capture, method
+    Windows 10 (1903 and up)), with <b>Timing</b> on Steady and the Sync Offset it shows on the keyboard's sound. On Windows one program at a time can use the keyboard's MIDI, so close Ableton or other music
     apps first; the Library page can stay open in another tab.</p>
   <p class="muted small">Version __VERSION__ &middot; GPL-3.0 &middot; Nothing leaves this computer: the page talks only to the keyboard.</p>
 </main>

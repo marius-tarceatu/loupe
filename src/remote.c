@@ -258,11 +258,12 @@ void remote_frame(const uint8_t *p, int n, void (*send)(const uint8_t *msg, int 
         o[w++] = (uint8_t)(n >= 1 && p[0] < LP_SLOTS ? (app_request_load(p[0]) ? 0 : app_recording() ? 3 : 1) : 5);
         break;
     case RM_SCREEN:
-        mirror_set(n >= 1 && p[0], APP.now);
+        mirror_set(n >= 1 && p[0], APP.now, n >= 2 ? p[1] : 1);   /* (p[1]: the records the page reads, 12 Dec) */
         o[w++] = (uint8_t)mirror_on(APP.now);
         w += put_n(o + w, MR_W, 2);
         w += put_n(o + w, MR_H, 2);
         o[w++] = MR_T;
+        o[w++] = (uint8_t)mirror_format();
         break;
     default:
         o[w++] = 5;

@@ -18,11 +18,12 @@ const ready = new Promise((res) => {
     if (s === 'READY') return res();
     if (s.startsWith('SHOT ')) { const w = shotWait; shotWait = null; if (w) w(parseInt(s.slice(5), 16)); return; }
     const b = Uint8Array.from(s.match(/../g).map((h) => parseInt(h, 16)));
-    if (S.isScreenFrame(b)) { if (copy.frame(b) < 0) badFrames++; return; }
+    if (S.isScreenFrame(b)) { if (copy.frame(b, clock) < 0) badFrames++; return; }
     link.frame(b);
   });
 });
 link = new L.LoupeLink({ send: (bytes) => sim.stdin.write(hex(bytes) + '\n') });
+const clock = 0;                               // (frames arrive "at once": the keyboard's times alone space them)
 
 try {
   await ready;
@@ -82,7 +83,9 @@ try {
   // the Screen page (5 Dec): SCREEN on, the tiles rebuilt into the screen as the keyboard draws it
   const shot = () => new Promise((res) => { shotWait = res; sim.stdin.write('!shot\n'); });
   const on = await link.screen(true);
-  check(on.on && on.w === 240 && on.h === 240 && on.tile === 8, 'screen: SCREEN on (240 x 240, 8-pixel tiles)');
+  copy.fmt = on.fmt;
+  check(on.on && on.w === 240 && on.h === 240 && on.tile === 8 && on.fmt === 2,
+    'screen: SCREEN on (240 x 240, 8-pixel tiles, format 2)');
   let want = await shot();
   check(!badFrames && copy.tiles >= 900 && copy.hash() === want,
     'screen: the copy is the screen (' + copy.tiles + ' tiles, ' + copy.bytes + ' bytes)' + (badFrames ? ', ' + badFrames + ' bad frames' : ''));
@@ -93,6 +96,17 @@ try {
   const t1 = copy.tiles;
   want = await shot();
   check(copy.tiles === t1 && copy.hash() === want, 'screen: nothing sent while nothing changes');
+  // (12 Dec) held frames: shown a steady time after they were drawn, none before
+  copy.held = true;
+  sim.stdin.write('!btn 10\n');                // GLOBE again: back
+  want = await shot();
+  const n0 = copy.frames.length;
+  copy.present(clock, 250);
+  const early = copy.hash();
+  copy.present(clock + 1000, 250);
+  check(!badFrames && n0 > 0 && early !== want && copy.hash() === want && copy.frames.length === 0,
+    'screen: frames held, shown 250 ms after they were drawn (' + n0 + ' frames)');
+  copy.held = false;
   const off = await link.screen(false);
   check(!off.on, 'screen: SCREEN off');
 } catch (e) {

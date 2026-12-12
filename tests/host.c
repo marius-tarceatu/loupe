@@ -569,7 +569,9 @@ static void mr_draw(uint32_t rows)               /* the bands holding these tile
             loupe_screen_band(mr_fb + b * 40 * 240, b * 40, 40);
             mirror_band(mr_fb + b * 40 * 240, b * 40, 40);
         }
+    mirror_frame(APP.now);                       /* (format 2: the frame's end, as the firmware marks it) */
 }
+static int mr_marks, mr_pal;                     /* (format 2: frame ends seen, palette tiles) */
 static int mr_frame(const uint8_t *f, int n)     /* a 49 frame into mr_pc: the tiles it carried, -1 if malformed */
 {
     uint8_t raw[RM_SCREEN_RAW + 8];
@@ -580,9 +582,31 @@ static int mr_frame(const uint8_t *f, int n)     /* a 49 frame into mr_pc: the t
     if (m < 0)
         return -1;
     while (i < m) {
-        int len = raw[i], id = raw[i + 1] | raw[i + 2] << 8, k = i + 3, px = 0;
-        if (len < 4 || i + len > m || id >= MR_NTILES)
+        int len = raw[i], id = raw[i + 1] | (raw[i + 2] & 15) << 8, kind = raw[i + 2] >> 4, k = i + 3, px = 0;
+        if (len < 4 || i + len > m || id >= MR_NTILES || kind > 2)
             return -1;
+        if (kind == 2) {                         /* a frame's end: the time and a flag */
+            if (len != 8)
+                return -1;
+            mr_marks++;
+            i += len;
+            continue;
+        }
+        if (kind == 1) {                         /* a palette */
+            int pk = raw[k], bb = pk <= 1 ? 0 : pk <= 2 ? 1 : pk <= 4 ? 2 : pk <= 8 ? 3 : 4, q;
+            if (pk < 1 || pk > 16 || len != 4 + 2 * pk + 8 * bb)
+                return -1;
+            for (q = 0; q < 64; q++) {
+                int bit = q * bb, v = bb ? ((raw[k + 1 + 2 * pk + (bit >> 3)] | raw[k + 1 + 2 * pk + ((bit >> 3) + 1 < 8 * bb ? (bit >> 3) + 1 : (bit >> 3))] << 8) >> (bit & 7)) & ((1 << bb) - 1) : 0;
+                if (v >= pk)
+                    return -1;
+                mr_pc[((id / MR_COLS) * 8 + q / 8) * 240 + (id % MR_COLS) * 8 + q % 8] = (uint16_t)(raw[k + 1 + 2 * v] << 8 | raw[k + 2 + 2 * v]);
+            }
+            mr_pal++;
+            i += len;
+            tiles++;
+            continue;
+        }
         while (px < 64 && k < i + len) {
             int c = raw[k++], r = c < 0x80 ? c + 1 : c - 0x7F, lit = c >= 0x80;
             while (r-- > 0 && px < 64) {
@@ -3798,7 +3822,7 @@ int main(int argc, char **argv)
         memset(mr_pc, 0, sizeof mr_pc);
         mr_nrep = 0;
         remote_frame(req, 6, mr_cap);             /* SCREEN on, as the page asks */
-        CHECK(mr_nrep == 11 && mr_rep[3] == 0x48 && mr_rep[4] == 9 && mr_rep[5] == 1 && (mr_rep[6] | mr_rep[7] << 7) == 240
+        CHECK(mr_nrep == 12 && mr_rep[11] == 1 && mr_rep[3] == 0x48 && mr_rep[4] == 9 && mr_rep[5] == 1 && (mr_rep[6] | mr_rep[7] << 7) == 240
               && mr_rep[10] == 8 && mirror_on(APP.now), "screen mirror: SCREEN on answers 240 x 240, 8-pixel tiles");
         mr_draw(~0u);
         b0 = mr_sync(0, &redraw);
@@ -3853,6 +3877,43 @@ int main(int argc, char **argv)
         printf("   mirror: a page change %ld bytes; %d redraws in all\n", b1, redraw);
         CHECK(!diff && redraw > 0 && b3 > 0 && b3 < 4000, "screen mirror: playing sends only what moved (a few KB a tenth)");
         (void)bad;
+        {   /* format 2 (12 Dec): palettes where shorter, a newer drawing of a tile replacing one still waiting, a
+             * frame's end after each drawing; the copy still the screen, in fewer bytes */
+            uint8_t req2[7] = {0x7D, 0x4C, 0x50, RM_SCREEN, 9, 1, 2};
+            long c0, c3;
+            int p0;
+            memset(mr_pc, 0, sizeof mr_pc);
+            mr_nrep = 0;
+            remote_frame(req2, 7, mr_cap);
+            CHECK(mr_nrep == 12 && mr_rep[11] == 2 && mirror_format() == 2, "screen mirror: the page asks for format 2, gets it");
+            mr_marks = mr_pal = 0;
+            mr_draw(~0u);
+            c0 = mr_sync(0, &redraw);
+            for (diff = 0, i = 0; i < 240 * 240; i++)
+                diff += mr_fb[i] != mr_pc[i];
+            CHECK(c0 > 0 && !diff && mr_marks > 0, "screen mirror (2): the copy is the screen, frames marked");
+            p0 = mr_pal;
+            for (c3 = 0, i = 0; i < 10; i++) {    /* playing, as above */
+                run_ms(100);
+                mr_draw(~0u);
+                c3 += mr_sync(0, &redraw);
+            }
+            c3 /= 10;
+            for (diff = 0, i = 0; i < 240 * 240; i++)
+                diff += mr_fb[i] != mr_pc[i];
+            printf("   mirror (2): the whole screen %ld bytes (was %ld), playing %ld bytes a tenth (was %ld), %d palettes\n",
+                   c0, b0, c3, b3, mr_pal);
+            CHECK(!diff && c0 < b0 * 9 / 10 && c3 > 0 && c3 < 4000 && mr_pal > p0,
+                  "screen mirror (2): the whole screen in fewer bytes (palettes); playing, a little");
+            for (i = 0; i < 5; i++) {             /* drawn 5 times without sending: each tile's newest goes alone */
+                run_ms(100);
+                mr_draw(~0u);
+            }
+            c3 = mr_sync(0, &redraw);
+            for (diff = 0, i = 0; i < 240 * 240; i++)
+                diff += mr_fb[i] != mr_pc[i];
+            CHECK(!diff && c3 < 5 * b3, "screen mirror (2): behind, only the newest of each tile goes");
+        }
         run_ms((int)MR_KEEP_MS + 1000);
         CHECK(!mirror_on(APP.now), "screen mirror: off after 20 s without the Screen page");
         mr_draw(~0u);

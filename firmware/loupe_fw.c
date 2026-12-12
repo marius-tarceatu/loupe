@@ -187,6 +187,7 @@ static void screen_now(void)
         band_draw(b, 1);
     lcd_sync();
     band_next = -1;
+    mirror_frame(fm1_ms);
 }
 
 static void screen_message(const char *title, const char *line)
@@ -214,8 +215,10 @@ static void screen_poll(void)
     if (!lcd_idle())
         return;
     band_draw((uint32_t)band_next, 0);
-    if (++band_next >= (int8_t)NBANDS)
+    if (++band_next >= (int8_t)NBANDS) {
         band_next = -1;
+        mirror_frame(fm1_ms);                          /* (the Screen page shows it whole, at a steady delay) */
+    }
 }
 
 /* ------------------------------------------------------------ the plain text --- */

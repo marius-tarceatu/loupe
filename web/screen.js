@@ -44,7 +44,23 @@ ticker.onmessage = (e) => {
   if (e.data === 'keep') keepAlive();
   else if (e.data === 'frame') paint(true);
   else if (e.data === 'stats') stats();
+  else if (e.data === 'present' && copy.present(performance.now(), delay())) schedule();
 };
+
+// ---- timing: each frame shown a fixed time after the keyboard drew it, so the picture keeps one delay behind the
+// sound (OBS: the keyboard's sound delayed as much, its Sync Offset); or as soon as it comes ----
+const STEADY_MS = 250, OBS_EXTRA_MS = 10;        // (the browser and OBS's capture take ~a frame, the sound ~as long)
+const delay = () => ($('timing').value === 'steady' && copy.fmt >= 2 ? STEADY_MS : 0);
+function timingNote() {
+  const n = $('timing-note');
+  if (!live) { n.textContent = ''; return; }
+  if (copy.fmt < 2) { n.textContent = 'This keyboard runs an older Loupe: the picture comes as fast as it can.'; return; }
+  n.innerHTML = delay()
+    ? `The picture shows ${STEADY_MS} ms after the keyboard draws it, always. In OBS, give the keyboard's sound a
+       <b>Sync Offset</b> of <b>${STEADY_MS + OBS_EXTRA_MS} ms</b> (Advanced Audio Properties) and they line up.`
+    : 'The picture shows as soon as it arrives: quickest, but its delay varies (not for recording with OBS).';
+}
+$('timing').onchange = () => { timingNote(); if (recDelay) recDelay.delayTime.value = delay() / 1000; };
 
 // ---- drawing: the 240 x 240 copy, scaled up with sharp pixels ----
 let pending = false, painted = 0;
@@ -71,8 +87,10 @@ function stats() {
   const kb = (copy.bytes - lastBytes) / 1024;
   lastBytes = copy.bytes;
   const r = rec ? `<span class="dot"></span>${clock((performance.now() - recAt) / 1000)} · ` : '';
-  $('live').innerHTML = live ? `${r}${painted} updates/s · ${kb.toFixed(1)} KB/s` : '';
+  const late = copy.shown ? ` · ${Math.round(100 - (100 * copy.late) / copy.shown)}% on time` : '';
+  $('live').innerHTML = live ? `${r}${painted} updates/s · ${kb.toFixed(1)} KB/s${delay() ? late : ''}` : '';
   painted = 0;
+  copy.late = copy.shown = 0;
 }
 function clock(s) {
   s = Math.floor(s);
@@ -121,7 +139,12 @@ function attach(i, o) {
     if (d[0] !== 0xf0) return;
     const f = d.subarray(1, d[d.length - 1] === 0xf7 ? d.length - 1 : d.length);
     if (isScreenFrame(f)) {
-      if (copy.frame(f) > 0) schedule();
+      const n = copy.frame(f, performance.now());
+      if (copy.held) {
+        if (!delay() && copy.present(performance.now(), 0)) schedule();
+      } else if (n > 0) {
+        schedule();
+      }
     } else {
       link.frame(f);
     }
@@ -136,7 +159,12 @@ $('connect').onclick = connect;
 
 async function start() {
   try {
-    await link.screen(true);
+    await link.screen(false);                    // (off first: on again sends the whole screen, as this page has none)
+    const r = await link.screen(true);
+    copy.fmt = r.fmt;
+    copy.held = r.fmt >= 2;
+    copy.frames = [];
+    copy.pending = [];
   } catch (e) {
     live = false;
     $('tools').classList.add('off');
@@ -151,6 +179,8 @@ async function start() {
   say('Connected: ' + input.name + '. The keyboard\'s screen shows below.');
   ticker.postMessage(['keep', 3000]);
   ticker.postMessage(['stats', 1000]);
+  ticker.postMessage(['present', 8]);
+  timingNote();
 }
 let missed = 0;
 async function keepAlive() {                     // the keyboard stops sending 20 s after the last of these
@@ -202,7 +232,7 @@ $('sound').onchange = () => { if ($('sound').value === '?') listSound(true); };
 listSound(false);
 
 // ---- recording: the canvas at 30 frames a second, the sound if picked, into one file saved when it stops ----
-let rec = null, recAt = 0, recAudio = null;
+let rec = null, recAt = 0, recAudio = null, recCtx = null, recDelay = null;
 function pickType(sound) {
   const v = ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1.42E01F', 'video/mp4;codecs=avc1', 'video/mp4',
     'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
@@ -221,7 +251,14 @@ async function startRec() {
     try {
       recAudio = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: dev }, echoCancellation: false,
         noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } } });
-      recAudio.getAudioTracks().forEach((t) => stream.addTrack(t));
+      // (the sound as late as the picture: through a delay as long as the steady timing's)
+      recCtx = new AudioContext({ latencyHint: 'playback' });
+      recDelay = recCtx.createDelay(1);
+      recDelay.delayTime.value = delay() / 1000;
+      const out = recCtx.createMediaStreamDestination();
+      out.channelCount = 2;
+      recCtx.createMediaStreamSource(recAudio).connect(recDelay).connect(out);
+      out.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
     } catch (e) {
       say('The sound input could not be opened (' + e.message + '). Recording without sound.', true);
       recAudio = null;
@@ -255,6 +292,8 @@ async function startRec() {
 function stopAudio() {
   if (recAudio) recAudio.getTracks().forEach((t) => t.stop());
   recAudio = null;
+  if (recCtx) recCtx.close();
+  recCtx = recDelay = null;
   ticker.postMessage(['frame', 0]);
 }
 $('rec').onclick = () => {
