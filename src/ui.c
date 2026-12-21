@@ -88,18 +88,40 @@ static void main_header(void)
         scat(b, LP.clock_src == CLK_USB ? " USB" : " TRS");
         if (!ticking && blink(500))
             b[0] = 0;
+    } else if (looper_meter() != MT_44) {        /* (21 Dec) the time signature, when not 4/4 */
+        char d[8];
+        scat(b, " ");
+        fmt_int(d, LP_METER[looper_meter()].num);
+        scat(b, d);
+        scat(b, "/");
+        fmt_int(d, LP_METER[looper_meter()].den);
+        scat(b, d);
     } else {
         scat(b, " BPM");
     }
     gfx_text(23, 0, &FONT_M, b, C_ACC_INK);
-    for (i = 0; i < 4; i++) {                     /* the beat dots */
-        int cx = 101 + i * 12;
-        if (playing && LP.xport == XP_PLAYING && beat == i + 1)
-            gfx_disc(cx, 10, 4, C_ACC_INK);
-        else if (playing && LP.xport == XP_COUNTIN && beat == i + 1)
-            gfx_disc(cx, 10, 4, C_REC);
-        else
-            gfx_ring(cx, 10, 4, 1, C_ACC_DIM);
+    {                                             /* the beat dots: one a beat; (21 Dec) in 6/8, 7/8 ...: one a group
+                                                   * (6/8's two), lit through it */
+        const meter_t *mt = &LP_METER[looper_meter()];
+        int nd = 0, cur = -1, sp, r;
+        for (i = 0; i < mt->num; i++) {
+            int g = mt->den == 4 || (mt->groups >> i & 1) || !i;
+            if (g)
+                nd++;
+            if (playing && beat == i + 1)
+                cur = nd - 1;
+        }
+        sp = nd <= 4 ? 12 : 8;
+        r = nd <= 4 ? 4 : 3;
+        for (i = 0; i < nd; i++) {
+            int cx = 101 + i * sp;
+            if (cur == i && LP.xport == XP_PLAYING)
+                gfx_disc(cx, 10, r, C_ACC_INK);
+            else if (cur == i && LP.xport == XP_COUNTIN)
+                gfx_disc(cx, 10, r, C_REC);
+            else
+                gfx_ring(cx, 10, r, 1, C_ACC_DIM);
+        }
     }
     x = 236;
     if (playing && LP.xport == XP_PLAYING) {
@@ -1189,8 +1211,19 @@ static void global_page2(void)
     on = k == 5;
     y = gl_row(5, 5, "KEY", on);
     gl_tab(232, y + GL_MID - 8, &FONT_M, roots[APP.sroot % 12], on ? C_ACC : APP.scale ? C_INK : C_MUTED);
-    y = gl_row(6, -1, "", 0);
-    gfx_text(10, y + GL_MID - 8, &FONT_S, APP.scale ? "THE SONG KEEPS ITS SCALE" : "TAP TEMPO: SHIFT + CHORD", C_SOFT);
+    on = k == 6;                                 /* (21 Dec) the time signature: the song keeps it */
+    y = gl_row(6, 6, "TIME SIGNATURE", on);
+    {
+        const meter_t *mt = &LP_METER[looper_meter()];
+        char d[4];
+        b[0] = 0;
+        fmt_int(d, mt->num);
+        scat(b, d);
+        scat(b, "/");
+        fmt_int(d, mt->den);
+        scat(b, d);
+        gl_tab(232, y + GL_MID - 10, &FONT_M, b, on ? C_ACC : C_INK);
+    }
 }
 
 /* a slider: a 72-pixel track at x 126, filled to frac/256 (from its middle when centred) */
@@ -2115,7 +2148,7 @@ static void track_axis(const track_lp_t *t, axis_t *a)
         a->len = (int32_t)bars * LP_BAR;
         if (total && total < LP_BAR) {
             a->unit = LP_BEAT;
-            a->nb = lp_clamp(total / LP_BEAT, 1, 4);
+            a->nb = lp_clamp(total / LP_BEAT, 1, LP_BAR / LP_BEAT);
             a->len = total;
         }
         if (t->state == TS_REC && LP.xport == XP_PLAYING)
@@ -2445,7 +2478,7 @@ static void big_roll(void)
                 gfx_fill(bx, top + k * h / rl_nrow, bw, 1, C_BG);
         }
         if (nsub > 1 && bw * grid / a->unit < 4)  /* too dense: the beats only (16 bars: the bars only) */
-            nsub = a->unit == LP_BAR && bw >= 16 ? 4 : 1;
+            nsub = a->unit == LP_BAR && bw >= 4 * (LP_BAR / LP_BEAT) ? LP_BAR / LP_BEAT : 1;
         for (s = 1; s < nsub; s++) {
             int32_t tk = (int32_t)s * a->unit / nsub;
             gfx_fill(bx + (int)(tk * (bw + 1) / a->unit), top, 1, h, tk % LP_BEAT ? C_GRID : C_BEAT);

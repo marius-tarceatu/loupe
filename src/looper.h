@@ -51,6 +51,17 @@ typedef struct {
 } lev_t;
 
 enum { TS_EMPTY, TS_ARMED, TS_REC, TS_PLAY };   /* track state; TS_PLAY includes overdubbing (od) */
+/* (21 Dec) the time signatures: beats a bar, the beat (4 a quarter, 8 an eighth: the tempo stays in quarters), and
+ * a bit for each beat that starts a group (the metronome's beat; the others click softly): 6/8 as 3 + 3, 7/8 as
+ * 2 + 2 + 3 */
+typedef struct { uint8_t num, den; uint16_t groups; } meter_t;
+#define LP_METERS 12
+#define MT_44 2
+extern const meter_t LP_METER[LP_METERS];
+void looper_set_meter(int m);    /* an index in LP_METER */
+int looper_meter(void);
+int looper_beat_level(int beat); /* a beat of the bar (from 0): 2 the first, 1 a group's first, 0 another */
+
 enum { CQ_BEAT, CQ_HALF, CQ_BAR };
 enum { QG_8, QG_16, QG_32, QG_8T, QG_16T, QG_COUNT };
 enum { XP_STOPPED, XP_COUNTIN, XP_PLAYING };
@@ -120,6 +131,7 @@ typedef struct {
     uint16_t bpm10;              /* tempo, BPM x 10 */
     uint8_t xport;               /* XP_* */
     uint8_t close_q;             /* CQ_* */
+    uint8_t meter;               /* (21 Dec) the time signature: LP_METER[meter - 1] (0: not set yet, 4/4) */
     uint8_t countin;             /* count-in before recording from stop: 1 bar */
     uint8_t met_on;              /* metronome clicks */
     int32_t stop_at;             /* stop at this global tick (end of bar), INT32_MIN = none */
@@ -141,7 +153,7 @@ void out_bend(int trk, int value14);
 void out_press(int trk, int value);
 void out_mod(int trk, int value);
 void out_all_off(int trk);
-void out_click(int accent);
+void out_click(int level);      /* (21 Dec) 2 a bar's first beat, 1 a beat, 0 a soft one */
 
 void looper_init(void);
 void looper_block(void);                         /* advance one block (LP_BLOCK samples) and play what is due */

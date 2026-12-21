@@ -169,7 +169,7 @@ int session_save(int slot)
     w_u8(APP.met_level);
     w_u8(synth_fx(FXG_MASTER));
     w_u8(LP.clock_src);
-    w_u8((song ? 2 : 0) | (chords ? 16 : 0));    /* (17 Dec) the flags: a song block; (21 Dec) the chords (16; 4 was
+    w_u8((song ? 2 : 0) | (chords ? 16 : 0) | (looper_meter() != MT_44 ? 32 : 0));   /* (+ 32: the time signature) */    /* (17 Dec) the flags: a song block; (21 Dec) the chords (16; 4 was
                                                   * build 74's, a learned chord a track; 8 build 75's, 8 of them) */
     w_u8(synth_fx(FXG_SIZE));
     w_u8(synth_fx(FXG_TONE));
@@ -297,6 +297,10 @@ int session_save(int slot)
                 w_u8(l->vl[k]);
         }
     }
+    if (looper_meter() != MT_44) {               /* (21 Dec) the time signature (LP_METER), and a byte to spare */
+        w_u8((uint8_t)looper_meter());
+        w_u8(0);
+    }
     h[0] = (uint8_t)shash;
     h[1] = (uint8_t)(shash >> 8);
     h[2] = (uint8_t)(shash >> 16);
@@ -396,7 +400,7 @@ static int parse(int slot, int apply)
         len = th[9] | th[10] << 8;
         n = nb[0] | nb[1] << 8;
         nact[i] = n;
-        if (!ok || th[0] >= ENG_COUNT || len > LP_MAXLEN || n > LP_MAXEV)
+        if (!ok || th[0] >= ENG_COUNT || len > LP_MAXTICKS || n > LP_MAXEV)
             ok = 0;
         if (ok && apply) {
             synth_set_engine(i, th[0]);
@@ -467,7 +471,7 @@ static int parse(int slot, int apply)
                 len = ch[1] | ch[2] << 8;
                 n = ch[3] | ch[4] << 8;
                 used += n;
-                ok = ok && s < LP_SCENES && s != tc[0] && !(seen >> s & 1) && len >= LP_BEAT / 2 && len <= LP_MAXLEN
+                ok = ok && s < LP_SCENES && s != tc[0] && !(seen >> s & 1) && len >= LP_MINLEN && len <= LP_MAXTICKS
                      && used <= LP_MAXEV;
                 seen |= 1 << (s & 7);
                 if (ok && apply)
@@ -539,6 +543,14 @@ static int parse(int slot, int apply)
         for (i = 0; ok && apply && i < ns; i++)
             ld_chord(&APP.lchord[i], cb + LP_NTRK * 4 + i * sz, pitched);
     }
+    if (ok && apply)                             /* (21 Dec) the time signature: 4/4 unless kept */
+        looper_set_meter(MT_44);
+    if (ok && (h[15] & 32)) {
+        uint8_t mb[2];
+        ok = r_get(mb, 2);
+        if (ok && apply)
+            looper_set_meter(mb[0] < LP_METERS ? mb[0] : MT_44);
+    }
     if (ok) {                                    /* the hash of everything read */
         uint32_t want = shash;
         uint8_t hb[4];
@@ -595,7 +607,7 @@ int session_load(int slot)
  * keeps (the loop's and its kept clips') and its clips, the scenes and the hash */
 int session_size_bound(void)
 {
-    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX);   /* (+ the song,
+    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX) + 2;   /* (+ the song,
                                                                                          * the chords) */
     for (i = 0; i < LP_NTRK; i++) {
         n += 12 + SP_COUNT + 1 + 16 * 8 + 16 + 8 + 2 + 2;

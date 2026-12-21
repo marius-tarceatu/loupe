@@ -109,7 +109,7 @@ enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
     OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY,
-    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR, OP_SCENE_COPY, OP_SONG
+    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR, OP_SCENE_COPY, OP_SONG, OP_METER
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -247,6 +247,9 @@ static void run(const cmd_t *c)
     case OP_TSCENE: looper_track_scene(t, c->b); break;     /* a: the track, b: the scene */
     case OP_SCENE_CLEAR: looper_scene_clear(c->a); break;
     case OP_SCENE_COPY: looper_scene_copy(c->a, c->b); break; /* a: the scene, b: the tracks (bits) */
+    case OP_METER:                               /* (21 Dec) a: the time signature (LP_METER) */
+        looper_set_meter(c->a);
+        break;
     case OP_SONG:                                /* (17 Dec) a: 0 on / off (b), 1 the end (b: 1 stop), 2 + n step n's scene
                                                   * (b) and bars (c) */
         if (c->a == 0)
@@ -956,8 +959,8 @@ static void chord_off(chord_held_t *h)
     h->on = 0;
 }
 
-/* a pad in CHORDS: learned chord 1 bottom left (as PLAY's sounds), 9 top left. It plays on the selected track and
- * becomes the track's learned chord (its keys play it too when set to LEARNED) */
+/* a pad in CHORDS: learned chord 1 bottom left (as PLAY's sounds), 9 top left. It plays on the selected track; the
+ * keys stay as they are (their chord, their learned chord) */
 static int chord_pad_slot(int i)
 {
     return i < 8 ? i + 8 : i - 8;
@@ -975,7 +978,6 @@ static void chord_pad(int i, int vel, int down)
         return;
     }
     n = pad_chord_notes(t, slot, vel, nt, vv);
-    APP.chord[t].slot = (uint8_t)slot;
     if (APP.page == PG_ARP && APP.apage)
         APP.dirty = 1;
     if (!n) {
@@ -1069,11 +1071,11 @@ static void chord_learn(int note, int vel, int down)
             l->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
             l->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
         }
-        if (!APP.ch_lpad) {                      /* (from the page: the keys play it) */
+        if (!APP.ch_lpad) {                      /* (from the page: the keys play it; from a pad: as they were) */
             c->mode = CM_LEARNED;
             c->inv = 0;
+            c->slot = (uint8_t)(APP.ch_lslot % CH_SLOTS);
         }
-        c->slot = (uint8_t)(APP.ch_lslot % CH_SLOTS);
         APP.ch_learn = 0;
         APP.ch_lpad = 0;
         APP.ch_lastpad[lt] = 0;
@@ -2369,6 +2371,17 @@ static void knob_turn(int k, int delta, int pick)
                 APP.scale = (uint8_t)lp_clamp(APP.scale + (pick > 0 ? 1 : -1), 0, SC_COUNT - 1);
             } else if (k == 5 && pick) {
                 APP.sroot = (uint8_t)((APP.sroot + 12 + (pick > 0 ? 1 : -1)) % 12);
+            } else if (k == 6 && pick) {         /* (21 Dec) the time signature */
+                int m = lp_clamp(looper_meter() + (pick > 0 ? 1 : -1), 0, LP_METERS - 1);
+                push(OP_METER, m, 0, 0);
+                if (m != looper_meter()) {
+                    int i, any = 0;
+                    for (i = 0; i < LP_NTRK; i++)
+                        any |= looper_has_loop(&LP.t[i]);
+                    if (any)
+                        toast("THE LOOPS KEEP THEIR LENGTH");
+                }
+                jam_touch = 1;
             }
             break;
         }
@@ -2857,7 +2870,7 @@ uint32_t loupe_pad_rgb(int i)
         return looper_scene_used(s) ? scale_rgb(ac, 110) : 0x060606;
     }
     if (APP.padmode == PM_CHORDS) {              /* (21 Dec) the learned chords: lit if learned, white while held,
-                                                  * the one the track plays brighter, the one learning blinking */
+                                                  * the last one played brighter, the one learning blinking */
         uint32_t c = TRACK_RGB[APP.sel];
         int slot = i < 8 ? i + 8 : i - 8, k;
         if (APP.ch_learn == APP.sel + 1 && APP.ch_lslot == slot)
@@ -2867,7 +2880,7 @@ uint32_t loupe_pad_rgb(int i)
                 return 0xFFFFFF;
         if (!APP.lchord[slot].n)
             return 0x060606;
-        return scale_rgb(c, APP.chord[APP.sel].slot == slot ? 230 : 90);
+        return scale_rgb(c, APP.ch_lastpad[APP.sel] == slot + 1 ? 230 : 90);
     }
     if (APP.padmode == PM_PLAY) {                /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];

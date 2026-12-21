@@ -144,7 +144,7 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   OCT buttons move them), on the selected track: chord 1 bottom left, 9 top left. The keys stay as they are, so the
   pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** learns into it: play the chord
   on the keys and let go (SHIFT + it again cancels). Learned pads are lit (the last one played brighter), empty ones
-  dark, the one learning blinks, a held one white. The last chord pad played is also the track's learned chord
+  dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
 - **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that
   has a loop wants a second press)
@@ -162,8 +162,16 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   lighter touch plays louder, NORMAL, HARD: the reverse, FIXED: always the **FIXED VELOCITY** of knob 3), the
   **SUSTAIN PEDAL** (on or off), and the **SCALE** the keys keep to with its **KEY** (major, minor, dorian,
   mixolydian, harmonic minor, pentatonic, minor pentatonic, blues; a note outside it plays the nearest one inside,
-  half way between two the lower; not on a kit). Velocity and the pedal are the keyboard's settings; the scale is the
-  song's, saved with it
+  half way between two the lower; not on a kit), and the **TIME SIGNATURE** (knob 7: 2/4, 3/4, 4/4, 5/4, 6/4, 7/4,
+  5/8, 6/8, 7/8, 9/8, 11/8, 12/8). Velocity and the pedal are the keyboard's settings; the scale and the time
+  signature are the song's, saved with it
+- **time signatures** (21 Dec): bars, the count-in, loops closing on a bar, the song's bars and the scenes' phrase
+  ends follow it. The tempo stays in quarter notes (as MIDI clock and every DAW); in x/8 a beat is an eighth. The
+  metronome clicks every beat, the bar's first high; in 5/8, 6/8, 7/8, 9/8, 11/8 and 12/8 the beats are grouped (3 + 2,
+  3 + 3, 2 + 2 + 3, 3 + 3 + 3, 3 + 3 + 3 + 2, 3 + 3 + 3 + 3): each group's first clicks, the others softly, and the
+  screen's beat dots are the groups. Not 4/4: the screen's header shows it beside the tempo. Loops recorded keep
+  their length when it changes. The longest loop is 16 bars, or as many as fit in 64 beats of 4/4 (7/4: 9 bars).
+  HALF a bar for LOOP CLOSES ON is whole beats (3/4: 1, 7/8: 3)
 - **velocity** (17 Dec): every sound but the organ (an organ's keys have none) is clearly softer played softly, on
   one curve in decibels as the DX7's: 64 about 6-8 dB under the hardest, 30 about 13-16 (it was a straight line, ~3 dB
   from 64 to 127). Each engine's VEL knob says how much (on the VA it moves the filter too, and the level always

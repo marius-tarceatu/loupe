@@ -8,10 +8,15 @@
 #define LP_SR 44100              /* sample rate (Felucca-Engines' design rate) */
 #define LP_BLOCK 32              /* samples a control block (the engines' CTL) */
 #define LP_PPQN 480              /* looper ticks a quarter note: 1/16 = 120, 1/16T = 80, MIDI clock = 20 */
-#define LP_BEAT LP_PPQN
-#define LP_BAR (4 * LP_PPQN)     /* 4/4 */
+/* (21 Dec) the time signature's beat and bar (a quarter or an eighth; 4/4 to start with: looper_set_meter), and the
+ * longest loop (16 bars, fewer where they would pass LP_MAXTICKS) */
+extern int32_t lp_beat_len, lp_bar_len, lp_max_len;
+#define LP_BEAT lp_beat_len
+#define LP_BAR lp_bar_len
 #define LP_MAXBARS 16           /* (5 Dec: was 8; ticks are 16-bit: 16 bars = 30720) */
-#define LP_MAXLEN (LP_MAXBARS * LP_BAR)
+#define LP_MAXTICKS (LP_MAXBARS * 4 * LP_PPQN)   /* the longest a loop can be in any time signature (16-bit ticks) */
+#define LP_MAXLEN lp_max_len
+#define LP_MINLEN (LP_PPQN / 2)  /* the shortest loop kept (an eighth) */
 #define LP_NTRK 8
 #define LP_MAXEV 1024            /* events a track */
 

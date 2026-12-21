@@ -10,9 +10,9 @@ const char *const QG_NAME[QG_COUNT] = {"1/8", "1/16", "1/32", "1/8T", "1/16T"};
 
 #define OPEN 0x7fffffff
 #define LATE_GRACE 60            /* a press up to 1/32 note after a boundary still counts as on it */
-#define PREROLL (LP_BEAT / 2)    /* notes up to half a beat before a take starts land on its first tick */
+#define PREROLL (LP_PPQN / 2)    /* notes up to half a quarter before a take starts land on its first tick */
 #define THIN 12                  /* automation: a move this close (ticks, ~12 ms) after the lane's last takes its place */
-#define TOUCH_GAP (LP_BEAT / 2)  /* moves further apart than this are separate touches (each replaces its stretch) */
+#define TOUCH_GAP (LP_PPQN / 2)  /* moves further apart than this are separate touches (each replaces its stretch) */
 #define LANE_BYTES ((LN_COUNT + 7) / 8)
 
 static uint32_t tick_inc;        /* ticks a block, Q16 */
@@ -43,9 +43,41 @@ static uint8_t hn, hr;
 static int32_t floordiv(int32_t a, int32_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 static int32_t modp(int32_t a, int32_t b) { int32_t r = a % b; return r < 0 ? r + b : r; }
 
-static int32_t quantum(void)
+static int32_t quantum(void)                     /* (half a bar: whole beats, 3/4's 1, 7/8's 3) */
 {
-    return LP.close_q == CQ_BEAT ? LP_BEAT : LP.close_q == CQ_HALF ? LP_BAR / 2 : LP_BAR;
+    return LP.close_q == CQ_BEAT ? LP_BEAT : LP.close_q == CQ_HALF ? LP_BEAT * (LP_BAR / LP_BEAT / 2 > 0 ? LP_BAR / LP_BEAT / 2 : 1)
+                                                                   : LP_BAR;
+}
+
+/* (21 Dec) the time signatures */
+int32_t lp_beat_len = LP_PPQN, lp_bar_len = 4 * LP_PPQN, lp_max_len = LP_MAXBARS * 4 * LP_PPQN;
+const meter_t LP_METER[LP_METERS] = {
+    {2, 4, 0x3}, {3, 4, 0x7}, {4, 4, 0xF}, {5, 4, 0x1F}, {6, 4, 0x3F}, {7, 4, 0x7F},
+    {5, 8, 0x9}, {6, 8, 0x9}, {7, 8, 0x15}, {9, 8, 0x49}, {11, 8, 0x249}, {12, 8, 0x249}};
+
+int looper_meter(void)
+{
+    return LP.meter && LP.meter <= LP_METERS ? LP.meter - 1 : MT_44;
+}
+
+void looper_set_meter(int m)
+{
+    int32_t bars;
+    if (m < 0 || m >= LP_METERS)
+        m = MT_44;
+    LP.meter = (uint8_t)(m + 1);
+    lp_beat_len = LP_METER[m].den == 8 ? LP_PPQN / 2 : LP_PPQN;
+    lp_bar_len = lp_beat_len * LP_METER[m].num;
+    bars = LP_MAXTICKS / lp_bar_len;
+    lp_max_len = (bars < LP_MAXBARS ? bars : LP_MAXBARS) * lp_bar_len;
+    LP.last_beat = floordiv(LP.gtick, lp_beat_len) - (LP.xport == XP_STOPPED);   /* (no beat clicks twice) */
+}
+
+int looper_beat_level(int beat)
+{
+    const meter_t *mt = &LP_METER[looper_meter()];
+    beat = (int)modp(beat, mt->num);
+    return beat == 0 ? 2 : mt->groups >> beat & 1 ? 1 : 0;
 }
 
 static int32_t tpos(const track_lp_t *t, int32_t g) { return modp(g - t->anchor, t->len); }
@@ -763,6 +795,7 @@ void looper_init(void)
     }
     LP.song.step = -1;
     looper_set_tempo(1200);
+    looper_set_meter(MT_44);
 }
 
 static void start_transport(int countin)
@@ -1330,7 +1363,7 @@ void looper_block(void)
         if (at >= g0 && at <= g1) {                  /* (>=: the count-in's first beat is the transport's first tick;
                                                       * last_beat keeps a beat from clicking twice) */
             if (LP.met_on || at < 0)
-                out_click(modp(b, 4) == 0);
+                out_click(looper_beat_level(b));   /* (21 Dec: the bar's first high, a group's loud, others soft) */
         }
         LP.last_beat = b;
     }
@@ -1385,7 +1418,7 @@ void looper_load_begin(int i, int len)
 {
     track_lp_t *t = &LP.t[i];
     reset_track(i);
-    if (len >= LP_BEAT / 2 && len <= LP_MAXLEN) {
+    if (len >= LP_MINLEN && len <= LP_MAXTICKS) {
         t->len = (uint16_t)len;
         t->cur_pass = t->max_pass = t->rec_pass = 1;
         t->state = TS_PLAY;
@@ -1939,7 +1972,7 @@ void looper_load_track_scene(int i, int cur)
 int looper_load_clip(int i, int s, int len, int n)
 {
     tscene_t *sc = &LP.sc[i];
-    if (s < 0 || s >= LP_SCENES || s == sc->cur || sc->c[s].len || len < LP_BEAT / 2 || len > LP_MAXLEN || n < 0
+    if (s < 0 || s >= LP_SCENES || s == sc->cur || sc->c[s].len || len < LP_MINLEN || len > LP_MAXTICKS || n < 0
         || n > sc->top - LP.t[i].nev)
         return 0;
     sc->top = (uint16_t)(sc->top - n);
