@@ -212,6 +212,10 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   Loupe starts with. Its pad again, or deleting the slot: Loupe starts as it came. A device setting (kept by the
   keyboard, not the songs); the screen says "STARTED WITH SLOT N" after the start screen, and the last jam is still
   kept and told of
+- **where I left off** (22 Dec): START-UP, knob 2 right (left: as it came; a slot's pad: that slot instead). Power-up
+  brings back the last jam: kept 3 s after the loops stop and nothing plays (at most every 30 s while you keep
+  changing things), now also without loops (the sounds and settings as they were), and right after a slot or setup
+  is loaded. A jam too big for its 16 KiB is told: save it to a slot. The screen says "STARTED WHERE YOU LEFT OFF"
 - **the Library** (the site's library.html, Chrome or Edge, or Chrome on Android; the keyboard on USB): any of the 8
   sessions saved as a .loupe file on the computer and put back into any slot, a slot loaded from there, the 32 user
   patches saved and loaded as a bank or one at a time, a full backup in one file. Over USB MIDI SysEx (src/remote.c):

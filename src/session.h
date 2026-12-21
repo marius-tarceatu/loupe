@@ -43,7 +43,8 @@ typedef struct {
     uint8_t master;              /* the master volume 0..127 (SHIFT + knob 1); 0xFF: none saved yet */
     uint8_t usb_click;           /* the metronome on USB audio too (0: older files) */
     uint8_t vel_keys, vel_pads, vel_fixed, pedal_on;   /* (17 Dec; older files: NORMAL, NORMAL, 100, on) */
-    int8_t start_slot;           /* (22 Dec) the slot Loupe starts with (-1: none; older files: none) */
+    int8_t start_slot;           /* (22 Dec) the slot Loupe starts with (-1: none; older files: none; LP_SLOTS: the
+                                  * last jam) */
 } settings_t;
 int settings_load(settings_t *out);             /* 1 read (else out is untouched) */
 int settings_save(const settings_t *in);

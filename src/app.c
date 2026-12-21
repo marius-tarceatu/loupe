@@ -724,7 +724,14 @@ void loupe_init(void)
     APP.hold_trk = -1;
     susp_req = susp_ack = 0;
     APP.start_told = 1;
-    if (APP.start_slot >= 0) {                   /* (22 Dec) the slot to start with: loaded as LOAD does it */
+    if (APP.start_slot == START_JAM) {           /* (22 Dec) where it left off: the last jam, if one is kept */
+        if (APP.auto_info.used) {
+            APP.load_slot = LP_AUTO_SLOT;
+            APP.starting = 1;
+            APP.auto_told = 1;                   /* (no word of it being kept: it's back) */
+            susp_req = 1;
+        }
+    } else if (APP.start_slot >= 0) {            /* (22 Dec) the slot to start with: loaded as LOAD does it */
         slot_info_t si;
         session_info(APP.start_slot, &si);
         if (si.used) {
@@ -1598,7 +1605,8 @@ static void session_pad(int s)
             toast("LOADING...");
         }
         break;
-    case SM_START:                               /* (22 Dec) START-UP: the slot Loupe starts with; again: none */
+    case SM_START:                               /* (22 Dec) START-UP: the slot Loupe starts with; again: none (knob 2:
+                                                  * where it left off) */
         if (APP.start_slot == s) {
             APP.start_slot = -1;
             toast("LOUPE STARTS AS IT CAME");
@@ -2349,6 +2357,19 @@ static void knob_turn(int k, int delta, int pick)
         if (k == 0 && pick) {
             APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_START);
             APP.sess_pending = -1;
+        } else if (k == 1 && pick && APP.sess_mode == SM_START) {   /* (22 Dec) START-UP, knob 2: where I left off */
+            int was = APP.start_slot == START_JAM;
+            if (pick > 0 && !was) {
+                APP.start_slot = START_JAM;
+                toast("LOUPE STARTS WHERE YOU LEFT OFF");
+                jam_touch = 1;                   /* (what's here now: kept at the next rest, as after a stop) */
+                APP.stop_at = APP.now;
+                settings_changed();
+            } else if (pick < 0 && was) {
+                APP.start_slot = -1;
+                toast("LOUPE STARTS AS IT CAME");
+                settings_changed();
+            }
         }
         break;
     case PG_CPU:                                 /* knob 1: the second core off / on (to compare, 4 Dec) */
@@ -2659,7 +2680,10 @@ static void autosave(uint32_t now)
     }
     if (!APP.start_told && !APP.splash) {        /* (22 Dec) after the start screen: the start-up slot, then ... */
         APP.start_told = 1;
-        slot_toast("STARTED WITH SLOT ", APP.cur_slot, "");
+        if (APP.start_slot == START_JAM)
+            toast("STARTED WHERE YOU LEFT OFF");
+        else
+            slot_toast("STARTED WITH SLOT ", APP.cur_slot, "");
     } else if (!APP.auto_told && !APP.splash && (int32_t)(now - APP.toast_until) >= 0) {
         APP.auto_told = 1;                       /* ... the last jam, once */
         toast("YOUR LAST JAM IS KEPT: SHIFT + GLOBE");
@@ -2669,7 +2693,8 @@ static void autosave(uint32_t now)
         || (APP.auto_at && now - APP.auto_at < 30000u && (int32_t)(APP.stop_at - APP.auto_at) <= 0) || !all_quiet())
         return;
     jam_touch = 0;
-    if (!any_loop())
+    if (!any_loop() && APP.start_slot != START_JAM)   /* (22 Dec: starting where it left off, a jam without loops too:
+                                                        * the sounds and settings as they were) */
         return;
     if (session_size_bound() > LP_AUTO_LEN) {
         if (!APP.auto_big)
@@ -2716,14 +2741,14 @@ void loupe_control(uint32_t now)
         lp_memset(APP.fader_pick, 0, sizeof APP.fader_pick);   /* the faders take over at the loaded levels */
         APP.load_slot = -1;
         susp_req = 0;
-        if (ok && s == LP_AUTO_SLOT) {           /* (17 Dec) the last jam: saved in no slot */
+        if (ok && APP.starting) {                /* (22 Dec) at power-up: the start-up slot, or where it left off (told
+                                                  * after the start screen) */
+            APP.cur_slot = (int8_t)(s == LP_AUTO_SLOT ? -1 : s);
+            APP.start_told = 0;
+        } else if (ok && s == LP_AUTO_SLOT) {    /* (17 Dec) the last jam: saved in no slot */
             APP.cur_slot = -1;
             APP.page = PG_MAIN;
             toast("THE LAST JAM IS BACK");
-        } else if (ok && APP.starting) {        /* (22 Dec) at power-up: the start-up slot (told after the start
-                                                  * screen) */
-            APP.cur_slot = (int8_t)s;
-            APP.start_told = 0;
         } else if (ok) {
             APP.cur_slot = (int8_t)s;
             APP.page = PG_MAIN;
@@ -2733,7 +2758,12 @@ void loupe_control(uint32_t now)
         } else {
             slot_toast("SLOT ", s, " CAN'T BE READ");
         }
-        jam_touch = 0;                           /* (as kept: nothing to keep again) */
+        jam_touch = 0;                           /* (as kept: nothing to keep again; (22 Dec) starting where it left off,
+                                                  * a slot loaded is where it is now: kept at the next rest) */
+        if (ok && s != LP_AUTO_SLOT && APP.start_slot == START_JAM) {
+            jam_touch = 1;
+            APP.stop_at = now;                   /* (as a stop: kept 3 s on, not held back by the 30 s) */
+        }
         APP.starting = 0;
     }
     if (APP.load_setup >= 0 && susp_ack) {       /* (16 Dec) a setup, the same way */
@@ -2750,6 +2780,10 @@ void loupe_control(uint32_t now)
                 synth_set_user(i, 0);
             APP.cur_slot = -1;                   /* (saved nowhere yet: SAVE asks for a slot) */
             APP.page = PG_MAIN;
+            if (APP.start_slot == START_JAM) {   /* (22 Dec: where it left off, kept at the next rest) */
+                jam_touch = 1;
+                APP.stop_at = now;
+            }
             scopy(t, su->name, sizeof t);
             cat(t, ": KEY OF ", sizeof t);
             cat(t, su->key, sizeof t);

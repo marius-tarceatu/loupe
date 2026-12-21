@@ -1991,6 +1991,40 @@ static void last_jam_rows(void)
     gfx_text_r(232, FOOT_Y + 2, &FONT_S, "KNOB 1: ACTION", C_SOFT);
 }
 
+/* (22 Dec) the sessions page's START-UP: what Loupe starts with. Knob 2: where it left off (the last jam); a slot's
+ * pad: that slot; neither: as it came */
+static void startup_rows(void)
+{
+    int s, left = APP.start_slot == START_JAM, rh = 21, y0 = ROW_Y0 + 28;
+    char b[32], n[8];
+    header_bar("SESSIONS", "START-UP");
+    gfx_round(2, ROW_Y0 + 1, SCR_W - 4, 24, 4, left ? C_SEL : C_LANE);
+    gfx_text(10, ROW_Y0 + 3, &FONT_M, "WHERE I LEFT OFF", left ? C_ACC : C_INK);
+    gfx_round(194, ROW_Y0 + 4, 38, 18, 9, left ? C_ACC : RGB(60, 60, 66));
+    gfx_text_c(213, ROW_Y0 + 5, &FONT_S, left ? "ON" : "OFF", left ? C_ACC_INK : C_SOFT);
+    for (s = 0; s < LP_SLOTS; s++) {
+        const slot_info_t *si = &APP.slots[s];
+        int y = y0 + s * rh, on = s == APP.start_slot;
+        fmt_int(n, s + 1);
+        gfx_text(10, y, &FONT_M, n, si->used && !left ? C_ACC : C_DIM);
+        if (si->used) {
+            fmt_int(b, si->bpm10 / 10);
+            scat(b, " BPM   ");
+            fmt_int(n, si->loops);
+            scat(b, n);
+            scat(b, si->loops == 1 ? " LOOP" : " LOOPS");
+            gfx_text(32, y, &FONT_M, b, left ? C_DIM : C_INK);
+        } else {
+            gfx_text(32, y, &FONT_M, "EMPTY", C_DIM);
+        }
+        if (on)
+            gfx_text_r(232, y + 2, &FONT_S, "AT START-UP", C_ACC);
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    gfx_text(8, FOOT_Y + 2, &FONT_S, left ? "KNOB 2 LEFT: AS IT CAME" : "PAD 1-8: A SLOT   KNOB 2: LEFT OFF", C_SOFT);
+}
+
 static void session_page(void)
 {
     static const char *const mode[6] = {"SAVE", "LOAD", "DELETE", "", "", "START-UP"};
@@ -2004,6 +2038,10 @@ static void session_page(void)
     }
     if (APP.sess_mode == SM_LAST) {
         last_jam_rows();
+        return;
+    }
+    if (APP.sess_mode == SM_START) {
+        startup_rows();
         return;
     }
     header_bar("SESSIONS", mode[APP.sess_mode]);

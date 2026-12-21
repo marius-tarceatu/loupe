@@ -6815,6 +6815,81 @@ int main(int argc, char **argv)
         loupe_init();
         run_ms(300);
         CHECK(APP.cur_slot == -1 && APP.start_slot == -1, "start-up: power-up as it came");
+        /* where I left off: START-UP, knob 2 right. The last jam is kept at each rest (a jam without loops too: the
+         * sounds as they were) and power-up brings it back */
+        shift_btn(BTN_GLOBE);
+        turn(0, 1, 6);
+        turn(1, 1, 1);
+        CHECK(APP.sess_mode == SM_START && APP.start_slot == START_JAM && !strcmp(APP.toast, "LOUPE STARTS WHERE YOU LEFT OFF"),
+              "left off: START-UP, knob 2 right");
+        APP.dirty = 1;
+        run_ms(20);
+        shot("97_startup_left_off");
+        APP.page = PG_PATCH;                     /* no loops: track 1's engine changed (an op) */
+        APP.sel = 0;
+        e_def = synth_engine(0);
+        turn(1, 1, 2);
+        CHECK(synth_engine(0) != e_def, "left off: track 1's sound changed");
+        e_def = synth_engine(0);
+        APP.page = PG_MAIN;
+        run_ms(4000);                            /* (at rest: kept, the settings too) */
+        CHECK(APP.auto_info.used || store_len[LP_AUTO_SLOT] > 0, "left off: a jam without loops kept");
+        loupe_init();
+        run_ms(300);
+        CHECK(APP.start_slot == START_JAM && synth_engine(0) == e_def && APP.cur_slot == -1,
+              "left off: power-up where I left off (track 1's sound)");
+        CHECK(!strcmp(APP.toast, "STARTED WHERE YOU LEFT OFF"), "left off: the screen says so");
+        run_ms(3000);
+        CHECK(strcmp(APP.toast, "YOUR LAST JAM IS KEPT: SHIFT + GLOBE") != 0, "left off: (no word of the last jam: it's back)");
+        /* with loops: recorded, stopped, power-up: they're back */
+        LP.countin = 0;
+        LP.close_q = CQ_BAR;
+        APP.sel = 2;
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        run_to_tick(5);
+        for (i = 0; i < 4; i++) {
+            run_to_tick(i * LP_BEAT + 5);
+            tap_key(i * 3, 100, 150);
+        }
+        loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+        run_to_tick(LP_BAR + 30);
+        CHECK(LP.t[2].state == TS_PLAY, "left off: a loop recorded");
+        btn(BTN_PLAY);
+        run_ms(4500);
+        loupe_init();
+        run_ms(300);
+        CHECK(looper_has_loop(&LP.t[2]) && LP.t[2].len == LP_BAR && synth_engine(0) == e_def,
+              "left off: power-up brings the loop back");
+        /* a slot loaded, nothing changed after: that's where I left off */
+        CHECK(session_save(6), "left off: (a slot to load)");
+        APP.page = PG_PATCH;                     /* then track 1's sound changed, kept at rest */
+        APP.sel = 0;
+        turn(1, 1, 1);
+        CHECK(synth_engine(0) != e_def, "left off: track 1 changed again");
+        APP.page = PG_MAIN;
+        run_ms(4500);
+        shift_btn(BTN_GLOBE);
+        turn(0, -1, 6);
+        turn(0, 1, 1);
+        CHECK(APP.sess_mode == SM_LOAD, "left off: LOAD");
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
+        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);   /* (over loops: twice) */
+        run_ms(100);
+        CHECK(looper_has_loop(&LP.t[2]) && APP.cur_slot == 6 && synth_engine(0) == e_def, "left off: slot 7 loaded");
+        run_ms(4500);
+        loupe_init();
+        run_ms(300);
+        CHECK(looper_has_loop(&LP.t[2]) && synth_engine(0) == e_def, "left off: power-up brings back the slot just loaded");
+        /* knob 2 left: as it came */
+        shift_btn(BTN_GLOBE);
+        turn(0, 1, 6);
+        turn(1, -1, 1);
+        CHECK(APP.start_slot == -1 && !strcmp(APP.toast, "LOUPE STARTS AS IT CAME"), "left off: knob 2 left, as it came");
+        APP.page = PG_MAIN;
+        run_ms(2000);
+        loupe_init();
+        run_ms(300);
+        CHECK(!looper_has_loop(&LP.t[2]) && APP.start_slot == -1, "left off: power-up as it came");
         (void)i;
     }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
