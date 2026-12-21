@@ -1993,8 +1993,9 @@ static void last_jam_rows(void)
 
 static void session_page(void)
 {
-    static const char *const mode[3] = {"SAVE", "LOAD", "DELETE"};
-    static const char *const hint[3] = {"PAD 1-8 SAVES THERE", "PAD 1-8 LOADS IT", "PAD 1-8 DELETES IT"};
+    static const char *const mode[6] = {"SAVE", "LOAD", "DELETE", "", "", "START-UP"};
+    static const char *const hint[6] = {"PAD 1-8 SAVES THERE", "PAD 1-8 LOADS IT", "PAD 1-8 DELETES IT", "", "",
+                                        "PAD 1-8: START WITH IT"};
     char b[32], n[8];
     int s;
     if (APP.sess_mode == SM_SETUPS) {
@@ -2026,8 +2027,12 @@ static void session_page(void)
         (void)x;
         if (pend)
             gfx_text_r(232, y + 5, &FONT_S, APP.sess_mode == SM_SAVE ? "OVERWRITE?" : APP.sess_mode == SM_LOAD ? "LOAD?" : "DELETE?", C_ACC);
+        else if (s == APP.start_slot && APP.sess_mode == SM_START)   /* (22 Dec) */
+            gfx_text_r(232, y + 5, &FONT_S, "AT START-UP", C_ACC);
         else if (s == APP.cur_slot)
             gfx_text_r(232, y + 5, &FONT_S, "THIS ONE", C_SOFT);
+        else if (s == APP.start_slot)
+            gfx_text_r(232, y + 5, &FONT_S, "START-UP", C_SOFT);
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);

@@ -9,7 +9,8 @@
 
 enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU, PG_SAVEAS, PG_SONG };   /* PG_CPU: SHIFT + FADER BANK;
                                                                                         * PG_SAVEAS: SHIFT + PATCH */
-enum { SM_SAVE, SM_LOAD, SM_DELETE, SM_SETUPS, SM_LAST };   /* (SM_LAST, 17 Dec: the last jam) */
+enum { SM_SAVE, SM_LOAD, SM_DELETE, SM_SETUPS, SM_LAST, SM_START };   /* (SM_LAST, 17 Dec: the last jam; SM_START,
+                                                                      * 22 Dec: the slot Loupe starts with) */
 enum { VC_SOFT, VC_NORMAL, VC_HARD, VC_FIXED, VC_COUNT };   /* (17 Dec) velocity curves */
 enum { SC_OFF, SC_MAJOR, SC_MINOR, SC_DORIAN, SC_MIXO, SC_HARM, SC_PENTA, SC_PENTAM, SC_BLUES, SC_COUNT };   /* scales */   /* the sessions page's action (SETUPS: 16 Dec) */
 
@@ -76,6 +77,9 @@ typedef struct {
     uint32_t splash_t0;          /* when it started (APP.now; 0: at the next loupe_control) */
     int32_t splash_ms;           /* how far in it is */
     uint8_t sess_mode;           /* SM_*: what a top pad does on the sessions page */
+    int8_t start_slot;           /* (22 Dec) the slot Loupe starts with (-1: none; a device setting) */
+    uint8_t starting;            /* ... being loaded at power-up */
+    uint8_t start_told;          /* ... and told of after the start screen (0: not yet) */
     int8_t sa_slot;              /* SAVE AS: the user slot (0..UP_N-1), */
     uint8_t sa_back;             /* the page to go back to, */
     char sa_name[UP_NAME + 1];   /* the name, a letter a knob */

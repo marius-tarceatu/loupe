@@ -6354,6 +6354,7 @@ int main(int argc, char **argv)
         CHECK(nl == 0 && store_len[LP_AUTO_SLOT] == n0, "last jam: an empty jam doesn't replace it");
         shift_btn(BTN_GLOBE);                    /* SHIFT + GLOBE, knob 1 to LAST JAM, pad 1 */
         turn(0, 1, 6);
+        turn(0, -1, 1);                          /* ((22 Dec) START-UP after it) */
         CHECK(APP.page == PG_SESSION && APP.sess_mode == SM_LAST, "last jam: knob 1's fifth action on the sessions page");
         shot("58_last_jam");
         loupe_pad(0, 100, 1); loupe_pad(0, 100, 0);
@@ -6362,8 +6363,9 @@ int main(int argc, char **argv)
             nl += looper_has_loop(&LP.t[t]);
         CHECK(nl == APP.auto_info.loops && LP.bpm10 == b0 && APP.cur_slot == -1 && APP.page == PG_MAIN
               && !strcmp(APP.toast, "THE LAST JAM IS BACK"), "last jam: pad 1 brings it back");
-        APP.auto_told = 0;                       /* the word at power-up, after the start screen */
-        run_ms(20);
+        APP.auto_told = 0;                       /* the word at power-up, after the start screen (and (22 Dec) after
+                                                  * any word before it) */
+        run_ms(1700);
         CHECK(!strcmp(APP.toast, "YOUR LAST JAM IS KEPT: SHIFT + GLOBE"), "last jam: told of after the start screen");
         APP.sess_mode = SM_SAVE;
     }
@@ -6740,6 +6742,80 @@ int main(int argc, char **argv)
             looper_clear(i);
         APP.sel = (uint8_t)sel0;
         APP.page = PG_MAIN;
+    }
+    {   /* (22 Dec) START-UP: SHIFT + GLOBE, knob 1 to START-UP, a slot's pad: Loupe starts with that slot (its sounds on
+         * the tracks, levels, tempo, all of it), loaded as LOAD does it; the pad again, or the slot deleted: Loupe
+         * starts as it came. Kept with the device settings */
+        int i, e_def;
+        if (LP.xport != XP_STOPPED)
+            btn(BTN_PLAY);
+        run_ms(50);
+        loupe_init();                            /* (as it came) */
+        run_ms(300);
+        e_def = synth_engine(0);
+        CHECK(APP.start_slot == -1 && APP.cur_slot == -1, "start-up: none to start with");
+        synth_set_engine(0, ENG_PLUCK);          /* a layout of my own: track 1 a guitar, 95 BPM */
+        synth_load_preset(0, 2);
+        looper_set_tempo(950);
+        shift_btn(BTN_GLOBE);
+        CHECK(APP.page == PG_SESSION, "start-up: SHIFT + GLOBE, the sessions");
+        turn(0, -1, 6);
+        CHECK(APP.sess_mode == SM_SAVE, "start-up: knob 1 to SAVE");
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        if (APP.sess_pending == 4) {
+            loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        }
+        CHECK(APP.slots[4].used && APP.cur_slot == 4, "start-up: the layout saved in slot 5");
+        turn(0, 1, 6);
+        CHECK(APP.sess_mode == SM_START, "start-up: knob 1 to START-UP (the last)");
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        CHECK(APP.start_slot == 4 && !strcmp(APP.toast, "LOUPE STARTS WITH SLOT 5") && (loupe_pad_rgb(4) >> 8 & 255) > 0xC0,
+              "start-up: pad 5, Loupe starts with slot 5 (its pad bright)");
+        APP.dirty = 1;
+        run_ms(20);
+        shot("96_startup");
+        loupe_pad(3, 100, 1); loupe_pad(3, 100, 0);
+        CHECK(APP.start_slot == 4 && (APP.slots[3].used || !strcmp(APP.toast, "SLOT 4 IS EMPTY: SAVE TO IT FIRST")),
+              "start-up: (an empty slot can't be it)");
+        APP.start_slot = 4;
+        APP.page = PG_MAIN;
+        run_ms(2000);                            /* (the settings written at rest) */
+        synth_set_engine(0, ENG_VA);             /* changed since: power-up brings slot 5 back */
+        looper_set_tempo(1200);
+        loupe_init();
+        APP.auto_told = 0;                       /* (a last jam kept: told after) */
+        run_ms(300);
+        CHECK(APP.start_slot == 4 && APP.cur_slot == 4 && synth_engine(0) == ENG_PLUCK && LP.bpm10 == 950,
+              "start-up: power-up starts with slot 5 (track 1 a guitar, 95 BPM)");
+        CHECK(!strcmp(APP.toast, "STARTED WITH SLOT 5"), "start-up: the screen says so after the start screen");
+        run_ms(4000);
+        CHECK(!strcmp(APP.toast, "YOUR LAST JAM IS KEPT: SHIFT + GLOBE"), "start-up: then the last jam's word");
+        /* its pad again: none */
+        shift_btn(BTN_GLOBE);
+        turn(0, 1, 6);
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        CHECK(APP.start_slot == -1 && !strcmp(APP.toast, "LOUPE STARTS AS IT CAME"), "start-up: its pad again, none");
+        APP.page = PG_MAIN;
+        run_ms(2000);
+        loupe_init();
+        run_ms(300);
+        CHECK(APP.cur_slot == -1 && synth_engine(0) == e_def && LP.bpm10 == 1200, "start-up: power-up as it came");
+        /* deleting the start-up slot: none */
+        shift_btn(BTN_GLOBE);
+        turn(0, 1, 6);
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        turn(0, -1, 6);
+        turn(0, 1, 2);
+        CHECK(APP.sess_mode == SM_DELETE && APP.start_slot == 4, "start-up: slot 5 again, DELETE");
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        CHECK(!APP.slots[4].used && APP.start_slot == -1, "start-up: slot 5 deleted, none to start with");
+        APP.page = PG_MAIN;
+        run_ms(2000);
+        loupe_init();
+        run_ms(300);
+        CHECK(APP.cur_slot == -1 && APP.start_slot == -1, "start-up: power-up as it came");
+        (void)i;
     }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;

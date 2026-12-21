@@ -674,6 +674,7 @@ static void set_quant(int t, int on, int grid, int str)
 }
 
 static void session_pad(int s);
+static void settings_changed(void);
 static void copy_pad(int d);
 
 /* ---------------------------------------------------------------- init --- */
@@ -704,6 +705,9 @@ void loupe_init(void)
             APP.vel_pads = st.vel_pads;
             APP.vel_fixed = st.vel_fixed;
             APP.pedal_on = st.pedal_on;
+            APP.start_slot = st.start_slot;
+        } else {
+            APP.start_slot = -1;
         }
     }
     upatch_load();                               /* the user patch bank (none yet: all empty) */
@@ -719,6 +723,16 @@ void loupe_init(void)
     APP.sess_pending = APP.load_slot = APP.cur_slot = APP.load_setup = -1;
     APP.hold_trk = -1;
     susp_req = susp_ack = 0;
+    APP.start_told = 1;
+    if (APP.start_slot >= 0) {                   /* (22 Dec) the slot to start with: loaded as LOAD does it */
+        slot_info_t si;
+        session_info(APP.start_slot, &si);
+        if (si.used) {
+            APP.load_slot = APP.start_slot;
+            APP.starting = 1;
+            susp_req = 1;
+        }
+    }
 }
 
 /* -------------------------------------------------------------- inputs --- */
@@ -1584,6 +1598,18 @@ static void session_pad(int s)
             toast("LOADING...");
         }
         break;
+    case SM_START:                               /* (22 Dec) START-UP: the slot Loupe starts with; again: none */
+        if (APP.start_slot == s) {
+            APP.start_slot = -1;
+            toast("LOUPE STARTS AS IT CAME");
+        } else if (!si->used) {
+            slot_toast("SLOT ", s, " IS EMPTY: SAVE TO IT FIRST");
+        } else {
+            APP.start_slot = (int8_t)s;
+            slot_toast("LOUPE STARTS WITH SLOT ", s, "");
+        }
+        settings_changed();
+        break;
     case SM_SAVE:
         if (recording()) {
             toast("STOP RECORDING FIRST");
@@ -1618,6 +1644,10 @@ static void session_pad(int s)
         } else {
             session_erase(s);
             slot_toast("SLOT ", s, " DELETED");
+            if (APP.start_slot == s) {           /* (22 Dec) it was the start-up: none now */
+                APP.start_slot = -1;
+                settings_changed();
+            }
         }
         break;
     }
@@ -2317,7 +2347,7 @@ static void knob_turn(int k, int delta, int pick)
     }
     case PG_SESSION:
         if (k == 0 && pick) {
-            APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_LAST);
+            APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_START);
             APP.sess_pending = -1;
         }
         break;
@@ -2627,8 +2657,11 @@ static void autosave(uint32_t now)
         APP.was_playing = 0;
         APP.stop_at = now;
     }
-    if (!APP.auto_told && !APP.splash) {         /* after the start screen: tell of the last jam once */
-        APP.auto_told = 1;
+    if (!APP.start_told && !APP.splash) {        /* (22 Dec) after the start screen: the start-up slot, then ... */
+        APP.start_told = 1;
+        slot_toast("STARTED WITH SLOT ", APP.cur_slot, "");
+    } else if (!APP.auto_told && !APP.splash && (int32_t)(now - APP.toast_until) >= 0) {
+        APP.auto_told = 1;                       /* ... the last jam, once */
         toast("YOUR LAST JAM IS KEPT: SHIFT + GLOBE");
     }
     if (!jam_touch || recording() || APP.load_slot >= 0 || APP.load_setup >= 0 || susp_req
@@ -2687,6 +2720,10 @@ void loupe_control(uint32_t now)
             APP.cur_slot = -1;
             APP.page = PG_MAIN;
             toast("THE LAST JAM IS BACK");
+        } else if (ok && APP.starting) {        /* (22 Dec) at power-up: the start-up slot (told after the start
+                                                  * screen) */
+            APP.cur_slot = (int8_t)s;
+            APP.start_told = 0;
         } else if (ok) {
             APP.cur_slot = (int8_t)s;
             APP.page = PG_MAIN;
@@ -2697,6 +2734,7 @@ void loupe_control(uint32_t now)
             slot_toast("SLOT ", s, " CAN'T BE READ");
         }
         jam_touch = 0;                           /* (as kept: nothing to keep again) */
+        APP.starting = 0;
     }
     if (APP.load_setup >= 0 && susp_ack) {       /* (16 Dec) a setup, the same way */
         const setup_t *su = &SETUPS[APP.load_setup];
@@ -2743,6 +2781,7 @@ void loupe_control(uint32_t now)
         st.vel_pads = APP.vel_pads;
         st.vel_fixed = APP.vel_fixed;
         st.pedal_on = APP.pedal_on;
+        st.start_slot = APP.start_slot;
         settings_save(&st);
         APP.settings_at = 0;
     }
@@ -2852,6 +2891,8 @@ uint32_t loupe_pad_rgb(int i)
             return blink(150) ? 0xFFFFFF : 0x404040;
         if (APP.sess_mode == SM_LAST)            /* (17 Dec) the last jam: pad 1 */
             return i == 0 && APP.auto_info.used ? 0x30E070 : 0;
+        if (APP.sess_mode == SM_START)           /* (22 Dec) the start-up: it bright, the other full ones dim */
+            return !APP.slots[i].used ? 0x101010 : scale_rgb(0x30E070, i == APP.start_slot ? 255 : 60);
         if (APP.sess_mode == SM_SETUPS)          /* (16 Dec) the setups of this page */
             return APP.setup_page * 8 + i < NSETUPS ? 0x30E070 : 0;
         if (!APP.slots[i].used)

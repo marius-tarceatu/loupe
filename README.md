@@ -202,10 +202,16 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   pad 1 brings it back (over loops: press it again); after power-up the screen says when one is kept. It has the
   16 KiB left after the patch bank (most jams; a bigger one is told once: save it to a slot)
 - **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE (or SETUPS, see
-  [Song setups](#song-setups), or LAST JAM); overwriting, loading over
+  [Song setups](#song-setups), LAST JAM, or START-UP); overwriting, loading over
   loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
   tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the
   browser; on the keyboard they go to flash
+- **start-up** (22 Dec): SHIFT + GLOBE, knob 1 to **START-UP**, a slot's pad: Loupe starts with that slot from then
+  on, as if loaded: your own layout (the sounds on the tracks, levels, effects, tempo, quantize...), and loops too if
+  the slot has them. Save the layout to a slot first (SAVE), then pick it here; saving over that slot changes what
+  Loupe starts with. Its pad again, or deleting the slot: Loupe starts as it came. A device setting (kept by the
+  keyboard, not the songs); the screen says "STARTED WITH SLOT N" after the start screen, and the last jam is still
+  kept and told of
 - **the Library** (the site's library.html, Chrome or Edge, or Chrome on Android; the keyboard on USB): any of the 8
   sessions saved as a .loupe file on the computer and put back into any slot, a slot loaded from there, the 32 user
   patches saved and loaded as a bank or one at a time, a full backup in one file. Over USB MIDI SysEx (src/remote.c):
