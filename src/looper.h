@@ -51,15 +51,19 @@ typedef struct {
 } lev_t;
 
 enum { TS_EMPTY, TS_ARMED, TS_REC, TS_PLAY };   /* track state; TS_PLAY includes overdubbing (od) */
-/* (21 Dec) the time signatures: beats a bar, the beat (4 a quarter, 8 an eighth: the tempo stays in quarters), and
- * a bit for each beat that starts a group (the metronome's beat; the others click softly): 6/8 as 3 + 3, 7/8 as
- * 2 + 2 + 3 */
-typedef struct { uint8_t num, den; uint16_t groups; } meter_t;
-#define LP_METERS 12
-#define MT_44 2
-extern const meter_t LP_METER[LP_METERS];
-void looper_set_meter(int m);    /* an index in LP_METER */
-int looper_meter(void);
+/* (21 Dec) the time signature: 1 to 16 beats a bar, the beat a quarter, an eighth or a sixteenth (the tempo stays in
+ * quarters), and its grouping: a bit for each beat that starts a group (the metronome's loud clicks; the others click
+ * softly). Every beat its own group (x/4 to start with), or groups of 2 and 3 in any order (7/8 as 2 + 2 + 3 or
+ * 3 + 2 + 2 ...) */
+#define LP_MAXNUM 16
+#define LP_MAXGROUPINGS 40       /* every beat + the most ways 16 splits into 2s and 3s (37) */
+void looper_set_meter(int num, int den, int groups);   /* groups 0: the usual one for num / den */
+int looper_meter_num(void);
+int looper_meter_den(void);
+int looper_meter_groups(void);
+int looper_meter_is_44(void);    /* 4/4, every beat */
+int looper_default_groups(int num, int den);
+int looper_groupings(int num, uint16_t *out);   /* every beat first, then 2s and 3s (2 + 2 + 3, 2 + 3 + 2, ...) */
 int looper_beat_level(int beat); /* a beat of the bar (from 0): 2 the first, 1 a group's first, 0 another */
 
 enum { CQ_BEAT, CQ_HALF, CQ_BAR };
@@ -131,7 +135,8 @@ typedef struct {
     uint16_t bpm10;              /* tempo, BPM x 10 */
     uint8_t xport;               /* XP_* */
     uint8_t close_q;             /* CQ_* */
-    uint8_t meter;               /* (21 Dec) the time signature: LP_METER[meter - 1] (0: not set yet, 4/4) */
+    uint8_t mnum, mden;          /* (21 Dec) the time signature: beats a bar, the beat (4, 8, 16) */
+    uint16_t mgroups;            /* its grouping: a bit a beat that starts a group (bit 0 always) */
     uint8_t countin;             /* count-in before recording from stop: 1 bar */
     uint8_t met_on;              /* metronome clicks */
     int32_t stop_at;             /* stop at this global tick (end of bar), INT32_MIN = none */

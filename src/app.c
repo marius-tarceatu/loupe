@@ -247,8 +247,9 @@ static void run(const cmd_t *c)
     case OP_TSCENE: looper_track_scene(t, c->b); break;     /* a: the track, b: the scene */
     case OP_SCENE_CLEAR: looper_scene_clear(c->a); break;
     case OP_SCENE_COPY: looper_scene_copy(c->a, c->b); break; /* a: the scene, b: the tracks (bits) */
-    case OP_METER:                               /* (21 Dec) a: the time signature (LP_METER) */
-        looper_set_meter(c->a);
+    case OP_METER:                               /* (21 Dec) the time signature: a the beats + (the beat: 0 4, 1 8, 2 16)
+                                                  * x 32; b, c the grouping's low and high bytes */
+        looper_set_meter(c->a & 31, 4 << (c->a >> 5), c->b | c->c << 8);
         break;
     case OP_SONG:                                /* (17 Dec) a: 0 on / off (b), 1 the end (b: 1 stop), 2 + n step n's scene
                                                   * (b) and bars (c) */
@@ -1978,8 +1979,9 @@ void loupe_button(int id, int down)
             APP.sess_pending = -1;
             if (APP.page == PG_SESSION)
                 sessions_refresh();
-        } else if (APP.page == PG_GLOBAL && !APP.gpage) {   /* (17 Dec) GLOBE again: its second page */
-            APP.gpage = 1;
+        } else if (APP.page == PG_GLOBAL && APP.gpage < 2) {   /* (17 Dec) GLOBE again: its second page; (21 Dec)
+                                                            * again: the third, the time signature */
+            APP.gpage++;
             APP.dirty = 1;
         } else {
             toggle_page(PG_GLOBAL);
@@ -2349,6 +2351,40 @@ static void knob_turn(int k, int delta, int pick)
         break;
     }
     case PG_GLOBAL:
+        if (APP.gpage == 2) {                    /* (21 Dec) page 3: the time signature: beats, the beat, grouping */
+            int num = looper_meter_num(), den = looper_meter_den(), g = looper_meter_groups(), d1 = pick > 0 ? 1 : -1;
+            if (!pick)
+                break;
+            if (k == 0) {
+                num = lp_clamp(num + d1, 1, LP_MAXNUM);
+                g = 0;                           /* (the usual grouping for it) */
+            } else if (k == 1) {
+                den = lp_clamp((den == 16 ? 2 : den == 8 ? 1 : 0) + d1, 0, 2);
+                den = 4 << den;
+                g = 0;
+            } else if (k == 2) {
+                uint16_t opts[LP_MAXGROUPINGS];
+                int n = looper_groupings(num, opts), i, cur = 0;
+                for (i = 0; i < n; i++)
+                    if (opts[i] == g)
+                        cur = i;
+                g = opts[lp_clamp(cur + d1, 0, n - 1)];
+            } else {
+                break;
+            }
+            if (g == 0)
+                g = looper_default_groups(num, den);
+            if (num != looper_meter_num() || den != looper_meter_den() || g != looper_meter_groups()) {
+                int i, any = 0;
+                push(OP_METER, num | (den == 16 ? 2 : den == 8 ? 1 : 0) << 5, g & 255, g >> 8);
+                for (i = 0; i < LP_NTRK; i++)
+                    any |= looper_has_loop(&LP.t[i]);
+                if (any && k != 2)
+                    toast("THE LOOPS KEEP THEIR LENGTH");
+                jam_touch = 1;
+            }
+            break;
+        }
         if (APP.gpage) {                         /* (17 Dec) page 2: velocity, the pedal, the scale */
             if (k == 0 && pick) {
                 APP.vel_keys = (uint8_t)lp_clamp(APP.vel_keys + (pick > 0 ? 1 : -1), 0, VC_COUNT - 1);
@@ -2371,17 +2407,6 @@ static void knob_turn(int k, int delta, int pick)
                 APP.scale = (uint8_t)lp_clamp(APP.scale + (pick > 0 ? 1 : -1), 0, SC_COUNT - 1);
             } else if (k == 5 && pick) {
                 APP.sroot = (uint8_t)((APP.sroot + 12 + (pick > 0 ? 1 : -1)) % 12);
-            } else if (k == 6 && pick) {         /* (21 Dec) the time signature */
-                int m = lp_clamp(looper_meter() + (pick > 0 ? 1 : -1), 0, LP_METERS - 1);
-                push(OP_METER, m, 0, 0);
-                if (m != looper_meter()) {
-                    int i, any = 0;
-                    for (i = 0; i < LP_NTRK; i++)
-                        any |= looper_has_loop(&LP.t[i]);
-                    if (any)
-                        toast("THE LOOPS KEEP THEIR LENGTH");
-                }
-                jam_touch = 1;
             }
             break;
         }

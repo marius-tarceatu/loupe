@@ -67,6 +67,47 @@ static void header_bar(const char *left, const char *right)
     gfx_text_r(232, 0, &FONT_M, right, C_ACC_INK);
 }
 
+/* (21 Dec) the time signature as text: "7/8"; its grouping: "2+2+3", or "EVERY BEAT" */
+static int slen(const char *t)
+{
+    int n = 0;
+    while (t[n])
+        n++;
+    return n;
+}
+
+static void meter_text(char *out)
+{
+    char d[4];
+    out[0] = 0;
+    fmt_int(d, looper_meter_num());
+    scat(out, d);
+    scat(out, "/");
+    fmt_int(d, looper_meter_den());
+    scat(out, d);
+}
+
+static void groups_text(char *out, int num, int g)
+{
+    int i, run = 0;
+    char d[4];
+    out[0] = 0;
+    if (g == (1 << num) - 1) {
+        scat(out, "EVERY BEAT");
+        return;
+    }
+    for (i = 0; i <= num; i++) {
+        if (i == num || (i && (g >> i & 1))) {
+            fmt_int(d, run);
+            if (out[0])
+                scat(out, "+");
+            scat(out, d);
+            run = 0;
+        }
+        run++;
+    }
+}
+
 static void main_header(void)
 {
     char b[24];
@@ -88,31 +129,24 @@ static void main_header(void)
         scat(b, LP.clock_src == CLK_USB ? " USB" : " TRS");
         if (!ticking && blink(500))
             b[0] = 0;
-    } else if (looper_meter() != MT_44) {        /* (21 Dec) the time signature, when not 4/4 */
-        char d[8];
+    } else if (!looper_meter_is_44()) {          /* (21 Dec) the time signature, when not 4/4 */
         scat(b, " ");
-        fmt_int(d, LP_METER[looper_meter()].num);
-        scat(b, d);
-        scat(b, "/");
-        fmt_int(d, LP_METER[looper_meter()].den);
-        scat(b, d);
+        meter_text(b + slen(b));
     } else {
         scat(b, " BPM");
     }
     gfx_text(23, 0, &FONT_M, b, C_ACC_INK);
     {                                             /* the beat dots: one a beat; (21 Dec) in 6/8, 7/8 ...: one a group
                                                    * (6/8's two), lit through it */
-        const meter_t *mt = &LP_METER[looper_meter()];
-        int nd = 0, cur = -1, sp, r;
-        for (i = 0; i < mt->num; i++) {
-            int g = mt->den == 4 || (mt->groups >> i & 1) || !i;
-            if (g)
+        int nd = 0, cur = -1, sp, r, g = looper_meter_groups();
+        for (i = 0; i < looper_meter_num(); i++) {
+            if (g >> i & 1)
                 nd++;
             if (playing && beat == i + 1)
                 cur = nd - 1;
         }
-        sp = nd <= 4 ? 12 : 8;
-        r = nd <= 4 ? 4 : 3;
+        sp = nd <= 4 ? 12 : nd <= 7 ? 9 : 84 / nd;
+        r = sp >= 12 ? 4 : sp >= 8 ? 3 : 2;
         for (i = 0; i < nd; i++) {
             int cx = 101 + i * sp;
             if (cur == i && LP.xport == XP_PLAYING)
@@ -1128,7 +1162,7 @@ static void global_page(void)
         scat(right, APP.load ? " USB" : "USB ");
         scat(right, u);
     }
-    header_bar("GLOBAL 1/2", right);
+    header_bar("GLOBAL 1/3", right);
 
     /* 1 + 8: the tempo, its beats and its tenths, each underlined while its knob is in hand */
     on = k == 0 || k == 7;
@@ -1190,7 +1224,7 @@ static void global_page2(void)
     gl_y0 = 25;
     gl_rh = 30;
     gl_n = 7;
-    header_bar("GLOBAL 2/2", APP.pedal ? "PEDAL DOWN" : "LOUPE");
+    header_bar("GLOBAL 2/3", APP.pedal ? "PEDAL DOWN" : "LOUPE");
     y = gl_row(0, 0, "KEYS VELOCITY", k == 0);
     gl_choice(y, curves, VC_COUNT, APP.vel_keys, k == 0);
     y = gl_row(1, 1, "PADS VELOCITY", k == 1);
@@ -1211,19 +1245,69 @@ static void global_page2(void)
     on = k == 5;
     y = gl_row(5, 5, "KEY", on);
     gl_tab(232, y + GL_MID - 8, &FONT_M, roots[APP.sroot % 12], on ? C_ACC : APP.scale ? C_INK : C_MUTED);
-    on = k == 6;                                 /* (21 Dec) the time signature: the song keeps it */
-    y = gl_row(6, 6, "TIME SIGNATURE", on);
+    y = gl_row(6, -1, "", 0);
+    b[0] = 0;
+    meter_text(b);
     {
-        const meter_t *mt = &LP_METER[looper_meter()];
-        char d[4];
-        b[0] = 0;
-        fmt_int(d, mt->num);
-        scat(b, d);
-        scat(b, "/");
-        fmt_int(d, mt->den);
-        scat(b, d);
-        gl_tab(232, y + GL_MID - 10, &FONT_M, b, on ? C_ACC : C_INK);
+        char t[40] = "GLOBE AGAIN: TIME SIGNATURE ";
+        scat(t, b);
+        gfx_text(10, y + GL_MID - 8, &FONT_S, t, C_SOFT);
     }
+}
+
+/* (21 Dec) the GLOBE page's third page (GLOBE a third time): the time signature. Knob 1 the beats in a bar, 2 the
+ * beat (a quarter, an eighth, a sixteenth), 3 the grouping (every beat, or 2s and 3s in any order); under them the
+ * bar: a block a beat, a group's first taller, the bar's first tallest, the beat playing lit */
+static void global_page3(void)
+{
+    static const char *const dens[3] = {"1/4", "1/8", "1/16"};
+    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i, num = looper_meter_num(), den = looper_meter_den();
+    int g = looper_meter_groups(), ng = 0, bar = 0, beat = 0, playing = looper_bar_beat(&bar, &beat);
+    int x, w, gap_in = 2, gap_g = 12, top, base;
+    char b[48], d[8];
+    gl_y0 = 25;
+    gl_rh = 30;
+    gl_n = 7;
+    header_bar("GLOBAL 3/3", "TIME SIGNATURE");
+    on = k == 0;
+    y = gl_row(0, 0, "BEATS IN A BAR", on);
+    fmt_int(d, num);
+    gl_tab(232, y + GL_MID - 10, &FONT_M, d, on ? C_ACC : C_INK);
+    y = gl_row(1, 1, "THE BEAT", k == 1);
+    gl_choice(y, dens, 3, den == 16 ? 2 : den == 8 ? 1 : 0, k == 1);
+    on = k == 2;
+    y = gl_row(2, 2, "GROUPING", on);
+    groups_text(b, num, g);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+
+    /* the bar */
+    for (i = 0; i < num; i++)
+        ng += g >> i & 1;
+    y = GL_Y0 + 3 * GL_ROW;
+    b[0] = 0;
+    meter_text(b);
+    gfx_text(10, y + 6, &FONT_L, b, C_INK);
+    if (g == (1 << num) - 1)
+        gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT CLICKS", C_SOFT);
+    else
+        gfx_text_r(232, y + 18, &FONT_S, "LOUD AT EACH GROUP", C_SOFT);
+    w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
+    if (w < 3) {                                 /* (16 groups of one beat: the gaps smaller) */
+        gap_g = 3;
+        w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
+    }
+    base = 222;
+    for (i = 0, x = 10; i < num; i++) {
+        int lvl = i == 0 ? 2 : g >> i & 1 ? 1 : 0, hh = lvl == 2 ? 44 : lvl == 1 ? 32 : 18;
+        int lit = playing && LP.xport == XP_PLAYING && beat == i + 1;
+        if (i && (g >> i & 1))
+            x += gap_g - gap_in;
+        top = base - hh;
+        gfx_fill(x, top, w, hh, lit ? C_ACC : lvl == 2 ? C_INK : lvl == 1 ? RGB(150, 150, 156) : RGB(80, 80, 86));
+        x += w + gap_in;
+    }
+    if (playing && LP.xport == XP_COUNTIN)
+        gfx_text(10, base + 2, &FONT_S, "COUNT-IN", C_REC);
 }
 
 /* a slider: a 72-pixel track at x 126, filled to frac/256 (from its middle when centred) */
@@ -2899,7 +2983,7 @@ void ui_draw(void)
     switch (APP.page) {
     case PG_SOUND: sound_page(); break;
     case PG_LOOP: loop_page(); break;
-    case PG_GLOBAL: if (APP.gpage) global_page2(); else global_page(); break;
+    case PG_GLOBAL: if (APP.gpage == 2) global_page3(); else if (APP.gpage) global_page2(); else global_page(); break;
     case PG_SONG: song_page(); break;
     case PG_PATCH: patch_page(); break;
     case PG_SAVEAS: saveas_page(); break;

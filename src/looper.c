@@ -49,25 +49,68 @@ static int32_t quantum(void)                     /* (half a bar: whole beats, 3/
                                                                    : LP_BAR;
 }
 
-/* (21 Dec) the time signatures */
+/* (21 Dec) the time signature */
 int32_t lp_beat_len = LP_PPQN, lp_bar_len = 4 * LP_PPQN, lp_max_len = LP_MAXBARS * 4 * LP_PPQN;
-const meter_t LP_METER[LP_METERS] = {
-    {2, 4, 0x3}, {3, 4, 0x7}, {4, 4, 0xF}, {5, 4, 0x1F}, {6, 4, 0x3F}, {7, 4, 0x7F},
-    {5, 8, 0x9}, {6, 8, 0x9}, {7, 8, 0x15}, {9, 8, 0x49}, {11, 8, 0x249}, {12, 8, 0x249}};
 
-int looper_meter(void)
+int looper_meter_num(void) { return LP.mnum ? LP.mnum : 4; }
+int looper_meter_den(void) { return LP.mden ? LP.mden : 4; }
+int looper_meter_groups(void) { return LP.mgroups ? LP.mgroups : 0xF; }
+int looper_meter_is_44(void)
 {
-    return LP.meter && LP.meter <= LP_METERS ? LP.meter - 1 : MT_44;
+    return looper_meter_num() == 4 && looper_meter_den() == 4 && looper_meter_groups() == 0xF;
 }
 
-void looper_set_meter(int m)
+/* the ways num beats split into groups of 2 and 3, as masks (a bit a group's first beat), 2s tried first */
+static void split23(int num, int at, uint16_t mask, uint16_t *out, int *n)
+{
+    if (at == num) {
+        if (*n < LP_MAXGROUPINGS)
+            out[(*n)++] = mask;
+        return;
+    }
+    if (at + 2 <= num)
+        split23(num, at + 2, (uint16_t)(mask | 1u << at), out, n);
+    if (at + 3 <= num)
+        split23(num, at + 3, (uint16_t)(mask | 1u << at), out, n);
+}
+
+int looper_groupings(int num, uint16_t *out)
+{
+    int n = 1;
+    num = lp_clamp(num, 1, LP_MAXNUM);
+    out[0] = (uint16_t)((1u << num) - 1u);       /* every beat */
+    split23(num, 0, 0, out, &n);
+    return n;
+}
+
+int looper_default_groups(int num, int den)       /* x/4: every beat; x/8, x/16: 3s, then 2s (7: 2 + 2 + 3) */
+{
+    int at = 0, m = 0, left;
+    num = lp_clamp(num, 1, LP_MAXNUM);
+    if (den == 4 || num < 2)
+        return (1 << num) - 1;
+    if (num == 7)
+        return 0x15;
+    while ((left = num - at) > 0) {
+        m |= 1 << at;
+        at += left == 4 || left == 2 ? 2 : 3;    /* (a 1 left over can't be: 4 goes 2 + 2) */
+    }
+    return m;
+}
+
+void looper_set_meter(int num, int den, int groups)
 {
     int32_t bars;
-    if (m < 0 || m >= LP_METERS)
-        m = MT_44;
-    LP.meter = (uint8_t)(m + 1);
-    lp_beat_len = LP_METER[m].den == 8 ? LP_PPQN / 2 : LP_PPQN;
-    lp_bar_len = lp_beat_len * LP_METER[m].num;
+    num = lp_clamp(num, 1, LP_MAXNUM);
+    den = den == 8 || den == 16 ? den : 4;
+    groups &= (1 << num) - 1;
+    if (!(groups & 1))
+        groups = looper_default_groups(num, den);
+    LP.mnum = (uint8_t)num;
+    LP.mden = (uint8_t)den;
+    LP.mgroups = (uint16_t)groups;
+    lp_beat_len = LP_PPQN * 4 / den;
+    lp_bar_len = lp_beat_len * num;
     bars = LP_MAXTICKS / lp_bar_len;
     lp_max_len = (bars < LP_MAXBARS ? bars : LP_MAXBARS) * lp_bar_len;
     LP.last_beat = floordiv(LP.gtick, lp_beat_len) - (LP.xport == XP_STOPPED);   /* (no beat clicks twice) */
@@ -75,9 +118,8 @@ void looper_set_meter(int m)
 
 int looper_beat_level(int beat)
 {
-    const meter_t *mt = &LP_METER[looper_meter()];
-    beat = (int)modp(beat, mt->num);
-    return beat == 0 ? 2 : mt->groups >> beat & 1 ? 1 : 0;
+    beat = (int)modp(beat, looper_meter_num());
+    return beat == 0 ? 2 : looper_meter_groups() >> beat & 1 ? 1 : 0;
 }
 
 static int32_t tpos(const track_lp_t *t, int32_t g) { return modp(g - t->anchor, t->len); }
@@ -795,7 +837,7 @@ void looper_init(void)
     }
     LP.song.step = -1;
     looper_set_tempo(1200);
-    looper_set_meter(MT_44);
+    looper_set_meter(4, 4, 0);
 }
 
 static void start_transport(int countin)

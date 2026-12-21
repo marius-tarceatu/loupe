@@ -97,17 +97,17 @@ static void fx_dry(int on)
 }
 
 static void run_ms(int ms);
-/* (21 Dec) the time signature set as GLOBE 2/2's knob 7 does it (an op, handled with the audio) */
-static void push_meter_for_test(int m)
+/* (21 Dec) a GLOBE 3/3 knob turned until f() gives want (an op each, handled with the audio) */
+static int meter_knob(int k, int (*f)(void), int want)
 {
     int i;
     APP.page = PG_GLOBAL;
-    APP.gpage = 1;
-    for (i = 0; i < 20 && looper_meter() != m; i++) {
-        loupe_encoder(6, looper_meter() < m ? 1 : -1);
+    APP.gpage = 2;
+    for (i = 0; i < 60 && f() != want; i++) {
+        loupe_encoder(k, f() < want ? 1 : -1);
         run_ms(150);
     }
-    APP.page = PG_MAIN;
+    return f() == want;
 }
 
 /* run until the global tick reaches t */
@@ -256,14 +256,14 @@ static void turn(int k, int delta, int times)
         run_ms(150);                             /* (a steady turn: the knobs' speed steps stay small) */
     }
 }
-/* (17 Dec) GLOBE as the tests knew it: opens its first page, or closes it (the second page comes between: a second
- * press) */
+/* (17 Dec) GLOBE as the tests knew it: opens its first page, or closes it (the second and (21 Dec) third pages come
+ * between: more presses) */
 static void globe_press(void)
 {
-    int open = APP.page == PG_GLOBAL && !APP.shift;
+    int open = APP.page == PG_GLOBAL && !APP.shift, n = 0;
     loupe_button(BTN_GLOBE, 1);
     loupe_button(BTN_GLOBE, 0);
-    if (open && APP.page == PG_GLOBAL) {
+    while (open && APP.page == PG_GLOBAL && n++ < 3) {
         loupe_button(BTN_GLOBE, 1);
         loupe_button(BTN_GLOBE, 0);
     }
@@ -5960,8 +5960,10 @@ int main(int argc, char **argv)
         APP.vel_keys = APP.vel_pads = VC_NORMAL;
         APP.vel_fixed = 100;
         APP.pedal_on = 1;
-        btn(BTN_GLOBE);                          /* (page 2 -> closed) */
-        CHECK(APP.page == PG_MAIN, "GLOBE on the second page closes it");
+        btn(BTN_GLOBE);                          /* (page 2 -> 3, the time signature -> closed) */
+        CHECK(APP.page == PG_GLOBAL && APP.gpage == 2, "GLOBE on the second page: the third (the time signature)");
+        btn(BTN_GLOBE);
+        CHECK(APP.page == PG_MAIN, "GLOBE on the third page closes it");
         /* a recorded note held by the pedal: the loop has it as long as the pedal held it */
         synth_set_engine(2, ENG_VA);
         synth_load_preset(2, 0);
@@ -6628,10 +6630,12 @@ int main(int argc, char **argv)
         synth_load_preset(t, p0);
         fx_dry(0);
     }
-    {   /* (21 Dec) time signatures: GLOBE 2/2, knob 7. The bar and the beat follow (an eighth in 6/8, the tempo still in
-         * quarters); the metronome clicks each beat, the bar's first high, in x/8 a group's first loud and the others
-         * soft; loops close on the meter's bars; the count-in is one bar of it; the song keeps it */
-        int i, m0, sel0 = APP.sel, lv[12], ok;
+    {   /* (21 Dec) time signatures: GLOBE 3/3 (GLOBE three times): knob 1 the beats, 2 the beat (a quarter, an eighth,
+         * a sixteenth: the tempo still in quarters), 3 the grouping (every beat, or 2s and 3s in any order). The
+         * metronome clicks each beat, the bar's first high, a group's first loud, the others soft; loops close on its
+         * bars; the count-in is one bar of it; the song keeps it */
+        int i, sel0 = APP.sel, lv[16], ok, n;
+        uint16_t opts[LP_MAXGROUPINGS];
         if (LP.xport != XP_STOPPED)
             btn(BTN_PLAY);
         run_ms(50);
@@ -6642,15 +6646,15 @@ int main(int argc, char **argv)
         APP.page = PG_MAIN;
         btn(BTN_GLOBE);
         btn(BTN_GLOBE);
-        CHECK(APP.page == PG_GLOBAL && APP.gpage == 1 && looper_meter() == MT_44 && LP_BAR == 4 * LP_PPQN,
-              "meter: 4/4 to start with");
-        turn(6, -1, 1);
-        CHECK(looper_meter() == 1 && LP_BAR == 3 * LP_PPQN && LP_BEAT == LP_PPQN, "meter: knob 7 to 3/4");
-        shot("92_globe_meter");
-        for (i = 0; i < 3; i++)
+        btn(BTN_GLOBE);
+        CHECK(APP.page == PG_GLOBAL && APP.gpage == 2 && looper_meter_is_44() && LP_BAR == 4 * LP_PPQN,
+              "meter: GLOBE three times, 4/4 to start with");
+        turn(0, -1, 1);
+        CHECK(looper_meter_num() == 3 && LP_BAR == 3 * LP_PPQN && LP_BEAT == LP_PPQN, "meter: knob 1 to 3/4");
+        for (i = 0; i < 4; i++)
             lv[i] = looper_beat_level(i);
-        CHECK(lv[0] == 2 && lv[1] == 1 && lv[2] == 1 && looper_beat_level(3) == 2, "meter: 3/4 clicks: high, beat, beat");
-        /* a loop in 3/4: armed mid-bar, played over a bar and a half, closed: two bars of three */
+        CHECK(lv[0] == 2 && lv[1] == 1 && lv[2] == 1 && lv[3] == 2, "meter: 3/4 clicks: high, beat, beat");
+        /* a loop in 3/4: counted in a bar of three, played over a bar and a half, closed: two bars */
         APP.page = PG_MAIN;
         APP.padmode = PM_LOOPS;
         LP.close_q = CQ_BAR;
@@ -6658,7 +6662,6 @@ int main(int argc, char **argv)
         APP.sel = 2;
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);   /* stopped: the selected track's pad counts in and records */
         run_ms(5);
-        printf("   count-in: xport %d gtick %d\n", LP.xport, (int)LP.gtick);
         CHECK(LP.xport == XP_COUNTIN && LP.gtick >= -LP_BAR && LP.gtick < -LP_BAR + LP_BEAT, "meter: the count-in is one bar of 3/4");
         run_to_tick(5);
         CHECK(LP.t[2].state == TS_REC && LP.t[2].rec_start == 0, "meter: the take starts after it");
@@ -6668,7 +6671,6 @@ int main(int argc, char **argv)
         }
         loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
         run_to_tick(2 * LP_BAR + 30);
-        printf("   3/4 loop: %d ticks\n", LP.t[2].len);
         CHECK(LP.t[2].state == TS_PLAY && LP.t[2].len == 2 * 3 * LP_PPQN, "meter: the loop closed as two bars of 3/4");
         {
             int bar, beat;
@@ -6680,37 +6682,60 @@ int main(int argc, char **argv)
         shot("93_main_3_4");
         btn(BTN_PLAY);
         run_ms(20);
-        /* 6/8: an eighth a beat, a bar of 1440 ticks; groups of three */
-        while (looper_meter() != 7)
-            push_meter_for_test(7);
-        for (i = 0; i < 6; i++)
-            lv[i] = looper_beat_level(i);
-        CHECK(LP_BEAT == LP_PPQN / 2 && LP_BAR == 6 * LP_PPQN / 2 && lv[0] == 2 && lv[1] == 0 && lv[2] == 0 && lv[3] == 1
-              && lv[4] == 0 && lv[5] == 0, "meter: 6/8, eighths, 3 + 3");
-        looper_set_meter(8);                     /* 7/8: 2 + 2 + 3 */
+        /* 7/8: 7 beats, the beat an eighth; its usual grouping 2 + 2 + 3; knob 3: 2 + 3 + 2, 3 + 2 + 2, every beat */
+        CHECK(meter_knob(0, looper_meter_num, 7) && meter_knob(1, looper_meter_den, 8), "meter: knobs 1 and 2 to 7/8");
+        CHECK(LP_BEAT == LP_PPQN / 2 && LP_BAR == 7 * LP_PPQN / 2 && looper_meter_groups() == 0x15,
+              "meter: 7/8, an eighth a beat, 2 + 2 + 3 to start with");
+        n = looper_groupings(7, opts);
+        CHECK(n == 4 && opts[0] == 0x7F && opts[1] == 0x15 && opts[2] == 0x25 && opts[3] == 0x29,
+              "meter: 7's groupings: every beat, 2+2+3, 2+3+2, 3+2+2");
+        APP.last_knob = 2;
+        turn(2, 1, 1);
+        CHECK(looper_meter_groups() == 0x25, "meter: knob 3 to 2 + 3 + 2");
         for (i = 0, ok = 1; i < 7; i++)
-            ok &= looper_beat_level(i) == (i == 0 ? 2 : i == 2 || i == 4 ? 1 : 0);
-        CHECK(ok && LP_BAR == 7 * LP_PPQN / 2, "meter: 7/8, 2 + 2 + 3");
-        btn(BTN_PLAY);                           /* (the dots: one a group, lit through it) */
-        run_to_tick(LP_BAR + 5 * LP_BEAT + 10);
+            ok &= looper_beat_level(i) == (i == 0 ? 2 : i == 2 || i == 5 ? 1 : 0);
+        CHECK(ok, "meter: 2 + 3 + 2 clicks loud on 1, 3 and 6");
+        shot("92_globe_meter");
+        turn(2, 1, 1);
+        CHECK(looper_meter_groups() == 0x29, "meter: knob 3 to 3 + 2 + 2");
+        turn(2, -1, 3);
+        CHECK(looper_meter_groups() == 0x7F, "meter: knob 3 back to every beat");
+        CHECK(looper_groupings(16, opts) == 38 && looper_groupings(1, opts) == 1 && looper_groupings(5, opts) == 3,
+              "meter: 16 beats split 37 ways (+ every beat); 1 beat one way; 5 two (+ every beat)");
+        turn(2, 1, 1);
+        /* asymmetric: 9/16 as 2 + 2 + 2 + 3, a sixteenth a beat */
+        CHECK(meter_knob(0, looper_meter_num, 9) && meter_knob(1, looper_meter_den, 16), "meter: 9/16");
+        n = looper_groupings(9, opts);
+        CHECK(LP_BEAT == LP_PPQN / 4 && LP_BAR == 9 * LP_PPQN / 4 && n == 6 && looper_meter_groups() == 0x49,
+              "meter: 9/16, a sixteenth a beat, 3 + 3 + 3 to start with");
+        APP.last_knob = 2;
+        turn(2, -1, 4);                          /* (3+3+3 is the last split, 2+2+2+3 the first: every beat, then it) */
+        CHECK(looper_meter_groups() == 0x55, "meter: 9/16 as 2 + 2 + 2 + 3");
+        APP.page = PG_GLOBAL;
+        APP.gpage = 2;
         APP.dirty = 1;
         run_ms(20);
-        shot("94_main_7_8");
+        shot("95_globe_9_16");
+        btn(BTN_PLAY);                           /* (the dots: one a group, lit through it) */
+        run_to_tick(LP_BAR + 7 * LP_BEAT + 10);
+        APP.page = PG_MAIN;
+        APP.dirty = 1;
+        run_ms(20);
+        shot("94_main_9_16");
         btn(BTN_PLAY);
         run_ms(20);
-        looper_set_meter(5);                     /* 7/4: the longest loop 9 bars (64 beats of 4/4 at most) */
-        CHECK(LP_MAXLEN == 9 * 7 * LP_PPQN && LP_MAXLEN <= LP_MAXTICKS, "meter: 7/4's longest loop, 9 bars");
-        looper_set_meter(1);                     /* 3/4: 16 bars */
-        CHECK(LP_MAXLEN == 16 * 3 * LP_PPQN, "meter: 3/4's longest loop, 16 bars");
-        /* the song keeps it; one without is 4/4 */
-        looper_set_meter(8);
-        CHECK(session_save(6), "meter: a song in 7/8 saved");
-        looper_set_meter(MT_44);
-        CHECK(session_load(6) && looper_meter() == 8 && LP.t[2].len == 2 * 3 * LP_PPQN, "meter: loaded in 7/8 (its loop as it was)");
-        looper_set_meter(MT_44);
-        CHECK(session_save(6) && session_load(6) && looper_meter() == MT_44, "meter: a 4/4 song stays 4/4");
-        m0 = 0;
-        (void)m0;
+        CHECK(meter_knob(0, looper_meter_num, 16) && meter_knob(1, looper_meter_den, 4)
+              && LP_MAXLEN == 4 * 16 * LP_PPQN, "meter: 16/4's longest loop, 4 bars");
+        CHECK(meter_knob(0, looper_meter_num, 7) && LP_MAXLEN == 9 * 7 * LP_PPQN, "meter: 7/4's longest loop, 9 bars");
+        /* the song keeps it; one without is 4/4; build 77's (one of 12) loads */
+        looper_set_meter(11, 8, 0x2A5);          /* 11/8 as 2 + 3 + 2 + 2 + 2 (bits 0, 2, 5, 7, 9) */
+        CHECK(looper_meter_groups() == 0x2A5, "meter: 11/8 with its own grouping");
+        CHECK(session_save(6), "meter: a song in 11/8 saved");
+        looper_set_meter(4, 4, 0);
+        CHECK(session_load(6) && looper_meter_num() == 11 && looper_meter_den() == 8 && looper_meter_groups() == 0x2A5
+              && LP.t[2].len == 2 * 3 * LP_PPQN, "meter: loaded in 11/8, its grouping and its loop as they were");
+        looper_set_meter(4, 4, 0);
+        CHECK(session_save(6) && session_load(6) && looper_meter_is_44(), "meter: a 4/4 song stays 4/4");
         for (i = 0; i < LP_NTRK; i++)
             looper_clear(i);
         APP.sel = (uint8_t)sel0;
