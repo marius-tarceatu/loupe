@@ -1603,16 +1603,17 @@ static void chord_page(void)
         scat(b, " (C MAJ)");
     gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : c->mode ? C_INK : C_MUTED);
 
-    on = k == 1;                                 /* 2: the learned chords, a pill each (the empty ones dim) */
+    on = k == 1;                                 /* 2: the learned chords, laid out as the pads (1 bottom left, 9 top
+                                                  * left): the one in hand lit, the learned ones grey, the empty dark */
     y = gl_row(1, 1, "LEARNED", on);
-    for (i = 0, x = 232 - CH_SLOTS * 17 - (CH_SLOTS - 1) * 2; i < CH_SLOTS; i++, x += 19) {
-        int sel = i == slot, has = APP.lchord[i].n != 0;
-        char d[2] = {(char)('1' + i), 0};
-        gfx_round(x, y + GL_MID - 9, 17, 18, 3, sel ? (lrn ? GL_LIT(on) : RGB(96, 96, 102)) : C_LANE);
-        gfx_text_c(x + 9, y + GL_MID - 8, &FONT_S, d,
-                   sel ? (on && lrn ? C_ACC_INK : C_BG) : has ? C_INK : RGB(90, 90, 96));
-        if (has && !sel)                         /* (a chord in it: a line under its number) */
-            gfx_fill(x + 5, y + GL_MID + 6, 7, 1, C_SOFT);
+    fmt_int(num, slot + 1);
+    gl_tab(107, y + GL_MID - 8, &FONT_S, num, on ? C_ACC : lrn ? C_INK : C_SOFT);
+    for (i = 0; i < CH_SLOTS; i++) {
+        int sel = i == slot, has = APP.lchord[i].n != 0, col = i % 8, top = i >= 8;
+        int lng = learning && APP.ch_lslot == i;
+        x = 232 - 8 * 13 - 7 * 2 + col * 15;
+        gfx_fill(x, y + 3 + (top ? 0 : 11), 13, 10, sel ? (lrn || on ? GL_LIT(on) : RGB(150, 150, 156)) : lng ? C_ACC_DIM
+                 : has ? RGB(96, 96, 102) : C_LANE);
     }
 
     y = gl_row(2, 2, "INVERSION", k == 2);       /* 3: the inversion */
@@ -1636,6 +1637,8 @@ static void chord_page(void)
     if (learning) {
         for (i = 0; i < APP.ch_ln && i < CH_MAX; i++)
             nt[n++] = APP.ch_lnote[i];
+    } else if (APP.ch_lastpad[t]) {              /* a chord pad's, as it plays */
+        n = app_pad_chord_notes(t, APP.ch_lastpad[t] - 1, nt);
     } else {
         root = APP.ch_root[t] ? APP.ch_root[t] - 1 : lp_clamp(LP_KEY_LOW + APP.oct[t] * 12, 0, 127);
         n = app_chord_notes(t, root, nt);
@@ -1667,6 +1670,10 @@ static void chord_page(void)
             fmt_int(num, slot + 1);
             scat(b, num);
         }
+    } else if (root < 0) {
+        scat(b, "PAD ");
+        fmt_int(num, APP.ch_lastpad[t]);
+        scat(b, num);
     } else {
         scat(b, "FROM ");
         scat(b, NOTE_NAME[root % 12]);

@@ -6172,13 +6172,102 @@ int main(int argc, char **argv)
         APP.chord[6].slot = 1;
         CHECK(app_chord_notes(6, 60, (uint8_t[CH_MAX + 1]){0}) == 5, "chords: any track plays any learned chord");
         APP.chord[6].mode = CM_OFF;
+        /* the pads (PAD BANK after PLAY: CHORDS): each plays a learned chord exactly as learned, at its pitch, on
+         * the selected track (1 bottom left, 9 top left); SHIFT + a pad learns into it; the keys stay as they are */
+        while (APP.padmode != PM_CHORDS)
+            btn(BTN_PADBANK);
+        CHECK(!strcmp(APP.toast, "PADS: CHORDS") && loupe_led(BTN_PADBANK), "chord pads: PAD BANK after PLAY: CHORDS");
+        APP.chord[7].mode = CM_OFF;              /* (the keys: one note each) */
+        m0 = mo_n;
+        loupe_pad(8, 100, 1);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 4 && got[0] == 0 && got[1] == 16 && got[2] == 23 && got[3] == 26,
+              "chord pads: pad 1 plays chord 1 as learned, where it was learned");
+        CHECK(loupe_pad_rgb(8) == 0xFFFFFF && APP.chord[7].slot == 0, "chord pads: white while held");
+        k = mo_n;
+        loupe_key(7, 100, 1);
+        run_ms(10);
+        loupe_key(7, 0, 0);
+        run_ms(10);
+        CHECK(mo_count(k, 0x94) == 1 && mo_find(k, 0x94, n0 + 7) >= 0, "chord pads: the keys still play one note");
+        k = mo_n;
+        loupe_pad(8, 0, 0);
+        run_ms(10);
+        CHECK(mo_find(k, 0x84, n0) >= 0 && mo_find(k, 0x84, n0 + 16) >= 0 && mo_find(k, 0x84, n0 + 26) >= 0,
+              "chord pads: let go, its notes end");
+        m0 = mo_n;
+        loupe_pad(9, 100, 1);                    /* chord 2: A C E G B from A */
+        run_ms(10);
+        loupe_pad(9, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 5 && got[0] == 9 && got[4] == 23 && APP.chord[7].slot == 1, "chord pads: pad 2, chord 2 (and the track's chord 2)");
+        m0 = mo_n;
+        loupe_pad(10, 100, 1);                   /* chord 3: none yet */
+        loupe_pad(10, 0, 0);
+        run_ms(10);
+        CHECK(mo_count(m0, 0x94) == 0 && !strcmp(APP.toast, "CHORD 3: SHIFT + PAD TO LEARN") && loupe_pad_rgb(10) == 0x060606,
+              "chord pads: an empty pad says how to learn");
+        loupe_button(BTN_BT, 1);                 /* SHIFT + pad 3: learn into it, from the keys */
+        loupe_pad(10, 100, 1);
+        loupe_pad(10, 0, 0);
+        loupe_button(BTN_BT, 0);
+        run_ms(5);
+        CHECK(APP.ch_learn == 8 && APP.ch_lslot == 2 && APP.ch_lpad, "chord pads: SHIFT + a pad arms learning into it");
+        CHECK(loupe_pad_rgb(10) == 0xFFFFFF || loupe_pad_rgb(10) != 0x060606, "chord pads: (it blinks)");
+        loupe_key(17, 100, 1);                   /* F A C, an octave up */
+        loupe_key(21, 90, 1);
+        loupe_key(24, 70, 1);
+        run_ms(10);
+        loupe_key(17, 0, 0);
+        loupe_key(21, 0, 0);
+        loupe_key(24, 0, 0);
+        run_ms(10);
+        CHECK(!APP.ch_learn && APP.lchord[2].n == 3 && APP.lchord[2].base == n0 + 17 && APP.chord[7].mode == CM_OFF
+              && APP.chord[7].slot == 2, "chord pads: learned into pad 3; the keys still play one note");
+        CHECK(loupe_pad_rgb(10) != 0x060606 && loupe_pad_rgb(11) == 0x060606, "chord pads: learned pads lit, empty ones dark");
+        m0 = mo_n;
+        loupe_pad(10, 100, 1);
+        run_ms(10);
+        APP.dirty = 1;
+        run_ms(20);
+        shot("91_chord_pads");
+        loupe_pad(10, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 3 && got[0] == 17 && got[1] == 21 && got[2] == 24, "chord pads: pad 3 plays it");
+        btn(BTN_OCTUP);                          /* the octave buttons move the pads' chords too */
+        CHECK(APP.oct[7] == (n0 - LP_KEY_LOW) / 12 + 1, "chord pads: (an octave up)");
+        m0 = mo_n;
+        loupe_pad(10, 100, 1);
+        run_ms(10);
+        loupe_pad(10, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        btn(BTN_OCTDN);
+        CHECK(ng == 3 && got[0] == 29, "chord pads: an octave up with OCT +");
+        m0 = mo_n;                               /* held while PAD BANK goes on: let go, it still ends */
+        i = LP.t[2].state * 2 + LP.t[2].muted;
+        loupe_pad(10, 100, 1);
+        run_ms(10);
+        btn(BTN_PADBANK);
+        CHECK(APP.padmode == PM_LOOPS, "chord pads: PAD BANK after CHORDS: LOOPS");
+        k = mo_n;
+        loupe_pad(10, 0, 0);
+        run_ms(10);
+        CHECK(mo_find(k, 0x84, n0 + 17) >= 0 && mo_find(k, 0x84, n0 + 24) >= 0 && LP.t[2].state * 2 + LP.t[2].muted == i,
+              "chord pads: a chord pad let go after a PAD BANK ends its chord (and does nothing else)");
+        APP.chord[7].mode = CM_LEARNED;
+        APP.chord[7].slot = 0;
         /* kept with the song; an older song (none) has them off */
         CHECK(session_save(6), "chords: a song saved with them");
         lp_memset(APP.chord, 0, sizeof APP.chord);
         lp_memset(APP.lchord, 0, sizeof APP.lchord);
         CHECK(session_load(6) && APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 0 && APP.lchord[0].n == 4
-              && APP.lchord[0].iv[3] == 26 && APP.lchord[0].vl[3] < 70 && APP.lchord[1].n == 5 && APP.lchord[1].iv[4] == 14,
-              "chords: the song keeps its learned chords");
+              && APP.lchord[0].iv[3] == 26 && APP.lchord[0].vl[3] < 70 && APP.lchord[1].n == 5 && APP.lchord[1].iv[4] == 14
+              && APP.lchord[2].n == 3 && APP.lchord[2].base == n0 + 17 && APP.lchord[2].boct == APP.oct[7],
+              "chords: the song keeps its learned chords, and where they were played");
         /* the arp plays the chord's notes */
         btn(BTN_ARP);
         m0 = mo_n;

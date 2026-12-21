@@ -837,7 +837,7 @@ const char *const CHORD_SHORT[CM_COUNT] = {"OFF", "LRN", "SC3", "SC7", "MAJ", "M
 static const uint8_t CH_TYPE[CM_COUNT - CM_MAJ][6] = {   /* a count, then semitones above the root */
     {3, 0, 4, 7}, {3, 0, 3, 7}, {4, 0, 4, 7, 10}, {4, 0, 4, 7, 11}, {4, 0, 3, 7, 10}, {3, 0, 2, 7}, {3, 0, 5, 7},
     {3, 0, 3, 6}, {3, 0, 4, 8}, {3, 0, 7, 12}, {4, 0, 4, 7, 14}, {5, 0, 3, 7, 10, 14}};
-typedef struct { uint8_t on, root, n, note[CH_MAX + 1]; } chord_held_t;
+typedef struct { uint8_t on, root, pad, n, note[CH_MAX + 1]; } chord_held_t;   /* pad: a chord pad's + 1 */
 static chord_held_t ch_held[16];
 static uint8_t ch_ref[128];
 
@@ -902,6 +902,124 @@ static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
     return k;
 }
 
+/* a chord pad: its learned chord exactly as played, at its pitch (moved by the octave buttons since) */
+static int pad_chord_notes(int t, int slot, int vel, uint8_t *nt, uint8_t *vv)
+{
+    const chord_lrn_t *l = &APP.lchord[slot % CH_SLOTS];
+    int i, k = 0, low = l->base + (APP.oct[t] - l->boct) * 12;
+    for (i = 0; i < l->n && i < CH_MAX; i++) {
+        int x = low + l->iv[i];
+        if (x < 0 || x > 127)
+            continue;
+        nt[k] = (uint8_t)x;
+        vv[k++] = (uint8_t)lp_clamp(vel * (l->vl[i] ? l->vl[i] : 127) / 127, 1, 127);
+    }
+    return k;
+}
+
+int app_pad_chord_notes(int t, int slot, uint8_t *nt)
+{
+    uint8_t vv[CH_MAX + 1];
+    return t >= 0 && t < LP_NTRK ? pad_chord_notes(t, slot, 100, nt, vv) : 0;
+}
+
+/* the notes of a held chord (a key's or a pad's) on; off when the last chord holding each lets go */
+static chord_held_t *chord_on(int root, int pad, const uint8_t *nt, const uint8_t *vv, int n)
+{
+    chord_held_t *h = 0;
+    int i;
+    for (i = 0; i < 16 && !h; i++)
+        if (!ch_held[i].on)
+            h = &ch_held[i];
+    if (!h)
+        return 0;
+    h->on = 1;
+    h->root = (uint8_t)root;
+    h->pad = (uint8_t)pad;
+    h->n = 0;
+    for (i = 0; i < n; i++) {
+        if (ch_ref[nt[i]]++ == 0)
+            play_one(nt[i], vv[i], 1);
+        h->note[h->n++] = nt[i];
+    }
+    return h;
+}
+
+static void chord_off(chord_held_t *h)
+{
+    int k;
+    for (k = 0; k < h->n; k++) {
+        int x = h->note[k];
+        if (ch_ref[x] && --ch_ref[x] == 0)
+            play_one(x, 0, 0);
+    }
+    h->on = 0;
+}
+
+/* a pad in CHORDS: learned chord 1 bottom left (as PLAY's sounds), 9 top left. It plays on the selected track and
+ * becomes the track's learned chord (its keys play it too when set to LEARNED) */
+static int chord_pad_slot(int i)
+{
+    return i < 8 ? i + 8 : i - 8;
+}
+
+static void chord_pad(int i, int vel, int down)
+{
+    int t = APP.sel, slot = chord_pad_slot(i), n, k;
+    uint8_t nt[CH_MAX + 1], vv[CH_MAX + 1];
+    char m[40], d[4];
+    if (!down)
+        return;                                  /* (its release: loupe_pad, whatever the pads do by then) */
+    if (synth_engine(t) == ENG_DRUMS) {
+        toast("CHORDS: NOT ON A DRUM TRACK");
+        return;
+    }
+    n = pad_chord_notes(t, slot, vel, nt, vv);
+    APP.chord[t].slot = (uint8_t)slot;
+    if (APP.page == PG_ARP && APP.apage)
+        APP.dirty = 1;
+    if (!n) {
+        fmt_int(d, slot + 1);
+        scopy(m, "CHORD ", sizeof m);
+        cat(m, d, sizeof m);
+        cat(m, ": SHIFT + PAD TO LEARN", sizeof m);
+        toast(m);
+        return;
+    }
+    for (k = 0; k < 16; k++)                     /* (already held: ended first) */
+        if (ch_held[k].on && ch_held[k].pad == i + 1)
+            chord_off(&ch_held[k]);
+    chord_on(nt[0], i + 1, nt, vv, n);
+    APP.ch_lastpad[t] = (uint8_t)(slot + 1);
+    jam_touch = 1;
+}
+
+/* SHIFT + a pad in CHORDS: learn into it (the next chord played on the keys); again: cancelled */
+static void chord_pad_learn(int i)
+{
+    int t = APP.sel, slot = chord_pad_slot(i);
+    char m[40], d[4];
+    if (synth_engine(t) == ENG_DRUMS) {
+        toast("CHORDS: NOT ON A DRUM TRACK");
+        return;
+    }
+    if (APP.ch_learn == t + 1 && APP.ch_lslot == slot) {
+        APP.ch_learn = 0;
+        toast("LEARNING CANCELLED");
+        return;
+    }
+    APP.ch_learn = (uint8_t)(t + 1);
+    APP.ch_lslot = (uint8_t)slot;
+    APP.ch_lpad = 1;
+    APP.ch_ln = APP.ch_ldown = 0;
+    fmt_int(d, slot + 1);
+    scopy(m, "CHORD ", sizeof m);
+    cat(m, d, sizeof m);
+    cat(m, ": PLAY IT ON THE KEYS", sizeof m);
+    toast(m);
+    APP.dirty = 1;
+}
+
 int app_chord_notes(int t, int root, uint8_t *nt)
 {
     uint8_t vv[CH_MAX + 1];
@@ -945,14 +1063,20 @@ static void chord_learn(int note, int vel, int down)
             if (APP.ch_lvel[i] > top)
                 top = APP.ch_lvel[i];
         l->n = APP.ch_ln;
+        l->base = APP.ch_lnote[0];
+        l->boct = APP.oct[lt];
         for (i = 0; i < CH_MAX; i++) {
             l->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
             l->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
         }
-        c->mode = CM_LEARNED;
+        if (!APP.ch_lpad) {                      /* (from the page: the keys play it) */
+            c->mode = CM_LEARNED;
+            c->inv = 0;
+        }
         c->slot = (uint8_t)(APP.ch_lslot % CH_SLOTS);
-        c->inv = 0;
         APP.ch_learn = 0;
+        APP.ch_lpad = 0;
+        APP.ch_lastpad[lt] = 0;
         APP.ch_root[lt] = (uint8_t)(APP.ch_lnote[0] + 1);
         jam_touch = 1;
         fmt_int(n, APP.ch_lslot % CH_SLOTS + 1);
@@ -969,7 +1093,7 @@ static void chord_learn(int note, int vel, int down)
 
 static void play_note(int note, int vel, int down)
 {
-    int t = APP.sel, i, k, n;
+    int t = APP.sel, i, n;
     if (APP.ch_learn == t + 1 && synth_engine(t) != ENG_DRUMS) {   /* learning: as played, and kept */
         chord_learn(note, vel, down);
         play_one(note, vel, down);
@@ -977,36 +1101,20 @@ static void play_note(int note, int vel, int down)
     }
     if (down) {
         uint8_t nt[CH_MAX + 1], vv[CH_MAX + 1];
-        chord_held_t *h = 0;
         n = chord_notes(t, note, vel, nt, vv);
-        for (i = 0; i < 16 && n > 0 && !h; i++)
-            if (!ch_held[i].on)
-                h = &ch_held[i];
-        if (!h) {
+        if (n <= 0 || !chord_on(note, 0, nt, vv, n)) {
             play_one(note, vel, 1);
             return;
         }
-        h->on = 1;
-        h->root = (uint8_t)note;
         APP.ch_root[t] = (uint8_t)(note + 1);
+        APP.ch_lastpad[t] = 0;
         if (APP.page == PG_ARP && APP.apage)
             APP.dirty = 1;
-        h->n = 0;
-        for (i = 0; i < n; i++) {
-            if (ch_ref[nt[i]]++ == 0)
-                play_one(nt[i], vv[i], 1);
-            h->note[h->n++] = nt[i];
-        }
         return;
     }
     for (i = 0; i < 16; i++)
-        if (ch_held[i].on && ch_held[i].root == note) {
-            for (k = 0; k < ch_held[i].n; k++) {
-                int x = ch_held[i].note[k];
-                if (ch_ref[x] && --ch_ref[x] == 0)
-                    play_one(x, 0, 0);
-            }
-            ch_held[i].on = 0;
+        if (ch_held[i].on && !ch_held[i].pad && ch_held[i].root == note) {
+            chord_off(&ch_held[i]);
             return;
         }
     play_one(note, vel, 0);
@@ -1285,6 +1393,14 @@ void loupe_pad(int i, int vel, int down)
     if (i < 0 || i >= LP_NPADS || splash_input(SPL_PAD, i, down))
         return;
     APP.input_at = APP.now;
+    if (!down) {                                 /* (21 Dec) a chord pad let go: its notes end, whatever the pads do now */
+        int k;
+        for (k = 0; k < 16; k++)
+            if (ch_held[k].on && ch_held[k].pad == i + 1) {
+                chord_off(&ch_held[k]);
+                return;
+            }
+    }
     if (APP.page == PG_SONG && i >= 8) {         /* (17 Dec) the SONG page: a bottom pad writes its scene as the step
                                                   * in hand (its bars as the step before's), and the next step comes */
         if (down) {
@@ -1320,6 +1436,16 @@ void loupe_pad(int i, int vel, int down)
         scene_pad(i, down);
         return;
     }
+    if (APP.padmode == PM_CHORDS) {              /* (21 Dec) the learned chords; SHIFT: learn into the pad */
+        if (down && APP.shift) {
+            APP.shift_used = 1;                  /* (a tapped SHIFT: spent) */
+            if (!APP.shift_held)
+                APP.shift = 0;
+            chord_pad_learn(i);
+        } else
+            chord_pad(i, down ? vel_curve(APP.vel_pads, vel) : 0, down);
+        return;
+    }
     if (APP.padmode == PM_PLAY) {                /* play mode: the pads play the selected track; as on drum pads,
                                                   * the bottom row first (sound 1, the kick, bottom left) */
         int n = i < 8 ? i + 8 : i - 8;
@@ -1339,7 +1465,7 @@ void loupe_pad(int i, int vel, int down)
 void loupe_pad_pressure(int i, int v)
 {
     (void)i;
-    if (APP.padmode == PM_PLAY)
+    if (APP.padmode == PM_PLAY || APP.padmode == PM_CHORDS)
         push(OP_PRESS, APP.sel, lp_clamp(v, 0, 127), 0);
 }
 
@@ -1931,15 +2057,17 @@ void loupe_button(int id, int down)
         APP.dirty = 1;
         break;
     }
-    case BTN_PADBANK:                            /* LOOPS -> SCENES -> PLAY */
+    case BTN_PADBANK:                            /* LOOPS -> SCENES -> PLAY -> CHORDS */
         if (s) {                                 /* (17 Dec) SHIFT + PAD BANK: the SONG page (again: back) */
             toggle_page(PG_SONG);
             break;
         }
-        APP.padmode = (uint8_t)(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY : PM_LOOPS);
+        APP.padmode = (uint8_t)(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY
+                                : APP.padmode == PM_PLAY ? PM_CHORDS : PM_LOOPS);
         APP.hold_trk = -1;
         APP.hold_mask = APP.hold_used = 0;
-        toast(APP.padmode == PM_PLAY ? "PADS: PLAY" : APP.padmode == PM_SCENES ? "PADS: SCENES" : "PADS: LOOPS");
+        toast(APP.padmode == PM_PLAY ? "PADS: PLAY" : APP.padmode == PM_SCENES ? "PADS: SCENES"
+              : APP.padmode == PM_CHORDS ? "PADS: CHORDS" : "PADS: LOOPS");
         break;
     case BTN_FADERBANK:
         if (s) {                                 /* SHIFT + FADER BANK: the CPU page (again: back) */
@@ -2151,6 +2279,7 @@ static void knob_turn(int k, int delta, int pick)
                 if (pick > 0 && synth_engine(t) != ENG_DRUMS) {
                     APP.ch_learn = (uint8_t)(t + 1);
                     APP.ch_lslot = c->slot;
+                    APP.ch_lpad = 0;
                     APP.ch_ln = APP.ch_ldown = 0;
                     toast("PLAY THE CHORD, THEN LET GO");
                 } else if (pick > 0) {
@@ -2726,6 +2855,19 @@ uint32_t loupe_pad_rgb(int i)
         if (LP.scene == s)
             return looper_scene_used(s) ? 0xFFFFFF : scale_rgb(ac, 150);
         return looper_scene_used(s) ? scale_rgb(ac, 110) : 0x060606;
+    }
+    if (APP.padmode == PM_CHORDS) {              /* (21 Dec) the learned chords: lit if learned, white while held,
+                                                  * the one the track plays brighter, the one learning blinking */
+        uint32_t c = TRACK_RGB[APP.sel];
+        int slot = i < 8 ? i + 8 : i - 8, k;
+        if (APP.ch_learn == APP.sel + 1 && APP.ch_lslot == slot)
+            return blink(250) ? 0xFFFFFF : scale_rgb(c, 40);
+        for (k = 0; k < 16; k++)
+            if (ch_held[k].on && ch_held[k].pad == i + 1)
+                return 0xFFFFFF;
+        if (!APP.lchord[slot].n)
+            return 0x060606;
+        return scale_rgb(c, APP.chord[APP.sel].slot == slot ? 230 : 90);
     }
     if (APP.padmode == PM_PLAY) {                /* play mode: the sound being edited lit */
         uint32_t c = TRACK_RGB[APP.sel];

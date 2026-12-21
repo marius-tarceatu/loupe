@@ -169,8 +169,8 @@ int session_save(int slot)
     w_u8(APP.met_level);
     w_u8(synth_fx(FXG_MASTER));
     w_u8(LP.clock_src);
-    w_u8((song ? 2 : 0) | (chords ? 8 : 0));     /* (17 Dec) the flags: a song block; (21 Dec) the chords (8; 4 was
-                                                  * build 74's, a learned chord a track) */
+    w_u8((song ? 2 : 0) | (chords ? 16 : 0));    /* (17 Dec) the flags: a song block; (21 Dec) the chords (16; 4 was
+                                                  * build 74's, a learned chord a track; 8 build 75's, 8 of them) */
     w_u8(synth_fx(FXG_SIZE));
     w_u8(synth_fx(FXG_TONE));
     w_u8(synth_fx(FXG_TIME));
@@ -289,6 +289,8 @@ int session_save(int slot)
         for (i = 0; i < CH_SLOTS; i++) {
             const chord_lrn_t *l = &APP.lchord[i];
             w_u8(l->n);
+            w_u8(l->base);
+            w_u8((uint8_t)l->boct);
             for (k = 0; k < CH_MAX; k++)
                 w_u8(l->iv[k]);
             for (k = 0; k < CH_MAX; k++)
@@ -315,11 +317,15 @@ int session_erase(int slot)
 
 /* ---------------------------------------------------------------- loading --- */
 /* read the slot through; with apply, make it the session as it goes (after a first pass found it whole) */
-/* (21 Dec) a learned chord as kept: its count, its intervals, its velocities */
-static void ld_chord(chord_lrn_t *l, const uint8_t *b)
+/* (21 Dec) a learned chord as kept: its count, (since build 76: its lowest note and the octave then,) its
+ * intervals, its velocities. Older ones play from C4 on the pads */
+static void ld_chord(chord_lrn_t *l, const uint8_t *b, int pitched)
 {
     int k;
     l->n = (uint8_t)(b[0] <= CH_MAX ? b[0] : 0);
+    l->base = (uint8_t)(pitched && b[1] < 128 ? b[1] : LP_KEY_LOW + 12);
+    l->boct = (int8_t)(pitched ? lp_clamp((int8_t)b[2], -4, 4) : 0);
+    b += pitched ? 2 : 0;
     for (k = 0; k < CH_MAX; k++) {
         l->iv[k] = (uint8_t)(k < l->n && b[1 + k] < 96 ? b[1 + k] : 0);
         l->vl[k] = (uint8_t)(k < l->n ? lp_clamp(b[1 + CH_MAX + k], 1, 127) : 0);
@@ -502,6 +508,7 @@ static int parse(int slot, int apply)
         lp_memset(APP.chord, 0, sizeof APP.chord);
         lp_memset(APP.lchord, 0, sizeof APP.lchord);
         lp_memset(APP.ch_root, 0, sizeof APP.ch_root);
+        lp_memset(APP.ch_lastpad, 0, sizeof APP.ch_lastpad);
         APP.ch_learn = 0;
     }
     if (ok && (h[15] & 4)) {                     /* build 74's: a learned chord a track, now track i's in slot i */
@@ -514,12 +521,13 @@ static int parse(int slot, int apply)
             c->inv = (uint8_t)(b[1] & 3);
             c->bass = (uint8_t)(b[2] != 0);
             c->slot = (uint8_t)(i % CH_SLOTS);
-            ld_chord(&APP.lchord[i % CH_SLOTS], b + 3);
+            ld_chord(&APP.lchord[i % CH_SLOTS], b + 3, 0);
         }
     }
-    if (ok && (h[15] & 8)) {
-        uint8_t cb[LP_NTRK * 4 + CH_SLOTS * (1 + 2 * CH_MAX)];
-        ok = r_get(cb, (int)sizeof cb);
+    if (ok && (h[15] & (8 | 16))) {              /* build 75's: 8 learned chords; since: 16, with their pitch */
+        int pitched = (h[15] & 16) != 0, ns = pitched ? CH_SLOTS : 8, sz = pitched ? 3 + 2 * CH_MAX : 1 + 2 * CH_MAX;
+        uint8_t cb[LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX)];
+        ok = r_get(cb, LP_NTRK * 4 + ns * sz);
         for (i = 0; ok && apply && i < LP_NTRK; i++) {
             const uint8_t *b = cb + i * 4;
             chord_set_t *c = &APP.chord[i];
@@ -528,8 +536,8 @@ static int parse(int slot, int apply)
             c->bass = (uint8_t)(b[2] != 0);
             c->slot = (uint8_t)(b[3] < CH_SLOTS ? b[3] : 0);
         }
-        for (i = 0; ok && apply && i < CH_SLOTS; i++)
-            ld_chord(&APP.lchord[i], cb + LP_NTRK * 4 + i * (1 + 2 * CH_MAX));
+        for (i = 0; ok && apply && i < ns; i++)
+            ld_chord(&APP.lchord[i], cb + LP_NTRK * 4 + i * sz, pitched);
     }
     if (ok) {                                    /* the hash of everything read */
         uint32_t want = shash;
@@ -587,7 +595,7 @@ int session_load(int slot)
  * keeps (the loop's and its kept clips') and its clips, the scenes and the hash */
 int session_size_bound(void)
 {
-    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (1 + 2 * CH_MAX);   /* (+ the song,
+    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX);   /* (+ the song,
                                                                                          * the chords) */
     for (i = 0; i < LP_NTRK; i++) {
         n += 12 + SP_COUNT + 1 + 16 * 8 + 16 + 8 + 2 + 2;

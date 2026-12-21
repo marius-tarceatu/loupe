@@ -18,17 +18,20 @@ enum { SC_OFF, SC_MAJOR, SC_MINOR, SC_DORIAN, SC_MIXO, SC_HARM, SC_PENTA, SC_PEN
 #define CH_MAX 8
 enum { CM_OFF, CM_LEARNED, CM_SCALE3, CM_SCALE4, CM_MAJ, CM_MIN, CM_7, CM_MAJ7, CM_MIN7, CM_SUS2, CM_SUS4, CM_DIM,
        CM_AUG, CM_5, CM_ADD9, CM_MIN9, CM_COUNT };
-#define CH_SLOTS 8
+#define CH_SLOTS 16       /* (21 Dec) a learned chord a pad */
 typedef struct {
     uint8_t mode, inv, bass;     /* CM_*; the inversion 0..3; the root an octave under it too */
     uint8_t slot;                /* the learned chord it plays (LEARNED): 0..CH_SLOTS-1 */
 } chord_set_t;
 typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SLOTS, any track plays any of them */
     uint8_t n;                   /* its notes (0: none learned) */
+    uint8_t base;                /* its lowest note as played, ... */
+    int8_t boct;                 /* ... with the keys' octave then (a pad plays it there, moved by OCT since) */
     uint8_t iv[CH_MAX];          /* each note's semitones above its lowest */
     uint8_t vl[CH_MAX];          /* ... and how hard each was played, 1..127 (the loudest 127) */
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
+int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
 
 typedef struct {
@@ -98,6 +101,8 @@ typedef struct {
     chord_lrn_t lchord[CH_SLOTS];  /* the song's learned chords */
     uint8_t ch_root[LP_NTRK];    /* the last chord's key on each track + 1 (0 none): what the chords page shows */
     uint8_t ch_lslot;            /* the slot being learned into */
+    uint8_t ch_lpad;             /* ... armed from its pad (SHIFT + the pad): the track's keys stay as they are */
+    uint8_t ch_lastpad[LP_NTRK]; /* the last chord a pad played on each track + 1 (0: the keys' since) */
     uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again) */
     uint8_t ch_learn;            /* a chord being learned on this track + 1 (0 none): the next chord played */
     uint8_t ch_ln, ch_ldown;     /* its notes so far; the keys still down */
@@ -116,8 +121,8 @@ typedef struct {
     uint8_t usb_khz;             /* the USB audio the computer is reading: 44 or 48 (kHz), 0 none */
 } app_t;
 
-enum { PM_LOOPS, PM_PLAY, PM_SCENES };   /* the pads: the tracks (select, record, mute); the sound; the tracks
-                                          * and the 8 scenes (6 Dec) */
+enum { PM_LOOPS, PM_PLAY, PM_SCENES, PM_CHORDS };   /* the pads: the tracks (select, record, mute); the sound; the
+                                          * tracks and the 8 scenes (6 Dec); (21 Dec) the learned chords, one a pad */
 
 #define LP_NTHEMES 8
 extern const char *const THEME_NAME[LP_NTHEMES];
