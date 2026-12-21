@@ -1534,6 +1534,68 @@ static void fx_page(void)
     }
 }
 
+/* (21 Dec) the ARP page's second page (SHIFT + ARP twice): the selected track's chords. Knob 1 the chord, 2 its
+ * inversion, 3 the root an octave under it, 4 learn (turn right, play the chord, let go) */
+static void chord_page(void)
+{
+    static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    static const char *const INV_NAME[4] = {"ROOT", "1ST", "2ND", "3RD"};
+    int t = APP.sel, i, k = APP.last_knob & 7, learning = APP.ch_learn == t + 1;
+    const chord_set_t *c = &APP.chord[t];
+    cell_t cl[8];
+    char title[24], num[4], big[40], lbl[40];
+    for (i = 0; i < 8; i++) {
+        cl[i].label = i < 4 ? (const char *[]){"CHRD", "INV", "BASS", "LRN"}[i] : 0;
+        cl[i].value[0] = 0;
+        cl[i].frac = -1;
+    }
+    scat(cl[0].value, CHORD_SHORT[c->mode < CM_COUNT ? c->mode : 0]);
+    scat(cl[1].value, INV_NAME[c->inv & 3]);
+    scat(cl[2].value, c->bass ? "ON" : "OFF");
+    scat(cl[3].value, learning ? "PLAY" : c->n ? "AGAIN" : "TURN");
+    cl[0].frac = (c->mode < CM_COUNT ? c->mode : 0) * 256 / (CM_COUNT - 1);
+    cl[1].frac = (c->inv & 3) * 256 / 3;
+    cl[2].frac = c->bass ? 256 : 0;
+    title[0] = 0;
+    fmt_int(num, t + 1);
+    scat(title, num);
+    scat(title, " ");
+    scat(title, TRACK_NAME[t]);
+    scat(title, " - CHORD");
+    big[0] = 0;
+    lbl[0] = 0;
+    if (learning) {                              /* what is held so far */
+        scat(lbl, "PLAY THE CHORD, THEN LET GO");
+        for (i = 0; i < APP.ch_ln && i < CH_MAX; i++) {
+            scat(big, NOTE_NAME[APP.ch_lnote[i] % 12]);
+            scat(big, " ");
+        }
+        if (!APP.ch_ln)
+            scat(big, "WAITING");
+    } else if (k == 3 || (k == 0 && c->mode == CM_LEARNED)) {   /* the chord learned, as from C */
+        scat(lbl, c->n ? "LEARNED (ON C)" : "LEARN: TURN KNOB 4 RIGHT");
+        for (i = 0; i < c->n && i < CH_MAX; i++) {
+            scat(big, NOTE_NAME[c->iv[i] % 12]);
+            scat(big, " ");
+        }
+        if (!c->n)
+            scat(big, "NONE YET");
+    } else if (k == 1) {
+        scat(lbl, "INVERSION");
+        scat(big, c->inv ? INV_NAME[c->inv & 3] : "ROOT POSITION");
+    } else if (k == 2) {
+        scat(lbl, "BASS: THE ROOT AN OCTAVE UNDER");
+        scat(big, c->bass ? "ON" : "OFF");
+    } else {
+        scat(lbl, "CHORD: A KEY PLAYS IT");
+        scat(big, CHORD_NAME[c->mode < CM_COUNT ? c->mode : 0]);
+        if ((c->mode == CM_SCALE3 || c->mode == CM_SCALE4) && APP.scale == SC_OFF) {
+            scat(lbl, " (C MAJOR: SET A SCALE ON GLOBE 2)");
+        }
+    }
+    knob_page(title, c->mode ? CHORD_SHORT[c->mode] : "OFF", cl, lbl, big, -1, "KNOB 4: LEARN", "SHIFT+ARP: CLOSE", 0, 0);
+}
+
 static void arp_page(void)
 {
     static const char *const LBL[8] = {"ARP", "MODE", "RATE", "OCT", "GATE", "LTCH", "REPT", "R.RT"};
@@ -1543,6 +1605,10 @@ static void arp_page(void)
     const arp_set_t *as = &ARP.s[t];
     cell_t c[8];
     char title[24], num[4], big[20];
+    if (APP.apage) {
+        chord_page();
+        return;
+    }
     for (i = 0; i < 8; i++) {
         c[i].label = LBL[i];
         c[i].value[0] = 0;
@@ -1574,7 +1640,7 @@ static void arp_page(void)
     } else
         scat(big, c[k].value);
     knob_page(title, as->on ? "ON" : "OFF", c, NAME[k], big, c[k].frac, k < 6 ? "ARP: ON / OFF" : "NOTE REPEAT",
-              k < 6 ? "SHIFT+ARP: CLOSE" : "SHIFT: RATE", 0, 0);
+              k < 6 ? "SHIFT+ARP: CHORDS" : "SHIFT: RATE", 0, 0);
 }
 
 /* ----------------------------------------------------------------- draw --- */

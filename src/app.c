@@ -262,6 +262,7 @@ static void run(const cmd_t *c)
         synth_copy(t, d);
         looper_copy(t, d);
         ARP.s[d] = ARP.s[t];
+        APP.chord[d] = APP.chord[t];             /* (21 Dec) its chords too */
         APP.oct[d] = APP.oct[t];
         break;
     }
@@ -803,7 +804,7 @@ static int key_note(int index)
  * when the pedal comes up, or before the same note sounds again. A loop records the note as long as the pedal held it */
 static uint8_t sus_note[128];
 
-static void play_note(int note, int vel, int down)
+static void play_one(int note, int vel, int down)
 {
     if (down && sus_note[note]) {                /* held by the pedal: ended, then struck again */
         push(OP_NOTE, sus_note[note] - 1, note, 0);
@@ -823,6 +824,175 @@ static void play_note(int note, int vel, int down)
     } else {
         push(OP_NOTE, key_track[note], note, 0);
     }
+}
+
+/* (21 Dec) chords: a key (a pad in PLAY, a note from MIDI in) plays a chord on the selected track. Its notes go on
+ * as notes (recorded, arpeggiated, sent to an External synth), and letting the key go ends the notes it played, even
+ * when the chord changed meanwhile. Notes two held chords share sound once, until both let go (ch_ref) */
+const char *const CHORD_NAME[CM_COUNT] = {"OFF", "LEARNED", "SCALE TRIADS", "SCALE SEVENTHS", "MAJOR", "MINOR",
+                                          "SEVENTH", "MAJOR 7", "MINOR 7", "SUS 2", "SUS 4", "DIMINISHED",
+                                          "AUGMENTED", "POWER (5)", "ADD 9", "MINOR 9"};
+const char *const CHORD_SHORT[CM_COUNT] = {"OFF", "LRN", "SC3", "SC7", "MAJ", "MIN", "7", "MAJ7", "MIN7", "SUS2",
+                                           "SUS4", "DIM", "AUG", "5", "ADD9", "MIN9"};
+static const uint8_t CH_TYPE[CM_COUNT - CM_MAJ][6] = {   /* a count, then semitones above the root */
+    {3, 0, 4, 7}, {3, 0, 3, 7}, {4, 0, 4, 7, 10}, {4, 0, 4, 7, 11}, {4, 0, 3, 7, 10}, {3, 0, 2, 7}, {3, 0, 5, 7},
+    {3, 0, 3, 6}, {3, 0, 4, 8}, {3, 0, 7, 12}, {4, 0, 4, 7, 14}, {5, 0, 3, 7, 10, 14}};
+typedef struct { uint8_t on, root, n, note[CH_MAX + 1]; } chord_held_t;
+static chord_held_t ch_held[16];
+static uint8_t ch_ref[128];
+
+/* the chord a key plays on track t (its notes and velocities; 0: a plain note) */
+static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
+{
+    const chord_set_t *c = &APP.chord[t];
+    int iv[CH_MAX + 1], vl[CH_MAX + 1], n = 0, i, j, k;
+    if (c->mode == CM_OFF || c->mode >= CM_COUNT || synth_engine(t) == ENG_DRUMS)
+        return 0;
+    for (i = 0; i <= CH_MAX; i++)
+        vl[i] = 127;
+    if (c->mode == CM_LEARNED) {
+        if (!c->n)
+            return 0;
+        for (n = 0; n < c->n && n < CH_MAX; n++) {
+            iv[n] = c->iv[n];
+            vl[n] = c->vl[n] ? c->vl[n] : 127;
+        }
+    } else if (c->mode == CM_SCALE3 || c->mode == CM_SCALE4) {   /* thirds stacked in the song's scale */
+        uint32_t m = APP.scale == SC_OFF || APP.scale == SC_PENTA || APP.scale >= SC_COUNT ? SCALE_MASK[SC_MAJOR]
+                   : APP.scale == SC_PENTAM || APP.scale == SC_BLUES ? SCALE_MASK[SC_MINOR] : SCALE_MASK[APP.scale];
+        int want = c->mode == CM_SCALE3 ? 3 : 4, step = 0, x;
+        for (k = 0; k < 7 && !(m >> ((root - k - APP.sroot + 120) % 12) & 1u); k++)
+            ;
+        root -= k;                               /* (a note outside the scale: the one under it) */
+        iv[n++] = 0;
+        for (x = root + 1; n < want && x < root + 24; x++)
+            if (m >> ((x - APP.sroot + 120) % 12) & 1u && ++step % 2 == 0)
+                iv[n++] = x - root;
+    } else {
+        const uint8_t *ty = CH_TYPE[c->mode - CM_MAJ];
+        for (n = 0; n < ty[0]; n++)
+            iv[n] = ty[1 + n];
+    }
+    for (k = 0; k < c->inv && k < n - 1; k++) {  /* an inversion: the lowest note up an octave, k times */
+        int a = iv[0], va = vl[0];
+        for (i = 1; i < n; i++) {
+            iv[i - 1] = iv[i];
+            vl[i - 1] = vl[i];
+        }
+        iv[n - 1] = a + 12;
+        vl[n - 1] = va;
+        for (i = n - 1; i > 0 && iv[i] < iv[i - 1]; i--) {   /* (kept in order) */
+            j = iv[i]; iv[i] = iv[i - 1]; iv[i - 1] = j;
+            j = vl[i]; vl[i] = vl[i - 1]; vl[i - 1] = j;
+        }
+    }
+    k = 0;
+    if (c->bass && root >= 12) {                 /* the root an octave under the chord */
+        nt[k] = (uint8_t)(root - 12);
+        vv[k++] = (uint8_t)vel;
+    }
+    for (i = 0; i < n; i++) {
+        int x = root + iv[i];
+        if (x < 0 || x > 127)
+            continue;
+        nt[k] = (uint8_t)x;
+        vv[k++] = (uint8_t)lp_clamp(vel * vl[i] / 127, 1, 127);
+    }
+    return k;
+}
+
+/* learning: the notes of the next chord played, kept when the last key comes up */
+static void chord_learn(int note, int vel, int down)
+{
+    int i, j;
+    if (down) {
+        APP.ch_ldown++;
+        for (i = 0; i < APP.ch_ln && APP.ch_lnote[i] != note; i++)
+            ;
+        if (i == APP.ch_ln && APP.ch_ln < CH_MAX) {
+            APP.ch_lnote[APP.ch_ln] = (uint8_t)note;
+            APP.ch_lvel[APP.ch_ln++] = (uint8_t)lp_clamp(vel, 1, 127);
+        }
+        return;
+    }
+    if (APP.ch_ldown)
+        APP.ch_ldown--;
+    if (APP.ch_ldown || !APP.ch_ln)
+        return;
+    {
+        chord_set_t *c = &APP.chord[APP.ch_learn - 1];
+        int top = 1;
+        char b[28], n[4];
+        for (i = 1; i < APP.ch_ln; i++)          /* lowest first */
+            for (j = i; j > 0 && APP.ch_lnote[j] < APP.ch_lnote[j - 1]; j--) {
+                uint8_t x = APP.ch_lnote[j];
+                APP.ch_lnote[j] = APP.ch_lnote[j - 1];
+                APP.ch_lnote[j - 1] = x;
+                x = APP.ch_lvel[j];
+                APP.ch_lvel[j] = APP.ch_lvel[j - 1];
+                APP.ch_lvel[j - 1] = x;
+            }
+        for (i = 0; i < APP.ch_ln; i++)
+            if (APP.ch_lvel[i] > top)
+                top = APP.ch_lvel[i];
+        c->n = APP.ch_ln;
+        for (i = 0; i < CH_MAX; i++) {
+            c->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
+            c->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
+        }
+        c->mode = CM_LEARNED;
+        c->inv = 0;
+        APP.ch_learn = 0;
+        jam_touch = 1;
+        fmt_int(n, APP.ch_ln);
+        scopy(b, "CHORD LEARNED: ", sizeof b);
+        cat(b, n, sizeof b);
+        cat(b, APP.ch_ln == 1 ? " NOTE" : " NOTES", sizeof b);
+        toast(b);
+        APP.dirty = 1;
+    }
+}
+
+static void play_note(int note, int vel, int down)
+{
+    int t = APP.sel, i, k, n;
+    if (APP.ch_learn == t + 1 && synth_engine(t) != ENG_DRUMS) {   /* learning: as played, and kept */
+        chord_learn(note, vel, down);
+        play_one(note, vel, down);
+        return;
+    }
+    if (down) {
+        uint8_t nt[CH_MAX + 1], vv[CH_MAX + 1];
+        chord_held_t *h = 0;
+        n = chord_notes(t, note, vel, nt, vv);
+        for (i = 0; i < 16 && n > 0 && !h; i++)
+            if (!ch_held[i].on)
+                h = &ch_held[i];
+        if (!h) {
+            play_one(note, vel, 1);
+            return;
+        }
+        h->on = 1;
+        h->root = (uint8_t)note;
+        h->n = 0;
+        for (i = 0; i < n; i++) {
+            if (ch_ref[nt[i]]++ == 0)
+                play_one(nt[i], vv[i], 1);
+            h->note[h->n++] = nt[i];
+        }
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        if (ch_held[i].on && ch_held[i].root == note) {
+            for (k = 0; k < ch_held[i].n; k++) {
+                int x = ch_held[i].note[k];
+                if (ch_ref[x] && --ch_ref[x] == 0)
+                    play_one(x, 0, 0);
+            }
+            ch_held[i].on = 0;
+            return;
+        }
+    play_one(note, vel, 0);
 }
 
 static uint8_t pedal_relearn;
@@ -1672,8 +1842,12 @@ void loupe_button(int id, int down)
         }
         break;
     case BTN_ARP:
-        if (s) {
+        if (s && APP.page == PG_ARP && !APP.apage) {   /* (21 Dec) SHIFT + ARP again: the chords */
+            APP.apage = 1;
+            APP.dirty = 1;
+        } else if (s) {
             toggle_page(PG_ARP);
+            APP.apage = 0;
         } else {
             char b[24];
             int on = !ARP.s[t].on;
@@ -1944,6 +2118,32 @@ static void knob_turn(int k, int delta, int pick)
         int d1 = pick > 0 ? 1 : -1;
         if (!pick)
             break;
+        if (APP.apage) {                         /* (21 Dec) page 2: the chords */
+            chord_set_t *c = &APP.chord[t];
+            if (k == 0) {
+                c->mode = (uint8_t)lp_clamp(c->mode + d1, 0, CM_COUNT - 1);
+                if (c->mode == CM_LEARNED && !c->n)
+                    toast("NONE LEARNED YET: KNOB 4");
+            } else if (k == 1) {
+                c->inv = (uint8_t)lp_clamp(c->inv + d1, 0, 3);
+            } else if (k == 2) {
+                c->bass = pick > 0;
+            } else if (k == 3) {
+                if (pick > 0 && synth_engine(t) != ENG_DRUMS) {
+                    APP.ch_learn = (uint8_t)(t + 1);
+                    APP.ch_ln = APP.ch_ldown = 0;
+                    toast("PLAY THE CHORD, THEN LET GO");
+                } else if (pick > 0) {
+                    toast("NOT ON A DRUM TRACK");
+                } else if (APP.ch_learn) {
+                    APP.ch_learn = 0;
+                    toast("LEARNING CANCELLED");
+                }
+            }
+            jam_touch = 1;
+            APP.dirty = 1;
+            break;
+        }
         if (k == 0)
             push(OP_ARP, t, AS_ON, pick > 0);
         else if (k == 1)

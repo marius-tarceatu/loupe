@@ -13,6 +13,18 @@ enum { SM_SAVE, SM_LOAD, SM_DELETE, SM_SETUPS, SM_LAST };   /* (SM_LAST, 17 Dec:
 enum { VC_SOFT, VC_NORMAL, VC_HARD, VC_FIXED, VC_COUNT };   /* (17 Dec) velocity curves */
 enum { SC_OFF, SC_MAJOR, SC_MINOR, SC_DORIAN, SC_MIXO, SC_HARM, SC_PENTA, SC_PENTAM, SC_BLUES, SC_COUNT };   /* scales */   /* the sessions page's action (SETUPS: 16 Dec) */
 
+/* (21 Dec) chords: a key plays a chord on the selected track (ARP page 2: SHIFT + ARP twice). OFF; LEARNED, a chord
+ * you played, its voicing kept and moved to the key; the song's scale's triads or sevenths; or a type */
+#define CH_MAX 8
+enum { CM_OFF, CM_LEARNED, CM_SCALE3, CM_SCALE4, CM_MAJ, CM_MIN, CM_7, CM_MAJ7, CM_MIN7, CM_SUS2, CM_SUS4, CM_DIM,
+       CM_AUG, CM_5, CM_ADD9, CM_MIN9, CM_COUNT };
+typedef struct {
+    uint8_t mode, inv, bass, n;  /* CM_*; the inversion 0..3; the root an octave under it too; the learned notes */
+    uint8_t iv[CH_MAX];          /* the learned chord: each note's semitones above its lowest */
+    uint8_t vl[CH_MAX];          /* ... and how hard each was played, 1..127 (the loudest 127) */
+} chord_set_t;
+extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
+
 typedef struct {
     uint8_t sel;                 /* selected track */
     uint8_t shift;               /* SHIFT on: BT held, or tapped (then on for 3 s, or until a button uses it) */
@@ -76,6 +88,11 @@ typedef struct {
                                   * song's, kept with it */
     slot_info_t auto_info;       /* (17 Dec) the last jam (LP_AUTO_SLOT), kept by itself when the loops stop */
     uint8_t song_cur;            /* (17 Dec) the SONG page's step in hand (SHIFT + PAD BANK) */
+    chord_set_t chord[LP_NTRK];  /* (21 Dec) each track's chords: kept with the song */
+    uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again) */
+    uint8_t ch_learn;            /* a chord being learned on this track + 1 (0 none): the next chord played */
+    uint8_t ch_ln, ch_ldown;     /* its notes so far; the keys still down */
+    uint8_t ch_lnote[CH_MAX], ch_lvel[CH_MAX];
     uint32_t input_at, stop_at, auto_at;   /* the last input; when the loops stopped; the last jam's last save */
     uint8_t auto_big, auto_told, was_playing;   /* the jam too big to keep (told once); the last jam told of at
                                                  * power-up; the transport was running (stop_at) */

@@ -3440,7 +3440,10 @@ int main(int argc, char **argv)
             CHECK(!gated_within(6, 500), "LATCH off: it stops");
         }
         loupe_encoder(0, -1);
+        shift_btn(BTN_ARP);                      /* (21 Dec) SHIFT + ARP again: the chords page; again: closed */
+        CHECK(APP.page == PG_ARP && APP.apage == 1, "SHIFT + ARP on the arp page: the chords page");
         shift_btn(BTN_ARP);
+        CHECK(APP.page != PG_ARP, "SHIFT + ARP on the chords page closes it");
         run_ms(100);
 
         /* note repeat: track 8 as drums; a kick held for a beat: hit at once, then every 1/16 */
@@ -5978,6 +5981,179 @@ int main(int argc, char **argv)
               "a loop records the note as long as the pedal held it");
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(100);
+    }
+    {   /* (21 Dec) chords: on an External track (track 8, channel 5) each key's chord goes out as notes */
+        int m0, k, i, n0, sel0 = APP.sel, got[8], ng, ok;
+        uint8_t want_vl[3];
+        APP.page = PG_MAIN;
+        APP.padmode = PM_LOOPS;
+        APP.sel = 7;
+        synth_set_engine(7, ENG_EXT);
+        synth_load_preset(7, 4);
+        n0 = LP_KEY_LOW + APP.oct[7] * 12;
+        run_ms(20);
+#define CHORD_ONS(from, out, cnt) do { int q_; (cnt) = 0; \
+            for (q_ = (from); q_ + 2 < mo_n && (cnt) < 8; q_++) \
+                if (mo_log[q_] == 0x94 && mo_log[q_ + 2] > 0) (out)[(cnt)++] = mo_log[q_ + 1] - n0; } while (0)
+        shift_btn(BTN_ARP);
+        shift_btn(BTN_ARP);
+        CHECK(APP.page == PG_ARP && APP.apage == 1, "chords: SHIFT + ARP twice, the chords page");
+        shot("86_chord_page");
+        turn(0, 1, 4);                           /* OFF LEARNED SC3 SC7 MAJ */
+        CHECK(APP.chord[7].mode == CM_MAJ, "chords: knob 1 picks MAJOR");
+        m0 = mo_n;
+        loupe_key(14, 100, 1);                   /* D: D F# A */
+        run_ms(20);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 3 && got[0] == 14 && got[1] == 18 && got[2] == 21, "chords: D MAJOR from one key");
+        m0 = mo_n;
+        loupe_key(14, 0, 0);
+        run_ms(20);
+        CHECK(mo_find(m0, 0x84, n0 + 14) >= 0 && mo_find(m0, 0x84, n0 + 18) >= 0 && mo_find(m0, 0x84, n0 + 21) >= 0,
+              "chords: letting the key go ends all three");
+        turn(1, 1, 1);                           /* the first inversion: F# A D */
+        turn(2, 1, 1);                           /* the bass: D under it */
+        m0 = mo_n;
+        loupe_key(14, 100, 1);
+        run_ms(20);
+        CHORD_ONS(m0, got, ng);
+        printf("   D MAJOR 1ST + BASS: %d notes, %d %d %d %d\n", ng, got[0], got[1], got[2], got[3]);
+        CHECK(ng == 4 && got[0] == 2 && got[1] == 18 && got[2] == 21 && got[3] == 26, "chords: the inversion and the bass");
+        turn(0, 1, 1);                           /* MINOR, changed while D is held */
+        m0 = mo_n;
+        loupe_key(14, 0, 0);
+        run_ms(20);
+        CHECK(mo_find(m0, 0x84, n0 + 18) >= 0 && mo_find(m0, 0x84, n0 + 2) >= 0, "chords: a chord changed while held still ends what it played");
+        turn(1, -1, 1);
+        turn(2, -1, 1);
+        /* two held chords sharing a note: C (C E G) and E MINOR (E G B) share E and G: they sound once, end at the last */
+        turn(0, -1, 1);                          /* MAJOR */
+        m0 = mo_n;
+        loupe_key(12, 100, 1);
+        run_ms(10);
+        turn(0, 1, 1);                           /* MINOR */
+        loupe_key(16, 100, 1);
+        run_ms(10);
+        CHECK(mo_count(m0, 0x94) - 0 >= 4 && mo_find(m0, 0x94, n0 + 23) >= 0, "chords: two held chords, the second's new note sounds");
+        k = mo_n;
+        loupe_key(12, 0, 0);
+        run_ms(10);
+        CHECK(mo_find(k, 0x84, n0 + 12) >= 0 && mo_find(k, 0x84, n0 + 16) < 0 && mo_find(k, 0x84, n0 + 19) < 0,
+              "chords: a shared note sounds on while the other chord holds it");
+        k = mo_n;
+        loupe_key(16, 0, 0);
+        run_ms(10);
+        CHECK(mo_find(k, 0x84, n0 + 16) >= 0 && mo_find(k, 0x84, n0 + 19) >= 0 && mo_find(k, 0x84, n0 + 23) >= 0,
+              "chords: ... and ends with the last");
+        /* the scale's triads: A MINOR (A C E) on its keys; D in it plays D F A, B plays B D F */
+        APP.scale = SC_MINOR;
+        APP.sroot = 9;
+        while (APP.chord[7].mode != CM_SCALE3)
+            turn(0, -1, 1);
+        m0 = mo_n;
+        loupe_key(14, 100, 1);
+        run_ms(10);
+        loupe_key(14, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        ok = ng == 3 && got[0] == 14 && got[1] == 17 && got[2] == 21;
+        m0 = mo_n;
+        loupe_key(11, 100, 1);
+        run_ms(10);
+        loupe_key(11, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        printf("   A MINOR triads: B plays %d %d %d\n", got[0], got[1], got[2]);
+        CHECK(ok && ng == 3 && got[0] == 11 && got[1] == 14 && got[2] == 17, "chords: the scale's triads (D F A, B D F)");
+        turn(0, 1, 1);                           /* the sevenths: D F A C */
+        m0 = mo_n;
+        loupe_key(14, 100, 1);
+        run_ms(10);
+        loupe_key(14, 0, 0);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 4 && got[3] == 24, "chords: the scale's sevenths (D F A C)");
+        APP.scale = SC_OFF;
+        APP.sroot = 0;
+        /* learning: knob 4 right, a chord played (its notes as played), let go: kept, voicing and velocities, moved to
+         * the key played. C2 E3 B3 D4 (a spread voicing), the top note soft */
+        turn(3, 1, 1);
+        CHECK(APP.ch_learn == 8, "chords: knob 4 arms learning");
+        shot("87_chord_learning");
+        m0 = mo_n;
+        loupe_key(0, 100, 1);
+        loupe_key(16, 100, 1);
+        loupe_key(23, 100, 1);
+        run_ms(10);
+        loupe_key(26, 50, 1);
+        run_ms(10);
+        CHORD_ONS(m0, got, ng);
+        CHECK(ng == 4 && got[0] == 0 && got[3] == 26, "chords: learning plays the notes as they are played");
+        loupe_key(16, 0, 0);
+        loupe_key(0, 0, 0);
+        loupe_key(26, 0, 0);
+        run_ms(10);
+        CHECK(APP.ch_learn == 8, "chords: learning waits for the last key");
+        loupe_key(23, 0, 0);
+        run_ms(10);
+        CHECK(!APP.ch_learn && APP.chord[7].mode == CM_LEARNED && APP.chord[7].n == 4 && APP.chord[7].iv[1] == 16
+              && APP.chord[7].iv[2] == 23 && APP.chord[7].iv[3] == 26, "chords: learned when let go (the voicing kept)");
+        printf("   learned: %d %d %d %d, velocities %d %d %d %d\n", APP.chord[7].iv[0], APP.chord[7].iv[1],
+               APP.chord[7].iv[2], APP.chord[7].iv[3], APP.chord[7].vl[0], APP.chord[7].vl[1], APP.chord[7].vl[2],
+               APP.chord[7].vl[3]);
+        APP.last_knob = 3;
+        APP.dirty = 1;
+        run_ms(20);
+        shot("88_chord_learned");
+        m0 = mo_n;
+        loupe_key(5, 80, 1);                     /* from F: F A3 E4 G4, the top one softer */
+        run_ms(10);
+        for (i = 0, ng = 0, k = m0; k + 2 < mo_n; k++)
+            if (mo_log[k] == 0x94 && mo_log[k + 2] > 0 && ng < 8) {
+                got[ng] = mo_log[k + 1] - n0;
+                if (ng < 3)
+                    want_vl[ng] = mo_log[k + 2];
+                if (ng == 3)
+                    i = mo_log[k + 2];
+                ng++;
+            }
+        printf("   learned from F: %d %d %d %d, velocities %d %d %d %d\n", got[0], got[1], got[2], got[3], want_vl[0],
+               want_vl[1], want_vl[2], i);
+        CHECK(ng == 4 && got[0] == 5 && got[1] == 21 && got[2] == 28 && got[3] == 31 && want_vl[0] == 80 && i < 50,
+              "chords: the learned chord from another key, voicing and velocities kept");
+        loupe_key(5, 0, 0);
+        run_ms(10);
+        /* kept with the song; an older song (none) has them off */
+        CHECK(session_save(6), "chords: a song saved with them");
+        lp_memset(APP.chord, 0, sizeof APP.chord);
+        CHECK(session_load(6) && APP.chord[7].mode == CM_LEARNED && APP.chord[7].n == 4 && APP.chord[7].iv[3] == 26
+              && APP.chord[7].vl[3] < 70, "chords: the song keeps the learned chord");
+        /* the arp plays the chord's notes */
+        btn(BTN_ARP);
+        m0 = mo_n;
+        loupe_key(12, 100, 1);
+        run_ms(600);
+        loupe_key(12, 0, 0);
+        run_ms(50);
+        btn(BTN_ARP);
+        CHORD_ONS(m0, got, ng);
+        printf("   arp + chord: %d notes, %d %d %d %d\n", ng, got[0], got[1], got[2], got[3]);
+        for (k = 0, ok = ng >= 4; k < 4 && ok; k++)
+            ok = got[k] == 12 + APP.chord[7].iv[k];
+        CHECK(ok, "chords: the arp steps through the chord's notes");
+        /* not on drums: a drum track plays its pad as ever */
+        APP.chord[6] = APP.chord[7];
+        APP.sel = 6;
+        synth_set_engine(6, ENG_DRUMS);
+        turn(3, 1, 1);
+        CHECK(!APP.ch_learn, "chords: no learning on a drum track");
+        lp_memset(APP.chord, 0, sizeof APP.chord);
+        shift_btn(BTN_ARP);                      /* (the chords page: closed) */
+        CHECK(APP.page != PG_ARP, "chords: the page closed");
+        APP.sel = (uint8_t)sel0;
+        APP.page = PG_MAIN;
+        CHECK(session_save(6) && session_load(6), "chords: a song without them");
+#undef CHORD_ONS
     }
     {   /* (17 Dec) the last jam, kept by itself: after a stop, with 3 s of rest; never while playing; brought back from
          * the sessions page's LAST JAM (pad 1, a second press over loops) */

@@ -144,6 +144,9 @@ static int has_loop(const track_lp_t *t) { return t->state == TS_PLAY && looper_
 int session_save(int slot)
 {
     int i, k, loops = 0, mix, song = looper_song_len() > 0 || LP.song.on;
+    int chords = 0;
+    for (i = 0; i < LP_NTRK; i++)
+        chords |= APP.chord[i].mode != CM_OFF || APP.chord[i].n != 0;
     uint8_t h[4];
     if (!loupe_store_open(slot, 1))
         return 0;
@@ -164,7 +167,7 @@ int session_save(int slot)
     w_u8(APP.met_level);
     w_u8(synth_fx(FXG_MASTER));
     w_u8(LP.clock_src);
-    w_u8(song ? 2 : 0);                          /* (17 Dec) the flags: a song block */
+    w_u8((song ? 2 : 0) | (chords ? 4 : 0));     /* (17 Dec) the flags: a song block; (21 Dec) the chords */
     w_u8(synth_fx(FXG_SIZE));
     w_u8(synth_fx(FXG_TONE));
     w_u8(synth_fx(FXG_TIME));
@@ -272,6 +275,18 @@ int session_save(int slot)
             w_u8(LP.song.bars[k]);
         }
     }
+    if (chords)                                  /* (21 Dec) each track's chords */
+        for (i = 0; i < LP_NTRK; i++) {
+            const chord_set_t *c = &APP.chord[i];
+            w_u8(c->mode);
+            w_u8(c->inv);
+            w_u8(c->bass);
+            w_u8(c->n);
+            for (k = 0; k < CH_MAX; k++)
+                w_u8(c->iv[k]);
+            for (k = 0; k < CH_MAX; k++)
+                w_u8(c->vl[k]);
+        }
     h[0] = (uint8_t)shash;
     h[1] = (uint8_t)(shash >> 8);
     h[2] = (uint8_t)(shash >> 16);
@@ -464,6 +479,28 @@ static int parse(int slot, int apply)
             LP.song.on = (uint8_t)(sg[0] != 0 && looper_song_len() > 0);
         }
     }
+    if (ok && apply) {                           /* (21 Dec) the chords: none before */
+        lp_memset(APP.chord, 0, sizeof APP.chord);
+        APP.ch_learn = 0;
+    }
+    if (ok && (h[15] & 4)) {
+        uint8_t cb[LP_NTRK * (4 + 2 * CH_MAX)];
+        ok = r_get(cb, (int)sizeof cb);
+        for (i = 0; ok && apply && i < LP_NTRK; i++) {
+            const uint8_t *b = cb + i * (4 + 2 * CH_MAX);
+            chord_set_t *c = &APP.chord[i];
+            c->mode = (uint8_t)(b[0] < CM_COUNT ? b[0] : CM_OFF);
+            c->inv = (uint8_t)(b[1] & 3);
+            c->bass = (uint8_t)(b[2] != 0);
+            c->n = (uint8_t)(b[3] <= CH_MAX ? b[3] : 0);
+            for (k = 0; k < CH_MAX; k++) {
+                c->iv[k] = (uint8_t)(k < c->n && b[4 + k] < 48 ? b[4 + k] : 0);
+                c->vl[k] = (uint8_t)(k < c->n ? lp_clamp(b[4 + CH_MAX + k], 1, 127) : 0);
+            }
+            if (c->mode == CM_LEARNED && !c->n)
+                c->mode = CM_OFF;
+        }
+    }
     if (ok) {                                    /* the hash of everything read */
         uint32_t want = shash;
         uint8_t hb[4];
@@ -520,7 +557,7 @@ int session_load(int slot)
  * keeps (the loop's and its kept clips') and its clips, the scenes and the hash */
 int session_size_bound(void)
 {
-    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS;   /* (+ the song) */
+    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * (4 + 2 * CH_MAX);   /* (+ the song, the chords) */
     for (i = 0; i < LP_NTRK; i++) {
         n += 12 + SP_COUNT + 1 + 16 * 8 + 16 + 8 + 2 + 2;
         n += 5 * (LP.t[i].nev + (LP_MAXEV - LP.sc[i].top));
