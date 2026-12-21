@@ -18,11 +18,17 @@ enum { SC_OFF, SC_MAJOR, SC_MINOR, SC_DORIAN, SC_MIXO, SC_HARM, SC_PENTA, SC_PEN
 #define CH_MAX 8
 enum { CM_OFF, CM_LEARNED, CM_SCALE3, CM_SCALE4, CM_MAJ, CM_MIN, CM_7, CM_MAJ7, CM_MIN7, CM_SUS2, CM_SUS4, CM_DIM,
        CM_AUG, CM_5, CM_ADD9, CM_MIN9, CM_COUNT };
+#define CH_SLOTS 8
 typedef struct {
-    uint8_t mode, inv, bass, n;  /* CM_*; the inversion 0..3; the root an octave under it too; the learned notes */
-    uint8_t iv[CH_MAX];          /* the learned chord: each note's semitones above its lowest */
-    uint8_t vl[CH_MAX];          /* ... and how hard each was played, 1..127 (the loudest 127) */
+    uint8_t mode, inv, bass;     /* CM_*; the inversion 0..3; the root an octave under it too */
+    uint8_t slot;                /* the learned chord it plays (LEARNED): 0..CH_SLOTS-1 */
 } chord_set_t;
+typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SLOTS, any track plays any of them */
+    uint8_t n;                   /* its notes (0: none learned) */
+    uint8_t iv[CH_MAX];          /* each note's semitones above its lowest */
+    uint8_t vl[CH_MAX];          /* ... and how hard each was played, 1..127 (the loudest 127) */
+} chord_lrn_t;
+int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
 
 typedef struct {
@@ -89,6 +95,9 @@ typedef struct {
     slot_info_t auto_info;       /* (17 Dec) the last jam (LP_AUTO_SLOT), kept by itself when the loops stop */
     uint8_t song_cur;            /* (17 Dec) the SONG page's step in hand (SHIFT + PAD BANK) */
     chord_set_t chord[LP_NTRK];  /* (21 Dec) each track's chords: kept with the song */
+    chord_lrn_t lchord[CH_SLOTS];  /* the song's learned chords */
+    uint8_t ch_root[LP_NTRK];    /* the last chord's key on each track + 1 (0 none): what the chords page shows */
+    uint8_t ch_lslot;            /* the slot being learned into */
     uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again) */
     uint8_t ch_learn;            /* a chord being learned on this track + 1 (0 none): the next chord played */
     uint8_t ch_ln, ch_ldown;     /* its notes so far; the keys still down */

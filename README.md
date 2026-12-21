@@ -134,10 +134,12 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **chords** (SHIFT + ARP twice, the arp page's second page; once more closes it): each key plays a chord on the
   selected track. Knob 1 the chord: a major, minor, 7, maj7, min7, sus2, sus4, dim, aug, power (5), add9 or min9
   chord, the song's scale's triads or sevenths (the GLOBE page's scale; C major with none), or **LEARNED**. Knob 2
-  the inversion, knob 3 the root an octave under it. **Learn** (knob 4 right, left cancels): play the chord the way
-  you want it, any voicing, up to 8 notes; when the last key comes up it is kept, its spacing and how hard each note
-  was played, and every key plays it from that key. Chords go to the arpeggiator and the loops as notes, work from
-  the keys, the pads (PLAY) and MIDI in, are kept per track with the song, and leave drum tracks alone
+  picks one of the song's 8 learned chords (any track can play any of them), knob 3 the inversion, knob 4 the root
+  an octave under it. **Learn** (knob 5 right, left cancels): play the chord the way you want it, any voicing, up to
+  8 notes; when the last key comes up it is kept in the learned chord knob 2 shows, its spacing and how hard each
+  note was played, and every key plays it from that key. A keyboard under the knobs shows the chord as you last
+  played it (or the notes being learned). Chords go to the arpeggiator and the loops as notes, work from the keys,
+  the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
 - **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that
   has a loop wants a second press)

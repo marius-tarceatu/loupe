@@ -851,11 +851,12 @@ static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
     for (i = 0; i <= CH_MAX; i++)
         vl[i] = 127;
     if (c->mode == CM_LEARNED) {
-        if (!c->n)
+        const chord_lrn_t *l = &APP.lchord[c->slot % CH_SLOTS];
+        if (!l->n)
             return 0;
-        for (n = 0; n < c->n && n < CH_MAX; n++) {
-            iv[n] = c->iv[n];
-            vl[n] = c->vl[n] ? c->vl[n] : 127;
+        for (n = 0; n < l->n && n < CH_MAX; n++) {
+            iv[n] = l->iv[n];
+            vl[n] = l->vl[n] ? l->vl[n] : 127;
         }
     } else if (c->mode == CM_SCALE3 || c->mode == CM_SCALE4) {   /* thirds stacked in the song's scale */
         uint32_t m = APP.scale == SC_OFF || APP.scale == SC_PENTA || APP.scale >= SC_COUNT ? SCALE_MASK[SC_MAJOR]
@@ -901,6 +902,12 @@ static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
     return k;
 }
 
+int app_chord_notes(int t, int root, uint8_t *nt)
+{
+    uint8_t vv[CH_MAX + 1];
+    return t >= 0 && t < LP_NTRK ? chord_notes(t, root, 100, nt, vv) : 0;
+}
+
 /* learning: the notes of the next chord played, kept when the last key comes up */
 static void chord_learn(int note, int vel, int down)
 {
@@ -920,7 +927,9 @@ static void chord_learn(int note, int vel, int down)
     if (APP.ch_ldown || !APP.ch_ln)
         return;
     {
-        chord_set_t *c = &APP.chord[APP.ch_learn - 1];
+        int lt = (APP.ch_learn - 1) % LP_NTRK;
+        chord_set_t *c = &APP.chord[lt];
+        chord_lrn_t *l = &APP.lchord[APP.ch_lslot % CH_SLOTS];
         int top = 1;
         char b[28], n[4];
         for (i = 1; i < APP.ch_ln; i++)          /* lowest first */
@@ -935,17 +944,22 @@ static void chord_learn(int note, int vel, int down)
         for (i = 0; i < APP.ch_ln; i++)
             if (APP.ch_lvel[i] > top)
                 top = APP.ch_lvel[i];
-        c->n = APP.ch_ln;
+        l->n = APP.ch_ln;
         for (i = 0; i < CH_MAX; i++) {
-            c->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
-            c->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
+            l->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
+            l->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
         }
         c->mode = CM_LEARNED;
+        c->slot = (uint8_t)(APP.ch_lslot % CH_SLOTS);
         c->inv = 0;
         APP.ch_learn = 0;
+        APP.ch_root[lt] = (uint8_t)(APP.ch_lnote[0] + 1);
         jam_touch = 1;
+        fmt_int(n, APP.ch_lslot % CH_SLOTS + 1);
+        scopy(b, "CHORD ", sizeof b);
+        cat(b, n, sizeof b);
+        cat(b, " LEARNED: ", sizeof b);
         fmt_int(n, APP.ch_ln);
-        scopy(b, "CHORD LEARNED: ", sizeof b);
         cat(b, n, sizeof b);
         cat(b, APP.ch_ln == 1 ? " NOTE" : " NOTES", sizeof b);
         toast(b);
@@ -974,6 +988,9 @@ static void play_note(int note, int vel, int down)
         }
         h->on = 1;
         h->root = (uint8_t)note;
+        APP.ch_root[t] = (uint8_t)(note + 1);
+        if (APP.page == PG_ARP && APP.apage)
+            APP.dirty = 1;
         h->n = 0;
         for (i = 0; i < n; i++) {
             if (ch_ref[nt[i]]++ == 0)
@@ -2122,15 +2139,18 @@ static void knob_turn(int k, int delta, int pick)
             chord_set_t *c = &APP.chord[t];
             if (k == 0) {
                 c->mode = (uint8_t)lp_clamp(c->mode + d1, 0, CM_COUNT - 1);
-                if (c->mode == CM_LEARNED && !c->n)
-                    toast("NONE LEARNED YET: KNOB 4");
-            } else if (k == 1) {
-                c->inv = (uint8_t)lp_clamp(c->inv + d1, 0, 3);
+            } else if (k == 1) {                 /* a learned chord: it plays from now on */
+                if (c->mode == CM_LEARNED)
+                    c->slot = (uint8_t)lp_clamp(c->slot + d1, 0, CH_SLOTS - 1);
+                c->mode = CM_LEARNED;
             } else if (k == 2) {
-                c->bass = pick > 0;
+                c->inv = (uint8_t)lp_clamp(c->inv + d1, 0, 3);
             } else if (k == 3) {
+                c->bass = pick > 0;
+            } else if (k == 4) {
                 if (pick > 0 && synth_engine(t) != ENG_DRUMS) {
                     APP.ch_learn = (uint8_t)(t + 1);
+                    APP.ch_lslot = c->slot;
                     APP.ch_ln = APP.ch_ldown = 0;
                     toast("PLAY THE CHORD, THEN LET GO");
                 } else if (pick > 0) {
