@@ -4,8 +4,8 @@ An 8-track MIDI looper firmware for the M-VAVE SMK-37 Elite (and Pro): play loop
 quantize only the tracks you choose, and build a full jam with built-in drums, synths and keys.
 
 **Status: open beta (0.9 beta, [Releases](https://github.com/marius-tarceatu/loupe/releases)).** Loupe runs on the
-SMK-37 Elite and in the browser emulator; the SMK-37 Pro and MKE-P37 packages are built but not tried on a keyboard
-yet. Builds named `loupe-pipeline-test-*` (before December 2026) only checked the toolchain: never install those.
+SMK-37 Elite and in the browser emulator; two users report the 0.9 beta working on the SMK-37 Pro too (not tried here).
+The MKE-P37 package is built but not tried on a keyboard yet. Builds named `loupe-pipeline-test-*` (before December 2026) only checked the toolchain: never install those.
 
 ## Install
 

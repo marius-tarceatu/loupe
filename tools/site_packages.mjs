@@ -28,7 +28,7 @@ if (!src || !site) {
 // the models in the order the page lists them; tested: Loupe has run on one (the others are built, not tried yet)
 const FILES = [
   { name: 'elite', model: 'SMK-37 Elite', tested: true },
-  { name: 'pro', model: 'SMK-37 Pro', tested: false },
+  { name: 'pro', model: 'SMK-37 Pro', tested: true, reported: true },   // (21 Dec: 0.9 beta, two users report it works)
   { name: 'mke', model: 'MKE-P37', tested: false },
 ];
 // (the build's "packages" download keeps the packages under build/, beside SHA256SUMS; a release's download doesn't)
@@ -57,7 +57,7 @@ for (const f of FILES) {
   version = v;
   copyFileSync(path, join(out, file));
   packages.push({ model: f.model, product, file, size: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('hex'), tested: f.tested });
+    sha256: createHash('sha256').update(bytes).digest('hex'), tested: f.tested, reported: !!f.reported });
 }
 // 800: a development build; 8XY: release X.Y (build.sh --release X.Y, or X.Y-beta: "X.Y beta")
 const name = release ? release.replace('-', ' ') : 'DEV';
