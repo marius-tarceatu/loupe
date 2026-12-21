@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loupe guide: looper firmware for the M-VAVE SMK-37</title>
+<meta name="description" content="How to use Loupe, the free, open source 8-track looper firmware for the M-VAVE SMK-37: recording, quantize, scenes, sounds, effects, sync, the FM-1 and installing.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=__VERSION__">
+<style>
+  main.guide { max-width: 860px; margin: 0 auto; padding: 8px 20px 60px; line-height: 1.55; }
+  .guide h1 { color: var(--accent); font-size: 32px; margin: 18px 0 6px; letter-spacing: .3px; }
+  .guide .lead { font-size: 17px; margin: 0 0 18px; }
+  .guide h2 { font-size: 20px; margin: 0 0 10px; color: var(--ink); }
+  .guide h3 { font-size: 15px; margin: 18px 0 6px; color: var(--accent); letter-spacing: .3px; }
+  .guide section { background: var(--body); border: 1px solid var(--body-edge); border-radius: 12px; padding: 20px 22px; margin-bottom: 16px; scroll-margin-top: 12px; }
+  .guide p { margin: 0 0 10px; }
+  .guide ul, .guide ol { margin: 0 0 10px; padding-left: 22px; }
+  .guide li { margin: 4px 0; }
+  .guide a { color: var(--ink); }
+  .guide kbd { font: 600 12px system-ui, sans-serif; background: #24252b; border: 1px solid #383943; border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+  .guide table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 14px; }
+  .guide th, .guide td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--body-edge); }
+  .guide th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+  .guide td:first-child { white-space: nowrap; }
+  .guide .toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .guide .toc a { text-decoration: none; }
+  .guide .note { border-left: 3px solid var(--accent); padding: 4px 0 4px 12px; margin: 10px 0; color: var(--muted); }
+  .guide .cta { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 20px; }
+  .guide .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 650; padding: 9px 18px; }
+  .guide .fine { font-size: 12px; color: var(--muted); }
+  @media (max-width: 600px) { .guide td:first-child { white-space: normal; } }
+</style>
+<!-- visits, counted without cookies (goatcounter.com) -->
+<script data-goatcounter="https://marius-tarceatu.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">guide &middot; how to loop with Loupe on the SMK-37</span></div>
+  <div class="actions"><a class="chip" href="./">Emulator</a> <a class="chip" href="install.html">Install</a> <a class="chip" href="library.html">Library</a> <a class="chip" href="screen.html">Screen</a> <a class="chip" href="https://github.com/marius-tarceatu/loupe" target="_blank" rel="noopener" title="Loupe's source code on GitHub (GPL-3.0)">Source code</a> <a class="chip kofi" href="https://ko-fi.com/mariustarceatu" target="_blank" rel="noopener" title="Loupe is free. If you'd like to support it, you can buy me a coffee on Ko-fi">&#9829; Ko-fi</a></div>
+</header>
+
+<main class="guide">
+  <h1>Loupe</h1>
+  <p class="lead">A free, open source live looping firmware for the M-VAVE SMK-37: 8 loop tracks, 8 sound engines, effects,
+    scenes and quantize only on the tracks you choose. No laptop, no mouse, just the keyboard. This guide is for the
+    <b>0.9 open beta</b>.</p>
+  <div class="cta">
+    <a class="chip primary" href="install.html">Install Loupe</a>
+    <a class="chip" href="./">Try it in the browser</a>
+    <a class="chip" href="https://github.com/marius-tarceatu/loupe" target="_blank" rel="noopener">Source code on GitHub</a>
+  </div>
+
+  <nav class="toc">
+    <a class="chip" href="#start">Quick start</a>
+    <a class="chip" href="#controls">Controls</a>
+    <a class="chip" href="#loops">Loops</a>
+    <a class="chip" href="#quantize">Quantize</a>
+    <a class="chip" href="#scenes">Scenes</a>
+    <a class="chip" href="#sounds">Sounds</a>
+    <a class="chip" href="#fx">Effects</a>
+    <a class="chip" href="#play">Playing live</a>
+    <a class="chip" href="#songs">Songs</a>
+    <a class="chip" href="#sync">Sync and USB</a>
+    <a class="chip" href="#fm1">With an FM-1</a>
+    <a class="chip" href="#install">Installing</a>
+  </nav>
+
+  <section id="start">
+    <h2>Quick start</h2>
+    <ol>
+      <li>Set the tempo: tap <kbd>SHIFT</kbd> + <kbd>CHORD</kbd> in time, or turn knob 1 on the <kbd>GLOBE</kbd> page.
+        <kbd>CHORD</kbd> turns the metronome on and off. (<kbd>SHIFT</kbd> is the button marked BT.)</li>
+      <li>Tap a top pad to pick a track. Tap it again to record (from stop, after a one-bar count-in).</li>
+      <li>Tap it a third time to close the loop. It closes on the next bar, so it's always in time, and starts playing.</li>
+      <li>Tap it a fourth time to overdub: add more on top, say hi-hats over the kick and snare.</li>
+      <li>Move on to the next top pad. If you pick it while still recording, Loupe closes your loop at the end of the
+        bar, so you go straight from one loop to the next.</li>
+    </ol>
+    <p>At power-up the 8 tracks have sounds ready: drums, percussion, bass, electric piano, strings, a lead, a guitar
+      and an organ. Any track can take any sound.</p>
+  </section>
+
+  <section id="controls">
+    <h2>Controls</h2>
+    <table>
+      <tr><th>Control</th><th>Does</th><th>With SHIFT</th></tr>
+      <tr><td>Top pads</td><td>The 8 tracks: select, record, close, overdub</td><td>&mdash;</td></tr>
+      <tr><td>Bottom pads</td><td>Double tap: mute or unmute the track above</td><td>Clear the track</td></tr>
+      <tr><td>Faders</td><td>Track volumes (<kbd>FADER BANK</kbd>: tracks 1&ndash;4 or 5&ndash;8)</td><td>&mdash;</td></tr>
+      <tr><td>Knobs</td><td>The selected track's sound; the screen names each knob</td><td>Knob 1: master volume, knob 2: track volume</td></tr>
+      <tr><td><kbd>PLAY</kbd></td><td>Start or stop</td><td>Stop at the end of the bar</td></tr>
+      <tr><td><kbd>REC</kbd></td><td>Record the selected track</td><td>Overdub or replace</td></tr>
+      <tr><td><kbd>SCALE</kbd></td><td>Undo (32 steps, all tracks)</td><td>Redo</td></tr>
+      <tr><td><kbd>CHORD</kbd></td><td>Metronome on or off</td><td>Tap tempo</td></tr>
+      <tr><td><kbd>SEQ</kbd></td><td>The LOOP page (quantize, swing, length)</td><td>Clear the selected track</td></tr>
+      <tr><td><kbd>PATCH</kbd></td><td>Pick a sound and an engine</td><td>Save your own patch (VA and DX7)</td></tr>
+      <tr><td><kbd>PARA</kbd></td><td>Shape the sound (its SOUND pages)</td><td>Copy the track to another track</td></tr>
+      <tr><td><kbd>FX</kbd></td><td>The effect pages</td><td>Bypass all effects</td></tr>
+      <tr><td><kbd>GLOBE</kbd></td><td>Tempo, count-in, metronome, clock, theme</td><td>Songs: save, load, delete</td></tr>
+      <tr><td><kbd>ARP</kbd></td><td>Arpeggiator on the selected track</td><td>Its settings</td></tr>
+      <tr><td><kbd>NOTE REPEAT</kbd></td><td>Repeats the drum hits you hold</td><td>Its rate</td></tr>
+      <tr><td><kbd>PAD BANK</kbd></td><td>Bottom pads: loops, scenes, or play</td><td>&mdash;</td></tr>
+      <tr><td><kbd>OCT-</kbd> <kbd>OCT+</kbd></td><td>The track's octave (both together: reset)</td><td>Transpose the loop</td></tr>
+      <tr><td><kbd>FADER BANK</kbd></td><td>Faders for tracks 1&ndash;4 or 5&ndash;8</td><td>The CPU page</td></tr>
+    </table>
+    <p>The main screen shows the selected track as a piano roll (a drum track as a step grid), the names of the 8 knobs
+      with where each stands, and all 8 tracks as strips below.</p>
+  </section>
+
+  <section id="loops">
+    <h2>Loops</h2>
+    <ul>
+      <li>8 tracks against one tempo; each its own length, from 1 beat to 16 bars, all in sync.</li>
+      <li>Loops start and close on the next bar (or beat, or half bar: <kbd>GLOBE</kbd>, LOOP CLOSES ON).</li>
+      <li>Overdub adds on top; replace records over (<kbd>SHIFT</kbd> + <kbd>REC</kbd>, or the LOOP page).</li>
+      <li>Everything you play is recorded: notes, velocity, knob moves, pitch bend, mod wheel and pressure. Knob moves
+        show as a curve under the piano roll.</li>
+      <li>Undo and redo cover every track, the last 32 steps; the screen says which track it undid.</li>
+    </ul>
+  </section>
+
+  <section id="quantize">
+    <h2>Quantize, only where you want it</h2>
+    <p>Quantize is per track. Keep the drums tight and the keys loose, or the other way round. Your played timing is
+      kept, so you can change the setting afterwards.</p>
+    <p>The LOOP page (<kbd>SEQ</kbd>), knob by knob: quantize on or off, grid, strength, overdub or replace, swing, loop
+      length (right doubles, left halves), knob moves (left clears them and keeps the notes), transpose.</p>
+  </section>
+
+  <section id="scenes">
+    <h2>Scenes</h2>
+    <p>Each track has a loop in each of 8 scenes: a verse, a chorus, a bridge. Press <kbd>PAD BANK</kbd> until the
+      screen says PADS: SCENES; the bottom pads are now the scenes.</p>
+    <ul>
+      <li><b>A scene pad</b> moves every track to that scene when the longest loop comes round, all together. Pressed
+        too early? It waits, so you can't come in late. A track with nothing there goes quiet: the part you play live.</li>
+      <li><b>Hold a track pad + a scene pad</b>: just that track moves, at the next bar. Record its chorus part while
+        the verse plays.</li>
+      <li><b>Hold track pads + <kbd>SHIFT</kbd> + a scene pad</b>: those tracks' loops are copied into the scene, so the
+        drums can carry on through the whole song.</li>
+      <li><b><kbd>SHIFT</kbd> + an empty scene pad</b>: the scene starts as a copy of everything playing.</li>
+      <li><b><kbd>SHIFT</kbd> + a scene pad held 1 s</b>: clears that scene.</li>
+    </ul>
+  </section>
+
+  <section id="sounds">
+    <h2>Sounds</h2>
+    <p><kbd>PATCH</kbd>: knob 1 picks a preset, knob 2 the engine. <kbd>PARA</kbd> opens the sound's pages, 8 knobs
+      each. Start from INIT to build your own; on the VA and the DX7, <kbd>SHIFT</kbd> + <kbd>PATCH</kbd> saves it in one
+      of 32 slots. On the other engines, your changes are kept with the song.</p>
+    <table>
+      <tr><th>Engine</th><th>What it is</th><th>Presets</th></tr>
+      <tr><td>Drums</td><td>9 kits: electronic kits, acoustic toms, acoustic hand percussion (PERC), a modelled crash</td><td>9 kits</td></tr>
+      <tr><td>VA synth</td><td>Two oscillators, filter, envelopes, LFO, unison, glide; pages with pictures of the sound</td><td>16</td></tr>
+      <tr><td>DX7 keys</td><td>Six-operator FM for electric pianos, bells and clavs</td><td>12</td></tr>
+      <tr><td>Organ</td><td>Tonewheel organ: drawbars, percussion, key click, vibrato, rotary speaker, drive</td><td>11</td></tr>
+      <tr><td>Mallets</td><td>Marimba, vibes, xylophone, glockenspiel, kalimba, steel pan, bells, celesta</td><td>14</td></tr>
+      <tr><td>Plucked strings</td><td>Guitars (clean to high gain), basses, harp, koto, sitar, banjo, harpsichord</td><td>20</td></tr>
+      <tr><td>String machine</td><td>1970s string ensemble with its chorus and a phaser</td><td>11</td></tr>
+      <tr><td>Wavetable</td><td>8 banks of 8 waves, a second oscillator, a sub, a filter</td><td>15</td></tr>
+      <tr><td>External</td><td>No sound here: the track plays another synth over MIDI (see <a href="#fm1">With an FM-1</a>)</td><td>&mdash;</td></tr>
+    </table>
+  </section>
+
+  <section id="fx">
+    <h2>Effects</h2>
+    <p><kbd>FX</kbd> opens the pages; <kbd>FX</kbd> again goes to the next one.</p>
+    <ul>
+      <li><b>TRACK</b>: the selected track's reverb, delay and chorus/flanger sends, its pan, its duck (the sidechain),
+        its drive and its compressor.</li>
+      <li><b>EQ</b>: low cut, low shelf, a mid band with its frequency, high shelf, high cut, for each track.</li>
+      <li><b>SHARED</b>: reverb size and tone, delay time (in note values, with the tempo) and feedback, the master
+        compressor, and the sidechain's source and release.</li>
+      <li><b>MOD</b>: chorus or flanger, its rate, depth and feedback.</li>
+    </ul>
+    <p><b>The sidechain:</b> every kick (or any track you choose) pulls down the tracks with a DUCK setting, then lets them
+      back up: the pump. <kbd>SHIFT</kbd> + <kbd>FX</kbd> bypasses every effect to compare.</p>
+  </section>
+
+  <section id="play">
+    <h2>Playing live</h2>
+    <ul>
+      <li><b>Arpeggiator</b> (<kbd>ARP</kbd>): up, down, up and down, as played, random or chord; 1/4 to 1/32 and
+        triplets, 1&ndash;4 octaves, gate, latch. Its notes are recorded as notes.</li>
+      <li><b>Note repeat</b> (<kbd>NOTE REPEAT</kbd>): hold a drum and it repeats in time; recorded too.</li>
+      <li><b>Copy a track</b>: <kbd>SHIFT</kbd> + <kbd>PARA</kbd>, then a track pad. The loop and its sound go there, in
+        phase.</li>
+      <li><b>Octave</b>: each track keeps its own. A bass sound starts an octave down.</li>
+      <li><b>Transpose</b>: <kbd>SHIFT</kbd> + <kbd>OCT</kbd> moves the selected loop by semitones, up to two octaves.</li>
+    </ul>
+  </section>
+
+  <section id="songs">
+    <h2>Songs and the Library</h2>
+    <p><kbd>SHIFT</kbd> + <kbd>GLOBE</kbd> opens your songs: 8 slots on the top pads. Knob 1 picks SAVE, LOAD or
+      DELETE. A song is everything: the loops, sounds, levels, effects, scenes and tempo.</p>
+    <p>The <a href="library.html">Library page</a> (Chrome or Edge, the keyboard on USB) saves your songs and patches as
+      files on your computer and puts them back, including a full backup in one file.</p>
+  </section>
+
+  <section id="sync">
+    <h2>Sync, USB audio and the screen</h2>
+    <ul>
+      <li><b>USB audio</b>: record Loupe straight into a DAW or OBS. The metronome stays in your headphones unless you
+        turn on METRONOME ON USB (<kbd>GLOBE</kbd>, knob 5).</li>
+      <li><b>MIDI clock</b> (<kbd>GLOBE</kbd>, knob 6): INT leads and sends clock; USB or TRS follows another device's
+        tempo, start and stop, Ableton included.</li>
+      <li><b>The <a href="screen.html">Screen page</a></b> shows the keyboard's screen large on your computer, to record
+        or capture in OBS.</li>
+    </ul>
+  </section>
+
+  <section id="fm1">
+    <h2>With an FM-1 (or any MIDI synth)</h2>
+    <ol>
+      <li>On a track, press <kbd>PATCH</kbd> and turn knob 2 to the end: EXTERNAL.</li>
+      <li>Knob 1 sets the MIDI channel; match it to the FM-1.</li>
+      <li>Connect the SMK's MIDI OUT (the TRS jack) to the FM-1's MIDI IN.</li>
+    </ol>
+    <p>That track now plays the FM-1, and is looped like any other: notes, velocity, pitch bend, mod wheel, and the 8
+      knobs as CC messages. Press <kbd>PARA</kbd> twice to set which CC each knob sends, to match what the FM-1's
+      firmware listens to (Shrub, for example). The FM-1's sound comes out of the FM-1, so mix its output with the
+      SMK's.</p>
+  </section>
+
+  <section id="install">
+    <h2>Installing, and going back</h2>
+    <ol>
+      <li>Open the <a href="install.html">Install page</a> in Chrome or Edge on a computer, with the keyboard on a USB
+        data cable. It works from M-VAVE's firmware V016.</li>
+      <li>Press <b>Connect</b>, then <b>Install Loupe</b>.</li>
+      <li>Coming from M-VAVE's firmware, the install stops halfway: close the browser completely, open the Install page
+        again, connect, and press <b>Finish the install</b>.</li>
+    </ol>
+    <p>The same page puts M-VAVE's original firmware back. Save your songs with the Library first. Installing is at
+      your own risk.</p>
+    <p class="note">Tested on the SMK-37 Elite. The Pro and the MKE-P37 builds should work but haven't been tried on a
+      keyboard yet; if you have one, please let me know how it goes.</p>
+  </section>
+
+  <section id="about">
+    <h2>Free and open source</h2>
+    <p>Loupe is free and open source (GPL-3.0), by Marius Tarceatu, and built with Claude.
+      <a href="https://github.com/marius-tarceatu/loupe" target="_blank" rel="noopener">The source code</a> is on
+      GitHub; report problems as <a href="https://github.com/marius-tarceatu/loupe/issues" target="_blank" rel="noopener">GitHub issues</a>.
+      If you'd like to support it, there's <a href="https://ko-fi.com/mariustarceatu" target="_blank" rel="noopener">Ko-fi</a>.</p>
+    <p class="fine">Loupe stands on open source work: <a href="https://github.com/hugelton/Felucca" target="_blank" rel="noopener">Felucca</a>
+      and Felucca-Engines by Leo Kuroshita (H&uuml;gelton Instruments), msfa from
+      <a href="https://github.com/asb2m10/dexed" target="_blank" rel="noopener">Dexed</a>, genkigenki's SMK-37 port, and
+      <a href="https://github.com/illuminus5/skiff" target="_blank" rel="noopener">Skiff</a> by illuminus5. M-VAVE and
+      SMK-37 are M-VAVE's names; Loupe isn't made or supported by M-VAVE. Version __VERSION__.</p>
+  </section>
+</main>
+</body>
+</html>
