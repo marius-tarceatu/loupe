@@ -737,7 +737,8 @@ int upatch_save(void)
 }
 
 /* ---------------------------------------------------------- device settings --- */
-/* "LSET", version 1, theme, met_auto, clock_src, the master volume + 1 (0: none, older files), the metronome on USB
+/* "LSET", version 1, theme, the chord pads' velocity in % (22 Dec; under 10 in older files, whose metronome's auto-off it
+ * was: 70), clock_src, the master volume + 1 (0: none, older files), the metronome on USB
  * audio (12 Dec; 0 in older files: off), (17 Dec; 0 in older files: the defaults) the keys' and the pads' velocity
  * curve + 1, the fixed velocity, the sustain pedal + 1 (22 Dec: in its low 2 bits; over them the velocity
  * pads start at, 0 in older files: 20), (22 Dec) the slot Loupe starts with + 1 (0: none, older
@@ -759,7 +760,7 @@ int settings_load(settings_t *out)
     if (b[0] != 'L' || b[1] != 'S' || b[2] != 'E' || b[3] != 'T' || b[4] != 1 || (sum & 255) != b[15])
         return 0;
     out->theme = b[5];
-    out->met_auto = (uint8_t)(b[6] != 0);
+    out->ch_vel = (uint8_t)(b[6] >= CH_VEL_MIN && b[6] <= 100 ? b[6] : CH_VEL_DEF);
     out->clock_src = (uint8_t)(b[7] <= CLK_TRS ? b[7] : CLK_INT);
     out->master = b[8] ? (uint8_t)((b[8] - 1) & 127) : 0xFF;
     out->usb_click = (uint8_t)(b[9] != 0);
@@ -777,7 +778,7 @@ int settings_save(const settings_t *in)
     uint8_t b[16] = {'L', 'S', 'E', 'T', 1};
     int k, sum = 0;
     b[5] = in->theme;
-    b[6] = in->met_auto;
+    b[6] = in->ch_vel;
     b[7] = in->clock_src;
     b[8] = in->master <= 127 ? (uint8_t)(in->master + 1) : 0;
     b[9] = in->usb_click;

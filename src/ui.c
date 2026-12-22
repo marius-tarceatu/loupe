@@ -1872,7 +1872,8 @@ static void chord_page(void)
 }
 
 /* (22 Dec) a chord pad's page (SHIFT + the pad): its chord picked with the knobs, a row each: 1 the chord, 2 its root,
- * 3 the inversion, 4 the root an octave under it, 5 the octave; or played on the keys. Under them the keyboard */
+ * 3 the inversion, 4 the root an octave under it, 5 the octave; or played on the keys; 6 how hard all the chord pads
+ * play. Under them the keyboard */
 static void pad_chord_page(void)
 {
     static const char *const INV_NAME[4] = {"ROOT", "1ST", "2ND", "3RD"};
@@ -1882,7 +1883,7 @@ static void pad_chord_page(void)
     char title[24], b[40], num[4];
     uint8_t nt[CH_MAX + 1];
     gl_y0 = 23;
-    gl_rh = 27;
+    gl_rh = 24;
     gl_n = 8;
     title[0] = 0;
     scat(title, "CHORD PAD ");
@@ -1908,12 +1909,19 @@ static void pad_chord_page(void)
     gl_switch(y, kn && APP.ce_bass, k == 3);
     y = gl_row(4, 4, "OCTAVE", k == 4);
     gl_choice(y, OCT_NAME, 5, kn ? APP.ce_oct + 2 : -1, k == 4);
+    y = gl_row(5, 5, "ALL PADS PLAY AT", k == 5);
+    fmt_int(num, APP.ch_vel);
+    b[0] = 0;
+    scat(b, num);
+    scat(b, "%");
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, k == 5 ? C_ACC : C_INK);
+    gl_slider(y, APP.ch_vel * 256 / 100, 0, k == 5, 0);
     if (wait && APP.ch_ln)                       /* being played on the keys */
         for (i = 0; i < APP.ch_ln && i < CH_MAX; i++)
             nt[n++] = APP.ch_lnote[i];
     else
         n = app_pad_chord_notes(t, slot, nt);
-    chord_view(GL_Y0 + 5 * GL_ROW, wait ? "TURN A KNOB, OR PLAY IT" : "THE PAD PLAYS IT", nt, n, -1, wait);
+    chord_view(GL_Y0 + 6 * GL_ROW, wait ? "TURN A KNOB, OR PLAY IT" : "THE PAD PLAYS IT", nt, n, -1, wait);
 }
 
 /* a rate row: the six rates, pills 24 wide ("1/16T" is 22) */

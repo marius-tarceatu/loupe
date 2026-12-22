@@ -23,6 +23,8 @@ enum { CM_OFF, CM_LEARNED, CM_SCALE3, CM_SCALE4, CM_MAJ, CM_MIN, CM_7, CM_MAJ7, 
        CM_AUG, CM_5, CM_ADD9, CM_MIN9, CM_COUNT };
 #define PAD_MIN_DEF 20
 #define PAD_MIN_TOP 63
+#define CH_VEL_DEF 70            /* the chord pads' velocity, % (device setting; 10 .. 100) */
+#define CH_VEL_MIN 10
 #define CH_SLOTS 16       /* (21 Dec) a learned chord a pad */
 typedef struct {
     uint8_t mode, inv, bass;     /* CM_*; the inversion 0..3; the root an octave under it too */
@@ -35,6 +37,7 @@ typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SL
     uint8_t iv[CH_MAX];          /* each note's semitones above its lowest */
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
+int app_chord_vel(void);         /* the chord pads' velocity, 1..127 */
 void app_pad_edit_test(int t, int open);   /* (host tests) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
@@ -102,6 +105,7 @@ typedef struct {
     uint8_t vel_fixed;           /* the velocity of VC_FIXED, 1..127 */
     uint8_t pedal_on;            /* the sustain pedal used (a device setting) */
     uint8_t pad_min;             /* (22 Dec) the velocity a pad's hit starts from, 1..PAD_MIN_TOP (a device setting) */
+    uint8_t ch_vel;              /* (22 Dec) how hard the chord pads play, %: the same for each hit (a device setting) */
     uint8_t pedal;               /* it is down now (and used) */
     uint8_t scale, sroot;        /* the scale the keys keep to (SC_*, SC_OFF none) and its root 0..11 (C..B): the
                                   * song's, kept with it */

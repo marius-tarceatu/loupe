@@ -145,10 +145,12 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   the chord as you last played it (or the notes being learned). Chords go to the arpeggiator and the loops as notes,
   work from the keys, the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
 - **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
-  OCT buttons move them), all as hard as you hit the pad, on the selected track: chord 1 bottom left, 9 top left. The keys stay as they are, so the
+  OCT buttons move them), on the selected track, always equally hard (22 Dec: 70 % as it comes, knob 6 of a pad's page
+  sets it for all of them; not the touch, nor how hard a pad is held, which the pads can't give evenly for a chord): chord 1 bottom left, 9 top left. The keys stay as they are, so the
   pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** (SHIFT can be tapped first) opens
   its page: play the chord on the keys and let go, or (22 Dec) pick one with the knobs without playing it: 1 the chord
-  (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once.
+  (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once. Knob 6: how
+  hard all the chord pads play.
   Opened again, the knobs start from its chord; a chord of your own stays until a knob turns. SHIFT + the pad again
   (while it waits), SHIFT + ARP or PAD BANK closes it. Learned pads are lit (the last one played brighter), empty ones
   dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is
@@ -169,7 +171,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   velocity. A lighter touch is silent, and plays once it is pressed harder; it comes before the velocity curve, so it
   is the same for SOFT, NORMAL, HARD and FIXED, and for every pad mode. A keyboard setting
 - **GLOBE again: the second page** (GLOBE a third time: the time signature): **KEYS VELOCITY** and **PADS VELOCITY** (SOFT: a
-  lighter touch plays louder, NORMAL, HARD: the reverse, FIXED: always the **FIXED VELOCITY** of knob 3), the
+  lighter touch plays louder, NORMAL, HARD: the reverse, FIXED: always the **FIXED VELOCITY** of knob 3; the chord pads
+  have their own), the
   **SUSTAIN PEDAL** (on or off), and the **SCALE** the keys keep to with its **KEY** (major, minor, dorian,
   mixolydian, harmonic minor, pentatonic, minor pentatonic, blues; a note outside it plays the nearest one inside,
   half way between two the lower; not on a kit). Velocity and the pedal are the keyboard's settings; the scale is

@@ -657,7 +657,7 @@ static void pedal_poll(void)
     }
 }
 
-static uint8_t fader_seen[4], press_seen[SMK_NPAD];
+static uint8_t fader_seen[4], press_sent;
 static uint32_t press_at;
 
 static void inputs_poll(void)
@@ -676,17 +676,18 @@ static void inputs_poll(void)
     while ((v = smk_padq_take()) >= 0) {                /* pads (smk_pad_steps: each press comes here) */
         uint32_t pad = (uint32_t)v >> 8, vel = (uint32_t)v & 255u;
         loupe_pad((int)pad, vel ? (int)smk_vel(vel) : 0, vel != 0);
-        press_seen[pad & 15u] = 0;
     }
-    if (fm1_ms - press_at >= 10u) {                     /* the pads' pressure, 100 a second at most */
-        press_at = fm1_ms;
-        for (i = 0; i < SMK_NPAD; i++) {
-            uint8_t pr = (fm1_in.pad_st[i] & 0x80u) ? fm1_in.pad_press[i] : 0u;
-            if (pr != press_seen[i]) {
-                press_seen[i] = pr;
-                if (pr)
-                    loupe_pad_pressure((int)i, pr);
+    if (fm1_ms - press_at >= 10u) {                     /* the pads' pressure, 100 a second at most: the hardest one's, */
+        uint32_t top = 0, most = 0;                     /* (22 Dec) and 0 when they're let go (it stayed where it was, */
+        press_at = fm1_ms;                              /* and coloured the next notes) */
+        for (i = 0; i < SMK_NPAD; i++)
+            if ((fm1_in.pad_st[i] & 0x80u) && fm1_in.pad_press[i] > most) {
+                most = fm1_in.pad_press[i];
+                top = i;
             }
+        if (most != press_sent) {
+            press_sent = (uint8_t)most;
+            loupe_pad_pressure((int)top, (int)most);
         }
     }
     pressed = fm1_input_edges(&released);              /* buttons */

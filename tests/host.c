@@ -6381,7 +6381,11 @@ int main(int argc, char **argv)
                     i = mo_log[k + 2];
                 ok &= mo_log[k + 2] == i;
             }
-        CHECK(ok && i >= 90, "chord pads: every note as hard as the pad");
+        CHECK(ok && i == 89, "chord pads: every note at 70 %, as it comes");
+        k = mo_n;                                /* (22 Dec) pressed harder while held: nothing, the sound stays */
+        loupe_pad_pressure(8, 120);
+        run_ms(5);
+        CHECK(mo_find(k, 0xD4, -1) < 0, "chord pads: no pressure");
         CHECK(loupe_pad_rgb(8) == 0xFFFFFF, "chord pads: white while held");
         k = mo_n;
         loupe_key(7, 100, 1);
@@ -6436,6 +6440,37 @@ int main(int argc, char **argv)
         run_ms(10);
         CHORD_ONS(m0, got, ng);
         CHECK(ng == 3 && got[0] == 17 && got[1] == 21 && got[2] == 24, "chord pads: pad 3 plays it");
+        for (ok = 0; ok < 4; ok++) {             /* (22 Dec) a light touch and a hard hit play the same, on any curve */
+            APP.vel_pads = (uint8_t)ok;
+            for (i = 0; i < 2; i++) {
+                k = mo_n;
+                loupe_pad(10, i ? 127 : 21, 1);
+                run_ms(5);
+                loupe_pad(10, 0, 0);
+                run_ms(5);
+                k = mo_find(k, 0x94, n0 + 17);
+                if (k < 0 || mo_log[k + 2] != 89)
+                    break;
+            }
+            CHECK(i == 2, "chord pads: a light touch and a hard hit play the same");
+        }
+        APP.vel_pads = VC_NORMAL;
+        {   /* PLAY's pressure goes back to 0 when the pad is let go, or the pads turn to something else */
+            APP.padmode = PM_PLAY;
+            k = mo_n;
+            loupe_pad_pressure(8, 100);
+            loupe_pad_pressure(8, 0);
+            run_ms(5);
+            i = mo_find(k, 0xD4, 100);
+            CHECK(i >= 0 && mo_find(i, 0xD4, 0) > i, "pads: pressure back to 0 when let go");
+            loupe_pad_pressure(8, 90);
+            APP.padmode = PM_CHORDS;
+            run_ms(5);
+            k = mo_n;
+            loupe_pad_pressure(8, 80);
+            run_ms(5);
+            CHECK(mo_find(k, 0xD4, 0) >= 0 && mo_find(k, 0xD4, 80) < 0, "pads: ... and when they turn to CHORDS");
+        }
         {   /* (22 Dec) a chord on a pad without playing it: SHIFT + the pad opens its page, the knobs pick it */
             int o0 = APP.oct[7], pg0 = APP.page, ap0 = APP.apage;
             loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);   /* (SHIFT tapped) */
@@ -6451,6 +6486,23 @@ int main(int argc, char **argv)
             APP.dirty = 1;
             run_ms(20);
             CHECK(APP.ce_type == CM_MIN && APP.ce_root == 9, "pad page: A MINOR");
+            turn(5, -1, 4);                      /* how hard every chord pad plays */
+            CHECK(APP.ch_vel < 70 && APP.ch_vel >= 40 && APP.ce_type == CM_MIN && APP.ce_known, "pad page: knob 6, softer");
+            i = APP.ch_vel * 127 / 100;
+            k = mo_n;
+            loupe_pad(8, 127, 1);
+            run_ms(5);
+            loupe_pad(8, 0, 0);
+            run_ms(5);
+            k = mo_find(k, 0x94, n0);
+            CHECK(k >= 0 && mo_log[k + 2] >= i && mo_log[k + 2] <= i + 1, "pad page: all the chord pads play that hard");
+            run_ms(2500);
+            {
+                settings_t s2;
+                CHECK(LP.xport != XP_STOPPED || (settings_load(&s2) && s2.ch_vel == APP.ch_vel),
+                      "the chord pads' velocity is kept as the keyboard's setting");
+            }
+            APP.ch_vel = 70;
             m0 = mo_n;
             loupe_pad(11, 100, 1);
             run_ms(10);

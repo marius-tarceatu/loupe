@@ -690,6 +690,7 @@ void loupe_init(void)
     APP.vel_fixed = 100;
     APP.pedal_on = 1;
     APP.pad_min = PAD_MIN_DEF;
+    APP.ch_vel = CH_VEL_DEF;
     APP.scale = SC_OFF;
     APP.pop_frac = -1;
     APP.copy_pending = -1;
@@ -707,6 +708,7 @@ void loupe_init(void)
             APP.vel_fixed = st.vel_fixed;
             APP.pedal_on = st.pedal_on;
             APP.pad_min = st.pad_min;
+            APP.ch_vel = st.ch_vel;
             APP.start_slot = st.start_slot;
         } else {
             APP.start_slot = -1;
@@ -924,6 +926,11 @@ static int chord_build(const chord_set_t *c, int root, int vel, uint8_t *nt, uin
 static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
 {
     return synth_engine(t) == ENG_DRUMS ? 0 : chord_build(&APP.chord[t], root, vel, nt, vv);
+}
+
+int app_chord_vel(void)                          /* the chord pads' velocity: APP.ch_vel percent */
+{
+    return lp_clamp((APP.ch_vel * 127 + 50) / 100, 1, 127);
 }
 
 /* a chord pad: its learned chord's notes as played, at their pitch (moved by the octave buttons since) */
@@ -1561,7 +1568,7 @@ void loupe_pad(int i, int vel, int down)
                 APP.shift = 0;
             chord_pad_learn(i);
         } else
-            chord_pad(i, down ? vel_curve(APP.vel_pads, vel) : 0, down);
+            chord_pad(i, down ? app_chord_vel() : 0, down);   /* (22 Dec: always the same, not the touch) */
         return;
     }
     if (APP.padmode == PM_PLAY) {                /* play mode: the pads play the selected track; as on drum pads,
@@ -1585,11 +1592,19 @@ int loupe_pad_min(void)
     return APP.pad_min;
 }
 
+/* the pads' pressure: PLAY's alone (22 Dec: not the chord pads', which play the same however they're pressed: it opened
+ * the VA's filter and brightened the DX7), and back to 0 on the track it was on when they're let go, or the pads or
+ * the track change */
+static uint8_t press_trk;                        /* the track + 1 with pressure on it, 0 none */
 void loupe_pad_pressure(int i, int v)
 {
+    int t = APP.padmode == PM_PLAY && v > 0 ? APP.sel + 1 : 0;
     (void)i;
-    if (APP.padmode == PM_PLAY || APP.padmode == PM_CHORDS)
-        push(OP_PRESS, APP.sel, lp_clamp(v, 0, 127), 0);
+    if (press_trk && press_trk != t)
+        push(OP_PRESS, press_trk - 1, 0, 0);
+    if (t)
+        push(OP_PRESS, t - 1, lp_clamp(v, 0, 127), 0);
+    press_trk = (uint8_t)t;
 }
 
 static void tap_tempo(void)
@@ -2411,6 +2426,12 @@ static void knob_turn(int k, int delta, int pick)
     case PG_ARP: {                               /* (all choices) */
         const arp_set_t *as = &ARP.s[t];
         int d1 = pick > 0 ? 1 : -1;
+        if (APP.apage == 2 && k == 5) {          /* (22 Dec) how hard every chord pad plays, % */
+            APP.ch_vel = (uint8_t)lp_clamp(APP.ch_vel + delta * APP.knob_speed, CH_VEL_MIN, 100);
+            settings_changed();
+            APP.dirty = 1;
+            break;
+        }
         if (!pick)
             break;
         if (APP.apage == 2) {                    /* (22 Dec) a chord pad's page */
@@ -2922,7 +2943,6 @@ void loupe_control(uint32_t now)
          * a master volume turned during a loop is saved when it stops) */
         settings_t st;
         st.theme = APP.theme;
-        st.met_auto = 0;                         /* (the metronome's auto-off, gone: CHORD alone switches it) */
         st.clock_src = LP.clock_src;
         st.master = (uint8_t)synth_fx(FXG_MASTER);
         st.usb_click = APP.usb_click;
@@ -2931,6 +2951,7 @@ void loupe_control(uint32_t now)
         st.vel_fixed = APP.vel_fixed;
         st.pedal_on = APP.pedal_on;
         st.pad_min = APP.pad_min;
+        st.ch_vel = APP.ch_vel;
         st.start_slot = APP.start_slot;
         settings_save(&st);
         APP.settings_at = 0;
