@@ -6863,15 +6863,20 @@ int main(int argc, char **argv)
             synth_note(t, 60, 0, 0);
             run_ms(300);
             a = wav_frames; run_ms(100); after = rms_in(a, wav_frames, 0);
-            synth_note(t, 96, 100, 1);
-            run_ms(300);
+            synth_note(t, 96, 100, 1);           /* (held, then let go at once: the same sound a moment later) */
+            run_ms(100);
             a = wav_frames; run_ms(100); top_held = rms_in(a, wav_frames, 0);
+            synth_all_off(t);
+            run_ms(200);
+            synth_note(t, 96, 100, 1);
+            run_ms(20);
             synth_note(t, 96, 0, 0);
-            run_ms(300);
+            run_ms(80);
             a = wav_frames; run_ms(100); top_after = rms_in(a, wav_frames, 0);
-            printf("   piano: C4 held %.0f, 0.3 s after letting go %.0f; C7 held %.0f, after %.0f\n", held, after,
+            printf("   piano: C4 held %.0f, 0.3 s after letting go %.0f; C7 held %.0f, let go %.0f\n", held, after,
                    top_held, top_after);
-            CHECK(after < held / 30 && top_after > top_held / 8 && top_after > 20 * after * top_held / held, "piano: dampers stop C4; C7 (no damper) rings on");
+            CHECK(after < held / 30 && top_held > 20 && top_after > top_held * 0.9 && top_after < top_held * 1.1,
+                  "piano: dampers stop C4; C7 (no damper) rings on");
             synth_all_off(t);
             {   /* (22 Dec) a ten-note chord struck at once: its partials start over several blocks (all in one took ~20
                  * blocks' time and crackled), the whole chord within 15 ms */

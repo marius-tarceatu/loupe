@@ -421,12 +421,13 @@ a grand (A0, C2, C3, C4 and C6, C4 at four velocities): `tools/gen_piano.py` mak
   noise (KNOCK)
 - a note's partials come from two places in the stereo field (SPREAD)
 - letting go brings the damper down (DAMP how fast; the bass slower); from F6 up there are none, as on a piano
-- (22 Dec) the treble's upper partials fall faster than first drawn (C6 was ~10 dB too bright above 2 kHz), the strike
-  rises a little slower, and GRAND's felt is softer than the grand measured (HARD 50; 64 matches it)
+- (22 Dec) the treble's upper partials fall faster than first drawn (C6 was ~10 dB too bright above 2 kHz), and the strike
+  rises a little slower
 - up to 16 notes sharing 160 partials: when many sound, a new note leaves out the ones they would hide
 - a chord starts with every note's loudest partials and the thump, the rest join within a few ms: all at once took the
   time of ~20 blocks and crackled (22 Dec)
-- presets: GRAND, MELLOW GRAND, BRIGHT GRAND, UPRIGHT, HONKY TONK. `tools/piano_demo.c` plays `tools/piano_score.py`'s
+- presets: GRAND (22 Dec: what was the UPRIGHT, the one that sounded right: more wood, more beating, a shorter fall), and
+  small steps from it: MELLOW GRAND, BRIGHT GRAND, UPRIGHT, HONKY TONK. `tools/piano_demo.c` plays `tools/piano_score.py`'s
   score through the synth into a WAV (the sound check)
 
 | Page | Knobs |

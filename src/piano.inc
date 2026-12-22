@@ -55,13 +55,16 @@ static const ppage_t PAGES_PIANO[2] = {
     }},
 };
 
+/* (22 Dec) Marius: the UPRIGHT was what the piano should sound like (its wood, its strings' beating, its shorter fall),
+ * the bright ones a harpsichord. So it is the GRAND now, as it was, and the others are small steps from it: none more
+ * than ~4 dB brighter above 2 kHz */
 /*                               HARD STRK DEC DAMP UNIS BRIT KNCK VEL  STRT PRMT SPRD PART TONE LID TUNE VOL */
 static const xpreset_t PIANO_PRESETS[] = {
-    {"GRAND",         {50, 64, 64, 74, 30, 64, 50, 110,      64, 127, 64, 127, 64, 127, 24, 100}},
-    {"MELLOW GRAND",  {36, 70, 70, 70, 28, 54, 44, 104,      64, 127, 64, 127, 58, 116, 24, 112}},
-    {"BRIGHT GRAND",  {92, 54, 60, 78, 32, 78, 50, 112,      66, 118, 70, 127, 72, 127, 24, 92}},
-    {"UPRIGHT",       {66, 58, 44, 66, 56, 52, 84, 108,      92, 100, 40, 110, 56, 108, 24, 100}},
-    {"HONKY TONK",    {90, 56, 44, 74, 112, 66, 70, 100,     84, 90, 60, 110, 68, 120, 24, 92}},
+    {"GRAND",         {66, 58, 44, 66, 56, 52, 84, 108,      92, 100, 40, 110, 56, 108, 24, 100}},
+    {"MELLOW GRAND",  {44, 62, 52, 66, 54, 48, 84, 104,      92, 108, 48, 110, 52, 100, 24, 90}},
+    {"BRIGHT GRAND",  {74, 58, 48, 68, 54, 56, 80, 110,      92, 104, 46, 116, 60, 114, 24, 96}},
+    {"UPRIGHT",       {60, 52, 36, 62, 70, 48, 108, 106,     104, 88, 26, 104, 52, 98, 24, 104}},
+    {"HONKY TONK",    {64, 58, 42, 70, 100, 50, 92, 104,     98, 94, 44, 104, 55, 106, 24, 92}},
 };
 #define PIANO_NPRESET ((int)(sizeof PIANO_PRESETS / sizeof PIANO_PRESETS[0]))
 
