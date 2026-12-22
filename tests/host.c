@@ -5285,6 +5285,37 @@ int main(int argc, char **argv)
                         looper_scene_clear(7);
                     }
                 }
+                /* a track with nothing on it: nothing to copy; held with one that has: the other's name alone */
+                for (hs = 0; hs < 2 && LP.t[6].state == TS_EMPTY; hs++) {
+                    loupe_pad(6, 100, 1);
+                    if (hs)
+                        loupe_pad(0, 100, 1);
+                    loupe_button(BTN_BT, 1);
+                    loupe_pad(15, 100, 1);
+                    loupe_pad(15, 0, 0);
+                    loupe_button(BTN_BT, 0);
+                    loupe_pad(6, 0, 0);
+                    if (hs)
+                        loupe_pad(0, 0, 0);
+                    run_ms(20);
+                    CHECK(!strcmp(APP.toast, hs ? "DRUMS COPIED TO SCENE 8" : "T7: NOTHING TO COPY") && !LP.sc[6].c[7].len
+                          && (LP.sc[0].c[7].len != 0) == hs, hs ? "scenes: an empty track held with DRUMS: DRUMS alone named"
+                          : "scenes: an empty track: nothing to copy, and it says so");
+                }
+                CHECK(hs == 2, "scenes: (T7 was empty)");
+                looper_scene_clear(7);
+                if (LP.xport == XP_STOPPED) {    /* on an empty scene, SHIFT + another: nothing to copy */
+                    hs = LP.scene;
+                    looper_scene(6, 0);
+                    loupe_button(BTN_BT, 1);
+                    loupe_pad(15, 100, 1);
+                    loupe_pad(15, 0, 0);
+                    loupe_button(BTN_BT, 0);
+                    run_ms(20);
+                    CHECK(!strcmp(APP.toast, "SCENE 8: NOTHING TO COPY") && LP.scene == 7, "scenes: SHIFT + a scene, nothing to copy: it says so");
+                    looper_scene(hs, 0);
+                    hs = 2;
+                }
             }
             btn(BTN_PLAY);                        /* (stopped by now: playing again) */
             run_ms(300);
@@ -5294,6 +5325,19 @@ int main(int argc, char **argv)
             run_ms(2400);
             CHECK(LP.scene == 2 && LP.t[0].state == TS_PLAY && LP.t[1].state == TS_EMPTY && mo_find(m1, 0x90, 60) >= 0,
                   "scenes: launched, only the drums play there");
+            loupe_pad(10, 100, 1);                /* (23 Dec) where they are: nothing moves, and it says so */
+            loupe_pad(10, 0, 0);
+            run_ms(20);
+            CHECK(!strcmp(APP.toast, "ALREADY ON SCENE 3") && LP.scene == 2 && LP.scene_next < 0, "scenes: the one playing tapped: already there");
+            loupe_pad(0, 100, 1);
+            loupe_pad(1, 100, 1);
+            loupe_pad(10, 100, 1);
+            loupe_pad(10, 0, 0);
+            loupe_pad(0, 0, 0);
+            loupe_pad(1, 0, 0);
+            run_ms(20);
+            CHECK(!strcmp(APP.toast, "DRUMS + PERC STAY ON SCENE 3") && LP.sc[0].next < 0 && LP.sc[1].next < 0,
+                  "scenes: two held + the scene they're on: they stay");
             loupe_pad(0, 100, 1);                 /* two held: both alone to scene 4 */
             loupe_pad(1, 100, 1);
             loupe_pad(11, 100, 1);
@@ -6284,6 +6328,21 @@ int main(int argc, char **argv)
                 btn(BTN_PLAY);
                 run_ms(30);
                 CHECK(LP.t[T].state == TS_EMPTY && LP.xport == XP_STOPPED, "a take with nothing in it: dropped");
+                /* SHIFT + PLAY, the stop at the end of the bar: the take kept too */
+                btn(BTN_REC);
+                run_ms(5);
+                run_to_g(20);
+                loupe_pad(8, 90, 1);
+                run_to_g(480);
+                loupe_pad(8, 0, 0);
+                run_to_g(bar0 / 2);
+                shift_btn(BTN_PLAY);
+                run_ms(3000);
+                printf("   a take ended with SHIFT + PLAY: state %d, %d ticks, %d events, transport %d\n", LP.t[T].state, LP.t[T].len,
+                       LP.t[T].nev, LP.xport);
+                CHECK(LP.xport == XP_STOPPED && LP.t[T].state == TS_PLAY && LP.t[T].len == bar0 && LP.t[T].nev == 6,
+                      "a take ended with SHIFT + PLAY is kept, one bar");
+                looper_clear(T);
                 /* SHIFT + >: straight to the chord pads, SHIFT + < back to LOOPS; the arrows alone still pick the track */
                 APP.padmode = PM_LOOPS;
                 shift_btn(BTN_RIGHT);

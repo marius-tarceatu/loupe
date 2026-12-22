@@ -1347,11 +1347,27 @@ static void scene_msg(const char *a, int n, const char *b)
     toast(m);
 }
 
+/* (23 Dec, for the messages) the track's loop would be copied to another scene (as scene_copy) */
+static int copyable(int t)
+{
+    return LP.t[t].state == TS_PLAY && looper_has_loop(&LP.t[t]);
+}
+
+/* ... these tracks (bits) are all on scene s */
+static int all_on(uint8_t m, int s)
+{
+    int t;
+    for (t = 0; t < LP_NTRK; t++)
+        if ((m >> t & 1) && LP.sc[t].cur != s)
+            return 0;
+    return 1;
+}
+
 /* a scene pad tapped: the scene launched (at the phrase's end); SHIFT: an empty one as a copy of what plays; the one
  * waiting tapped again: not */
 static void scene_tap(int s)
 {
-    int sh = APP.shift, stopped = LP.xport == XP_STOPPED;
+    int sh = APP.shift, stopped = LP.xport == XP_STOPPED, there = !stopped && all_on(0xFF, s), t, n = 0;
     if (sh) {
         APP.shift_used = 1;
         if (!APP.shift_held)
@@ -1360,14 +1376,16 @@ static void scene_tap(int s)
             scene_msg("SCENE ", s + 1, " ISN'T EMPTY");
             return;
         }
+        for (t = 0; t < LP_NTRK; t++)
+            n += LP.sc[t].cur != s && copyable(t);
         push(OP_SCENE, s, 1, 0);
-        scene_msg("SCENE ", s + 1, stopped ? ": A COPY" : ": A COPY, PHRASE END");
+        scene_msg("SCENE ", s + 1, !n ? ": NOTHING TO COPY" : stopped ? ": A COPY" : ": A COPY, PHRASE END");
         return;
     }
     if (LP.song.on) {                            /* (17 Dec) a scene of your own: the song stops leading */
         push(OP_SONG, 0, 0, 0);
         push(OP_SCENE, s, 0, 0);
-        scene_msg("SONG OFF: SCENE ", s + 1, stopped ? "" : " AT PHRASE END");
+        scene_msg("SONG OFF: SCENE ", s + 1, stopped || there ? "" : " AT PHRASE END");
         return;
     }
     if (LP.scene_next == s) {
@@ -1376,7 +1394,9 @@ static void scene_tap(int s)
         return;
     }
     push(OP_SCENE, s, 0, 0);
-    if (!looper_scene_used(s))
+    if (there)                                   /* (nothing moves; another one waiting is dropped) */
+        scene_msg("ALREADY ON SCENE ", s + 1, "");
+    else if (!looper_scene_used(s))
         scene_msg("SCENE ", s + 1, stopped ? " (EMPTY)" : " (EMPTY) AT PHRASE END");
     else
         scene_msg("SCENE ", s + 1, stopped ? "" : " AT THE PHRASE END");
@@ -1404,10 +1424,10 @@ static void held_names(char *m, int size, uint8_t mask)
 
 /* a scene pad with track pads held: those tracks alone to that scene (next bar); SHIFT: their loops copied there
  * (each where it has none; nothing moves, so a scene can start with just the drums). (23 Dec) The message names the
- * tracks copied, or says that the scene has them already */
+ * tracks copied, or says that the scene has them already or that they have nothing to copy */
 static void scene_held(int s)
 {
-    uint8_t m = APP.hold_mask, has = 0;
+    uint8_t m = APP.hold_mask, has = 0, none = 0;
     int t, n = 0;
     char b[40];
     APP.hold_used |= m;
@@ -1420,7 +1440,8 @@ static void scene_held(int s)
             if ((m >> t & 1) && looper_track_scene_used(t, s)) {
                 has |= (uint8_t)(1u << t);
                 n++;
-            }
+            } else if ((m >> t & 1) && !copyable(t))
+                none |= (uint8_t)(1u << t);      /* (empty, or its first take still recording: scene_copy) */
         push(OP_SCENE_COPY, s, m, 0);
         if (has == m) {
             char h[40];
@@ -1429,11 +1450,18 @@ static void scene_held(int s)
             scene_msg("SCENE ", s + 1, h);
             return;
         }
-        held_names(b, (int)sizeof b, (uint8_t)(m & ~has));
+        if ((has | none) == m) {
+            if (none == m)
+                cat(b, ": NOTHING TO COPY", (int)sizeof b);
+            toast(none == m ? b : "NOTHING TO COPY");
+            return;
+        }
+        held_names(b, (int)sizeof b, (uint8_t)(m & ~(has | none)));
         cat(b, " COPIED TO SCENE ", (int)sizeof b);
         scene_msg(b, s + 1, "");
         return;
     }
+    has = (uint8_t)all_on(m, s);
     for (t = 0; t < LP_NTRK; t++)
         if (m >> t & 1) {
             push(OP_TSCENE, t, s, 0);
@@ -1441,8 +1469,8 @@ static void scene_held(int s)
             if (n == 1 && t != APP.sel)
                 select_track(t);                 /* (the first: the keys play it, its pad records) */
         }
-    if (n == 1 && LP.sc[APP.sel].cur == s) {
-        cat(b, " STAYS ON SCENE ", (int)sizeof b);
+    if (has) {
+        cat(b, n == 1 ? " STAYS ON SCENE " : " STAY ON SCENE ", (int)sizeof b);
         scene_msg(b, s + 1, "");
     } else {
         cat(b, " TO SCENE ", (int)sizeof b);
