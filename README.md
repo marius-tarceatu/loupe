@@ -142,8 +142,11 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   work from the keys, the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
 - **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
   OCT buttons move them), all as hard as you hit the pad, on the selected track: chord 1 bottom left, 9 top left. The keys stay as they are, so the
-  pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** learns into it: play the chord
-  on the keys and let go (SHIFT + it again cancels). Learned pads are lit (the last one played brighter), empty ones
+  pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** (SHIFT can be tapped first) opens
+  its page: play the chord on the keys and let go, or (22 Dec) pick one with the knobs without playing it: 1 the chord
+  (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once.
+  Opened again, the knobs start from its chord; a chord of your own stays until a knob turns. SHIFT + the pad again
+  (while it waits), SHIFT + ARP or PAD BANK closes it. Learned pads are lit (the last one played brighter), empty ones
   dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
 - **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that

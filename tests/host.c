@@ -6231,7 +6231,7 @@ int main(int argc, char **argv)
         loupe_pad(10, 100, 1);                   /* chord 3: none yet */
         loupe_pad(10, 0, 0);
         run_ms(10);
-        CHECK(mo_count(m0, 0x94) == 0 && !strcmp(APP.toast, "CHORD 3: SHIFT + PAD TO LEARN") && loupe_pad_rgb(10) == 0x060606,
+        CHECK(mo_count(m0, 0x94) == 0 && !strcmp(APP.toast, "CHORD 3: SHIFT + PAD TO SET") && loupe_pad_rgb(10) == 0x060606,
               "chord pads: an empty pad says how to learn");
         loupe_button(BTN_BT, 1);                 /* SHIFT + pad 3: learn into it, from the keys */
         loupe_pad(10, 100, 1);
@@ -6261,6 +6261,93 @@ int main(int argc, char **argv)
         run_ms(10);
         CHORD_ONS(m0, got, ng);
         CHECK(ng == 3 && got[0] == 17 && got[1] == 21 && got[2] == 24, "chord pads: pad 3 plays it");
+        {   /* (22 Dec) a chord on a pad without playing it: SHIFT + the pad opens its page, the knobs pick it */
+            int o0 = APP.oct[7], pg0 = APP.page, ap0 = APP.apage;
+            loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);   /* (SHIFT tapped) */
+            loupe_pad(11, 100, 1); loupe_pad(11, 100, 0);
+            run_ms(5);
+            CHECK(APP.page == PG_ARP && APP.apage == 2 && APP.ce_slot == 3 && !APP.ce_known && APP.ch_learn == 8,
+                  "pad page: SHIFT + pad 4 opens it, waiting");
+            turn(0, 1, 1);
+            CHECK(APP.ce_known && !APP.ch_learn && APP.lchord[3].n == 3 && APP.lchord[3].iv[1] == 4 && APP.lchord[3].iv[2] == 7
+                  && APP.lchord[3].base == LP_KEY_LOW + 12 + o0 * 12, "pad page: the first click, C MAJOR in the middle");
+            turn(0, 1, 1);                       /* MINOR */
+            turn(1, -1, 3);                      /* A */
+            APP.dirty = 1;
+            run_ms(20);
+            CHECK(APP.ce_type == CM_MIN && APP.ce_root == 9, "pad page: A MINOR");
+            m0 = mo_n;
+            loupe_pad(11, 100, 1);
+            run_ms(10);
+            shot("98_pad_chord_page");
+            loupe_pad(11, 0, 0);
+            run_ms(10);
+            CHORD_ONS(m0, got, ng);
+            CHECK(ng == 3 && got[0] == 21 && got[1] == 24 && got[2] == 28, "pad page: the pad plays A C E");
+            turn(2, 1, 1);                       /* the 1st inversion: C E A */
+            turn(3, 1, 1);                       /* + A under it */
+            turn(4, -1, 1);                      /* an octave down */
+            m0 = mo_n;
+            loupe_pad(11, 100, 1);
+            run_ms(10);
+            loupe_pad(11, 0, 0);
+            run_ms(10);
+            CHORD_ONS(m0, got, ng);
+            CHECK(ng == 4 && got[0] == -3 && got[1] == 12 && got[2] == 16 && got[3] == 21,
+                  "pad page: the inversion, the bass note and the octave");
+            m0 = mo_n;                           /* the keys play as ever meanwhile */
+            loupe_key(7, 100, 1);
+            run_ms(10);
+            loupe_key(7, 0, 0);
+            run_ms(10);
+            CHECK(mo_count(m0, 0x94) == 1 && APP.lchord[3].n == 4, "pad page: a chord picked, the keys play on");
+            shift_btn(BTN_ARP);
+            CHECK(APP.page == PG_MAIN, "pad page: SHIFT + ARP closes it");
+            APP.page = (uint8_t)pg0;
+            APP.apage = (uint8_t)ap0;
+            loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);
+            loupe_pad(11, 100, 1); loupe_pad(11, 100, 0);
+            CHECK(APP.ce_known && APP.ce_type == CM_MIN && APP.ce_root == 9 && APP.ce_inv == 1 && APP.ce_bass && APP.ce_oct == -1,
+                  "pad page: opened again, the knobs start from its chord");
+            loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);
+            loupe_pad(11, 100, 1); loupe_pad(11, 100, 0);
+            CHECK(APP.page == pg0 && !APP.ch_learn && APP.lchord[3].n == 4, "pad page: SHIFT + it again, closed, its chord kept");
+            {   /* every chord the knobs make is known again */
+                int ty, r, v, b, o, bad = 0, vmax;
+                chord_lrn_t keep = APP.lchord[3];
+                for (ty = CM_MAJ; ty < CM_COUNT; ty++)
+                    for (r = 0; r < 12; r++)
+                        for (v = 0; v < 4; v++)
+                            for (b = 0; b < 2; b++)
+                                for (o = -1; o <= 1; o++) {
+                                    chord_lrn_t was;
+                                    APP.ce_slot = 3; APP.ce_known = 1; APP.ce_type = (uint8_t)ty; APP.ce_root = (uint8_t)r;
+                                    APP.ce_inv = (uint8_t)v; APP.ce_bass = (uint8_t)b; APP.ce_oct = (int8_t)o;
+                                    app_pad_edit_test(7, 0);
+                                    was = APP.lchord[3];
+                                    app_pad_edit_test(7, 1);
+                                    vmax = APP.ce_known;
+                                    app_pad_edit_test(7, 0);
+                                    bad += !vmax || memcmp(&was, &APP.lchord[3], sizeof was) != 0;
+                                }
+                printf("   pad page: %d chords not known again\n", bad);
+                CHECK(!bad, "pad page: every chord the knobs make is read back the same");
+                APP.lchord[3] = keep;
+                APP.page = (uint8_t)pg0;
+                APP.apage = (uint8_t)ap0;
+            }
+            loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);   /* one of my own: not touched until a knob turns */
+            loupe_pad(8, 100, 1); loupe_pad(8, 100, 0);
+            CHECK(!APP.ce_known && APP.lchord[0].n == 4 && APP.lchord[0].iv[3] == 26, "pad page: a played chord shown as my own, kept");
+            APP.dirty = 1;
+            run_ms(20);
+            shot("99_pad_chord_own");
+            btn(BTN_PADBANK);
+            CHECK(APP.page == pg0 && !APP.ch_learn, "pad page: PAD BANK closes it");
+            while (APP.padmode != PM_CHORDS)
+                btn(BTN_PADBANK);
+            APP.ch_lastpad[7] = 0;
+        }
         btn(BTN_OCTUP);                          /* the octave buttons move the pads' chords too */
         CHECK(APP.oct[7] == (n0 - LP_KEY_LOW) / 12 + 1, "chord pads: (an octave up)");
         m0 = mo_n;

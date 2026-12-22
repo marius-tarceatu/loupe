@@ -32,6 +32,7 @@ typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SL
     uint8_t iv[CH_MAX];          /* each note's semitones above its lowest */
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
+void app_pad_edit_test(int t, int open);   /* (host tests) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
 
@@ -108,7 +109,12 @@ typedef struct {
     uint8_t ch_lslot;            /* the slot being learned into */
     uint8_t ch_lpad;             /* ... armed from its pad (SHIFT + the pad): the track's keys stay as they are */
     uint8_t ch_lastpad[LP_NTRK]; /* the last chord a pad played on each track + 1 (0: the keys' since) */
-    uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again) */
+    uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again); (22 Dec)
+                                  * 2 a chord pad's own (SHIFT + the pad): its chord by knobs */
+    uint8_t ce_slot, ce_known;   /* the pad's learned chord; it is one the knobs make (0: empty, or played) */
+    uint8_t ce_type, ce_root, ce_inv, ce_bass;   /* CM_MAJ .. CM_MIN9, 0..11, 0..3, 0 / 1 */
+    int8_t ce_oct;               /* -2..2 octaves from the one in the middle of the keys */
+    uint8_t ce_back, ce_aback;   /* the page (and ARP page) it came from: back there once a chord is played */
     uint8_t ch_learn;            /* a chord being learned on this track + 1 (0 none): the next chord played */
     uint8_t ch_ln, ch_ldown;     /* its notes so far; the keys still down */
     uint8_t ch_lnote[CH_MAX];
