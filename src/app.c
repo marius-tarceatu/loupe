@@ -2446,21 +2446,19 @@ static void knob_turn(int k, int delta, int pick)
             APP.dirty = 1;
             break;
         }
-        if (k == 0)
-            push(OP_ARP, t, AS_ON, pick > 0);
-        else if (k == 1)
+        if (k == 0)                              /* (22 Dec: on / off is the ARP button's alone) */
             push(OP_ARP, t, AS_MODE, lp_clamp(as->mode + d1, 0, AM_COUNT - 1));
-        else if (k == 2)
+        else if (k == 1)
             push(OP_ARP, t, AS_RATE, lp_clamp(as->rate + d1, 0, AR_COUNT - 1));
-        else if (k == 3)
+        else if (k == 2)
             push(OP_ARP, t, AS_OCT, lp_clamp(as->oct + d1, 1, 4));
-        else if (k == 4)
+        else if (k == 3)
             push(OP_ARP, t, AS_GATE, lp_clamp(as->gate + d1 * 5, 10, 100));
-        else if (k == 5)
+        else if (k == 4)
             push(OP_ARP, t, AS_LATCH, pick > 0);
-        else if (k == 6)
+        else if (k == 5)
             push(OP_REPEAT, pick > 0, ARP.rep_rate, 0);
-        else if (k == 7)
+        else if (k == 6)
             push(OP_REPEAT, ARP.rep_on, lp_clamp(ARP.rep_rate + d1, 0, AR_COUNT - 1), 0);
         break;
     }

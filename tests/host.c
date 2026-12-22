@@ -3432,15 +3432,19 @@ int main(int argc, char **argv)
         CHECK(!ARP.s[6].on, "ARP again: off");
         shift_btn(BTN_ARP);
         CHECK(APP.page == PG_ARP, "SHIFT + ARP: the arp page");
-        turn(1, 1, 1);                           /* DOWN */
-        turn(3, 1, 1);                           /* 2 octaves */
-        turn(5, 1, 1);                           /* LATCH */
+        turn(0, 1, 1);                           /* DOWN */
+        turn(2, 1, 1);                           /* 2 octaves */
+        turn(4, 1, 1);                           /* LATCH */
+        run_ms(1800);
+        APP.dirty = 1;
+        run_ms(20);
         shot("42_arp_page");
         CHECK(ARP.s[6].mode == AM_DOWN && ARP.s[6].oct == 2 && ARP.s[6].latch, "the arp page: mode, octaves, latch");
         btn(BTN_PLAY);                           /* (stopped: only the arp sounds) */
         run_ms(800);
-        loupe_encoder(0, 1);
+        btn(BTN_ARP);                            /* (on: the button, its page open) */
         run_ms(10);
+        CHECK(ARP.s[6].on && APP.page == PG_ARP, "ARP on its page: on, the page stays");
         {                                        /* latched: it plays on after the keys are let go */
             loupe_key(12, 100, 1);
             loupe_key(16, 100, 1);
@@ -3449,11 +3453,11 @@ int main(int argc, char **argv)
             loupe_key(16, 0, 0);
             run_ms(400);
             CHECK(gated_within(6, 300), "LATCH: the arp plays on with the keys let go");
-            loupe_encoder(5, -1);
+            loupe_encoder(4, -1);
             run_ms(200);
             CHECK(!gated_within(6, 500), "LATCH off: it stops");
         }
-        loupe_encoder(0, -1);
+        btn(BTN_ARP);
         shift_btn(BTN_ARP);                      /* (21 Dec) SHIFT + ARP again: the chords page; again: closed */
         CHECK(APP.page == PG_ARP && APP.apage == 1, "SHIFT + ARP on the arp page: the chords page");
         shift_btn(BTN_ARP);
@@ -6578,14 +6582,18 @@ int main(int argc, char **argv)
             run_ms(100);
             for (k = 0; k < 3; k++) {
                 long a;
-                synth_note(t, 60, vel[k], 1);
-                a = wav_frames;
-                run_ms(400);
-                r[k] = rms_in(a, wav_frames, 0) + rms_in(a, wav_frames, 1) + 1e-9;
-                synth_note(t, 60, 0, 0);
-                run_ms(1500);
-                synth_all_off(t);
-                run_ms(100);
+                int rep, reps = V[i].eng == ENG_STRINGS ? 6 : 1;   /* (its chorus swells slowly: several notes, at
+                                                                    * different points of it, averaged) */
+                for (r[k] = 1e-9, rep = 0; rep < reps; rep++) {
+                    synth_note(t, 60, vel[k], 1);
+                    a = wav_frames;
+                    run_ms(400);
+                    r[k] += (rms_in(a, wav_frames, 0) + rms_in(a, wav_frames, 1)) / reps;
+                    synth_note(t, 60, 0, 0);
+                    run_ms(1500 + (reps > 1 ? 170 : 0));
+                    synth_all_off(t);
+                    run_ms(100);
+                }
             }
             {
                 double d64 = 20 * log10(r[2] / r[1]), d30 = 20 * log10(r[2] / r[0]);

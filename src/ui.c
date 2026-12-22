@@ -1870,7 +1870,8 @@ static void arp_rates(int y, int cur, int on)
     }
 }
 
-/* the ARP page (SHIFT + ARP), (22 Dec) in the GLOBE page's style: eight rows, one a knob; its second page, the chords */
+/* the ARP page (SHIFT + ARP), (22 Dec) in the GLOBE page's style: seven rows, one a knob, and what the buttons do
+ * under them (on / off is the ARP button's); its second page, the chords */
 static void arp_page(void)
 {
     static const char *const octs[4] = {"1", "2", "3", "4"};
@@ -1886,45 +1887,46 @@ static void arp_page(void)
         return;
     }
     gl_y0 = 23;
-    gl_rh = 27;
-    gl_n = 8;
+    gl_rh = 28;
+    gl_n = 7;
     title[0] = 0;
     fmt_int(b, t + 1);
     scat(title, b);
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - ARP");
-    header_bar(title, "1/2");
+    header_bar(title, as->on ? "ON" : "OFF");
 
-    y = gl_row(0, 0, "ARPEGGIATOR", k == 0);
-    gl_switch(y, as->on, k == 0);
-
-    on = k == 1;
-    y = gl_row(1, 1, "MODE", on);
+    on = k == 0;
+    y = gl_row(0, 0, "MODE", on);
     gfx_text_r(232, y + GL_MID - 8, &FONT_S, as->mode == AM_UPDN ? "UP AND DOWN" : as->mode == AM_PLAYED ? "AS PLAYED"
                : ARP_MODE_NAME[as->mode], on ? C_ACC : C_INK);
 
-    y = gl_row(2, 2, "RATE", k == 2);
-    arp_rates(y, as->rate, k == 2);
+    y = gl_row(1, 1, "RATE", k == 1);
+    arp_rates(y, as->rate, k == 1);
 
-    y = gl_row(3, 3, "OCTAVES", k == 3);
-    gl_choice(y, octs, 4, as->oct - 1, k == 3);
+    y = gl_row(2, 2, "OCTAVES", k == 2);
+    gl_choice(y, octs, 4, as->oct - 1, k == 2);
 
-    on = k == 4;
-    y = gl_row(4, 4, "GATE", on);
+    on = k == 3;
+    y = gl_row(3, 3, "GATE", on);
     fmt_int(b, as->gate);
     scat(b, "%");
     gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
     gl_slider(y, as->gate * 256 / 100, 0, on, 0);
 
-    y = gl_row(5, 5, "LATCH", k == 5);
-    gl_switch(y, as->latch, k == 5);
+    y = gl_row(4, 4, "LATCH", k == 4);
+    gl_switch(y, as->latch, k == 4);
 
-    y = gl_row(6, 6, "NOTE REPEAT (DRUMS)", k == 6);
-    gl_switch(y, ARP.rep_on, k == 6);
+    y = gl_row(5, 5, "NOTE REPEAT (DRUMS)", k == 5);
+    gl_switch(y, ARP.rep_on, k == 5);
 
-    y = gl_row(7, 7, "REPEAT", k == 7);
-    arp_rates(y, ARP.rep_rate, k == 7);
+    y = gl_row(6, 6, "REPEAT", k == 6);
+    arp_rates(y, ARP.rep_rate, k == 6);
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    gfx_text(8, FOOT_Y + 2, &FONT_S, "ARP: ON / OFF", C_SOFT);
+    gfx_text_r(232, FOOT_Y + 2, &FONT_S, "SHIFT+ARP: CHORDS", C_SOFT);
 }
 
 /* ----------------------------------------------------------------- draw --- */

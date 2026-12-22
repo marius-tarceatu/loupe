@@ -128,7 +128,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - the reverb is Felucca's HALL (an 8-line feedback delay network, stereo); the delay is Felucca's, with a crossfade
   when its time changes; then the master: comp (one knob: more drive into it, denser and louder), the metronome's
   click, a peak limiter and the soft clip. Tails end in exact silence
-- **ARP** turns the arpeggiator on for the selected track; **SHIFT + ARP** opens its page: mode (up, down, up and
+- **ARP** turns the arpeggiator on for the selected track; **SHIFT + ARP** opens its page (on / off stays on the
+  button): mode (up, down, up and
   down, as played, random, chord), rate (1/4 to 1/32, triplets), 1 to 4 octaves, gate, latch. Its notes fall on the
   loops' grid and are recorded as notes
 - **chords** (SHIFT + ARP twice, the arp page's second page; once more closes it): each key plays a chord on the
