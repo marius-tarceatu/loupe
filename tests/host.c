@@ -5517,6 +5517,32 @@ int main(int argc, char **argv)
             printf("   vibes 300 ms after the key: pedal down %.0f, damped %.0f\n", ring[0], ring[1]);
             CHECK(ring[0] > 300 && ring[1] < ring[0] * 0.05, "mallets: DAMP 0 rings on, 127 stops the note");
         }
+        {   /* (23 Dec) the vibes as they come, let go: gone within a second (they rang on for 7 to 9: "forever") */
+            int bad = 0;
+            for (pr = 0; pr < synth_npresets(ENG_MALLET); pr++) {
+                double r0, r1;
+                if (strcmp(synth_preset_name(ENG_MALLET, pr), "VIBES") && strcmp(synth_preset_name(ENG_MALLET, pr), "MOTOR VIBES"))
+                    continue;
+                synth_load_preset(P, pr);
+                synth_set_param(P, FX_REV, 0);
+                synth_set_param(P, FX_DLY, 0);
+                run_ms(200);
+                t1 = frame_pos;
+                synth_note(P, 60, 100, 1);
+                run_ms(500);
+                r0 = rms_in(t1, frame_pos, 0);
+                synth_note(P, 60, 0, 0);
+                run_ms(1000);
+                t1 = frame_pos;
+                run_ms(100);
+                r1 = rms_in(t1, frame_pos, 0);
+                printf("   %s: held %.0f, a second after letting go %.1f\n", synth_preset_name(ENG_MALLET, pr), r0, r1);
+                bad += r0 < 300 || r1 > r0 * 0.01;
+                synth_all_off(P);
+                run_ms(300);
+            }
+            CHECK(!bad, "mallets: the vibes stop within a second of letting go");
+        }
         {   /* hardness: a hard mallet's strike has more above 2 kHz */
             double hf[2];
             int h;

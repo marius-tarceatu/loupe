@@ -50,7 +50,7 @@ static const ppage_t PAGES_MALLET[2] = {
 /*                            MODL         HARD DCAY DAMP TONE RESO NOIS VEL  RATE TREM SPRD WARB STRC KTRK TUNE VOL */
 static const xpreset_t MALLET_PRESETS[] = {
     {"MARIMBA",       {MM_MARIMBA, 50, 60, 80, 56, 96, 24, 90,     40, 0, 50, 0, 64, 60, 24, 66}},
-    {"VIBES",         {MM_VIBES, 64, 80, 20, 70, 60, 14, 80,       56, 60, 50, 6, 64, 40, 24, 70}},
+    {"VIBES",         {MM_VIBES, 64, 80, 96, 70, 60, 14, 80,       56, 60, 50, 6, 64, 40, 24, 70}},
     {"XYLOPHONE",     {MM_XYLO, 120, 40, 90, 80, 30, 64, 100,      40, 0, 50, 0, 64, 70, 36, 108}},
     {"GLOCK",         {MM_GLOCK, 110, 84, 40, 90, 0, 20, 90,       40, 0, 40, 10, 64, 40, 48, 56}},
     {"KALIMBA",       {MM_KALIMBA, 96, 60, 70, 74, 10, 80, 90,     40, 0, 50, 36, 64, 50, 24, 84}},
@@ -60,7 +60,7 @@ static const xpreset_t MALLET_PRESETS[] = {
     {"SOFT MARIMBA",  {MM_MARIMBA, 16, 76, 80, 56, 110, 10, 70,    40, 0, 40, 0, 64, 60, 12, 60}},
     {"MUSIC BOX",     {MM_CELESTA, 124, 50, 60, 96, 0, 50, 60,     40, 0, 30, 24, 72, 40, 48, 76}},
     {"GAMELAN",       {MM_PAN, 100, 90, 40, 80, 0, 30, 90,         40, 0, 60, 90, 90, 30, 24, 60}},
-    {"MOTOR VIBES",   {MM_VIBES, 70, 84, 10, 64, 70, 10, 80,       100, 110, 60, 0, 64, 40, 24, 68}},
+    {"MOTOR VIBES",   {MM_VIBES, 70, 84, 92, 64, 70, 10, 80,       100, 110, 60, 0, 64, 40, 24, 68}},
     {"LOG DRUM",      {MM_MARIMBA, 110, 10, 100, 40, 20, 100, 90,  40, 0, 40, 0, 64, 60, 12, 127}},
     {"CRYSTAL",       {MM_GLOCK, 80, 110, 20, 100, 0, 10, 80,      40, 0, 80, 40, 100, 30, 36, 64}},
 };
