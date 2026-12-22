@@ -60,11 +60,41 @@ static const char *sound_name(int t)
     return synth_preset_name(e, synth_preset(t));
 }
 
+/* (22 Dec) recording is seen on every page: while a track records (or overdubs) the header is red, while one waits to
+ * start it blinks red (with SEQ REC's light). In the RED theme, white with red words. hdr_begin: the header's colours
+ * from here to hdr_end */
+static uint16_t hdr_keep[3];
+static int hdr_begin(void)
+{
+    int i, hot = 0;
+    for (i = 0; i < LP_NTRK; i++)
+        hot |= looper_recording(&LP.t[i]) || (LP.t[i].state == TS_ARMED && blink(400));
+    hdr_keep[0] = ui_acc;
+    hdr_keep[1] = ui_acc_ink;
+    hdr_keep[2] = ui_acc_dim;
+    if (hot) {
+        int red = APP.theme % LP_NTHEMES == 6;
+        ui_acc = red ? RGB(240, 240, 240) : C_REC;
+        ui_acc_ink = red ? RGB(190, 20, 20) : RGB(255, 255, 255);
+        ui_acc_dim = red ? RGB(220, 140, 140) : RGB(250, 170, 170);
+    }
+    return hot;
+}
+
+static void hdr_end(void)
+{
+    ui_acc = hdr_keep[0];
+    ui_acc_ink = hdr_keep[1];
+    ui_acc_dim = hdr_keep[2];
+}
+
 static void header_bar(const char *left, const char *right)
 {
+    hdr_begin();
     gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
     gfx_text(8, 0, &FONT_M, left, C_ACC_INK);
     gfx_text_r(232, 0, &FONT_M, right, C_ACC_INK);
+    hdr_end();
 }
 
 /* (21 Dec) the time signature as text: "7/8"; its grouping: "2+2+3", or "EVERY BEAT" */
@@ -111,12 +141,12 @@ static void groups_text(char *out, int num, int g)
 static void main_header(void)
 {
     char b[24];
-    int bar, beat, playing = looper_bar_beat(&bar, &beat), x, i;
+    int bar, beat, playing = looper_bar_beat(&bar, &beat), x, i, hot = hdr_begin();
     gfx_fill(0, 0, SCR_W, HDR_H, C_ACC);
     if (LP.xport == XP_PLAYING)
         gfx_tri_right(7, 4, 12, C_ACC_INK);
     else if (LP.xport == XP_COUNTIN)
-        gfx_disc(12, 10, 5, blink(250) ? C_REC : C_ACC_INK);
+        gfx_disc(12, 10, 5, blink(250) && !hot ? C_REC : C_ACC_INK);
     else
         gfx_fill(7, 5, 10, 10, C_ACC_INK);
     fmt_int(b, LP.bpm10 / 10);
@@ -152,7 +182,7 @@ static void main_header(void)
             if (cur == i && LP.xport == XP_PLAYING)
                 gfx_disc(cx, 10, r, C_ACC_INK);
             else if (cur == i && LP.xport == XP_COUNTIN)
-                gfx_disc(cx, 10, r, C_REC);
+                gfx_disc(cx, 10, r, hot ? C_ACC_INK : C_REC);
             else
                 gfx_ring(cx, 10, r, 1, C_ACC_DIM);
         }
@@ -206,6 +236,7 @@ static void main_header(void)
             gfx_text(x - w + 4, 2, &FONT_S, "FX", C_REC_SOFT);
         }
     }
+    hdr_end();
 }
 
 /* ---------------------------------------------------------------- footer --- */
@@ -349,7 +380,24 @@ static void lane(int x, int y, int w, int h, const track_lp_t *t, uint16_t col)
 }
 
 /* --------------------------------------------------------------- overlays --- */
-static void popup(void)
+/* (22 Dec) PAD BANK: what the pads do now, large, over any page */
+static void pads_card(void)
+{
+    static const char *const mode[4] = {"LOOPS", "SCENES", "PLAY", "CHORDS"};   /* (in PAD BANK's order) */
+    static const char *const what[4] = {"RECORD, SELECT AND MUTE TRACKS", "THE BOTTOM PADS LAUNCH SCENES",
+                                        "PLAY THE TRACK'S SOUND", "EACH PAD PLAYS A CHORD"};
+    int m = APP.padmode == PM_SCENES ? 1 : APP.padmode == PM_PLAY ? 2 : APP.padmode == PM_CHORDS ? 3 : 0, i;
+    int x = 12, y = 58, w = SCR_W - 24, h = 124;
+    gfx_round(x, y, w, h, 8, RGB(28, 28, 32));
+    gfx_frame(x + 2, y, w - 4, h, 1, RGB(60, 60, 66));
+    gfx_text_c(SCR_W / 2, y + 6, &FONT_M, "PADS", C_SOFT);
+    gfx_text_c(SCR_W / 2, y + 28, &FONT_L, mode[m], C_ACC);
+    gfx_text_c(SCR_W / 2, y + 76, &FONT_S, what[m], C_INK);
+    for (i = 0; i < 4; i++)                      /* where it is in the round of four */
+        gfx_round(x + 12 + i * 49, y + h - 18, 45, 6, 2, i == m ? C_ACC : C_LANE);
+}
+
+static void popup_value(void)
 {
     int x = 18, y = 128, w = SCR_W - 36, h = 72;
     gfx_round(x, y, w, h, 6, RGB(28, 28, 32));
@@ -360,6 +408,15 @@ static void popup(void)
         gfx_fill(x + 12, y + h - 12, w - 24, 5, C_LANE);
         gfx_fill(x + 12, y + h - 12, (w - 24) * lp_clamp(APP.pop_frac, 0, 256) / 256, 5, C_ACC);
     }
+}
+
+static void popup(void)
+{
+    if (APP.pop_frac == POP_PADS) {
+        pads_card();
+        return;
+    }
+    popup_value();
 }
 
 static void toast_box(void)

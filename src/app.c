@@ -2213,8 +2213,11 @@ void loupe_button(int id, int down)
                                 : APP.padmode == PM_PLAY ? PM_CHORDS : PM_LOOPS);
         APP.hold_trk = -1;
         APP.hold_mask = APP.hold_used = 0;
-        toast(APP.padmode == PM_PLAY ? "PADS: PLAY" : APP.padmode == PM_SCENES ? "PADS: SCENES"
-              : APP.padmode == PM_CHORDS ? "PADS: CHORDS" : "PADS: LOOPS");
+        APP.toast_until = 0;                     /* (22 Dec: large, in the middle, not the small line) */
+        APP.pop_frac = POP_PADS;
+        APP.pop_knob = -1;
+        APP.pop_until = APP.now + 1200u;
+        APP.dirty = 1;
         break;
     case BTN_FADERBANK:
         if (s) {                                 /* SHIFT + FADER BANK: the CPU page (again: back) */
@@ -2979,8 +2982,13 @@ void loupe_control(uint32_t now)
 
 int loupe_screen_dirty(void)
 {
+    static uint8_t rec_was;
     int d = APP.dirty || LP.xport != XP_STOPPED;
-    int i;
+    int i, rec = 0;
+    for (i = 0; i < LP_NTRK; i++)                /* (22 Dec: the header's red goes when the recording does) */
+        rec |= looper_recording(&LP.t[i]) || LP.t[i].state == TS_ARMED;
+    d |= rec != rec_was;
+    rec_was = (uint8_t)rec;
     for (i = 0; i < LP_NTRK && !d; i++)
         d = LP.t[i].state == TS_ARMED;
     APP.dirty = 0;

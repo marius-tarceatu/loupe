@@ -1342,8 +1342,36 @@ int main(int argc, char **argv)
         tap_key(line[i], 100, 180);
     }
     shot("05_rec_bass");
+    {   /* (22 Dec) the header is red on every page while it records; its colour again after */
+        static const uint8_t pg[7] = {PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_ARP};
+        int k, bad = 0, r, g, b, th;
+        for (th = 0; th < LP_NTHEMES; th++)
+            for (k = 0; k < 7; k++) {
+                APP.theme = (uint8_t)th;
+                APP.page = pg[k];
+                grab();
+                px_rgb(1, 1, &r, &g, &b);
+                bad += th == 6 ? r < 200 || g < 200 : r < 200 || g > 100 || b > 100;
+            }
+        CHECK(!bad, "recording: the header red on every page (white in the RED theme)");
+        APP.theme = 0;
+        APP.page = PG_ARP;
+        APP.apage = 1;
+        shot("101_rec_on_chords");
+        APP.apage = 0;
+        APP.page = PG_MAIN;
+        shot("102_rec_main");
+    }
     loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
     run_to_tick(5 * LP_BAR + 30);
+    {
+        int r, g, b;
+        APP.page = PG_LOOP;
+        grab();
+        px_rgb(1, 1, &r, &g, &b);
+        CHECK(g > 100, "recording over: the header its own colour again");
+        APP.page = PG_MAIN;
+    }
     printf("   bass len %d bars, rec_start %d\n", LP.t[2].len / LP_BAR, (int)LP.t[2].rec_start);
     CHECK(LP.t[2].state == TS_PLAY && LP.t[2].len == 2 * LP_BAR, "the bass loop is two bars");
     shot("06_two_loops");
@@ -4795,7 +4823,7 @@ int main(int argc, char **argv)
         looper_load_end(3);
         APP.padmode = PM_LOOPS;
         btn(BTN_PADBANK);
-        CHECK(APP.padmode == PM_SCENES && !strcmp(APP.toast, "PADS: SCENES") && loupe_led(BTN_PADBANK),
+        CHECK(APP.padmode == PM_SCENES && APP.pop_until && APP.pop_frac == POP_PADS && loupe_led(BTN_PADBANK),
               "scenes: PAD BANK from LOOPS goes to SCENES");
         btn(BTN_PLAY);
         run_to_tick(100);
@@ -6205,7 +6233,9 @@ int main(int argc, char **argv)
          * the selected track (1 bottom left, 9 top left); SHIFT + a pad learns into it; the keys stay as they are */
         while (APP.padmode != PM_CHORDS)
             btn(BTN_PADBANK);
-        CHECK(!strcmp(APP.toast, "PADS: CHORDS") && loupe_led(BTN_PADBANK), "chord pads: PAD BANK after PLAY: CHORDS");
+        CHECK(APP.pop_until && APP.pop_frac == POP_PADS && loupe_led(BTN_PADBANK), "chord pads: PAD BANK after PLAY: CHORDS");
+        APP.dirty = 1;
+        shot("103_pads_card");
         APP.chord[7].mode = CM_OFF;              /* (the keys: one note each) */
         m0 = mo_n;
         loupe_pad(8, 100, 1);

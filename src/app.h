@@ -9,6 +9,7 @@
 
 enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU, PG_SAVEAS, PG_SONG };   /* PG_CPU: SHIFT + FADER BANK;
                                                                                         * PG_SAVEAS: SHIFT + PATCH */
+#define POP_PADS (-2)
 #define START_JAM LP_SLOTS       /* (22 Dec) start where it left off: the last jam */
 enum { SM_SAVE, SM_LOAD, SM_DELETE, SM_SETUPS, SM_LAST, SM_START };   /* (SM_LAST, 17 Dec: the last jam; SM_START,
                                                                       * 22 Dec: the slot Loupe starts with) */
@@ -64,7 +65,7 @@ typedef struct {
     uint32_t sel_at;             /* when the selected track was selected (a pad's second hit soon after: no record) */
     uint32_t pop_until;          /* the knob pop-up on the main view */
     char pop_label[20], pop_value[16];
-    int16_t pop_frac;            /* 0..256: its bar, -1 none */
+    int16_t pop_frac;            /* 0..256: its bar, -1 none, POP_PADS: what the pads do (PAD BANK) */
     int8_t pop_knob;             /* the knob whose parameter it shows (the knob row lights it), -1 any other */
     uint32_t toast_until;
     char toast[40];

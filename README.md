@@ -58,7 +58,10 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
 
 Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a bridge ...) and plays one of them.
 
-- **PAD BANK** goes LOOPS -> SCENES -> PLAY -> CHORDS (each pad a learned chord: see the chords). In SCENES the bottom pads are the scenes (the song's white, the ones
+- **recording is seen on every page** (22 Dec): the bar at the top is red while a track records or overdubs and blinks
+  red while one waits to start (in the RED theme: white with red words), with SEQ REC's light
+- **PAD BANK** goes LOOPS -> SCENES -> PLAY -> CHORDS (each pad a learned chord: see the chords). Its name shows large
+  in the middle of the screen. In SCENES the bottom pads are the scenes (the song's white, the ones
   with loops lit, the one coming blinking with the beat), the top pads the tracks (a tap: select / record, as ever)
 - **a scene pad** moves every track to its loop in that scene at the end of the phrase (when the longest loop
   playing comes round), all starting together; a track with nothing there goes quiet (the part you play live). Tapped
