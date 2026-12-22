@@ -6811,6 +6811,40 @@ int main(int argc, char **argv)
         shot("92_globe_meter");
         turn(2, 1, 1);
         CHECK(looper_meter_groups() == 0x29, "meter: knob 3 to 3 + 2 + 2");
+        {   /* (22 Dec) heard: the metronome alone, a bar of 3 + 2 + 2: each beat's level and pitch */
+            int met0 = LP.met_on, cnt0 = LP.countin, bad = 0, z[7], b7;
+            double lvl[7];
+            LP.met_on = 1;
+            LP.countin = 0;
+            APP.page = PG_MAIN;
+            btn(BTN_PLAY);
+            run_to_tick(LP_BAR - 2);
+            for (b7 = 0; b7 < 7; b7++) {
+                long a, q;
+                run_to_tick(LP_BAR + b7 * LP_BEAT);
+                a = wav_frames;
+                run_ms(30);
+                for (z[b7] = 0, lvl[b7] = 1e-9, q = a + 1; q < wav_frames; q++) {   /* (a loop plays under it: taken away) */
+                    int c0 = wav[(q - 1) * 2] - wav_dry[(q - 1) * 2], c1 = wav[q * 2] - wav_dry[q * 2];
+                    lvl[b7] += (double)c1 * c1;
+                    z[b7] += (c1 < -8 && c0 >= -8) || (c1 > 8 && c0 <= 8);
+                }
+                lvl[b7] = 10 * log10(lvl[b7] / (double)(wav_frames - a));
+                printf("   3 + 2 + 2, beat %d: %.1f dB, %d crossings\n", b7 + 1, lvl[b7], z[b7]);
+            }
+            for (b7 = 0; b7 < 7; b7++) {
+                int first = b7 == 0 || b7 == 3 || b7 == 5;
+                bad += first ? lvl[b7] < lvl[0] - 3 : lvl[b7] > lvl[3] - 10;
+                bad += b7 && (first ? z[b7] >= z[0] || z[b7] <= z[1] : z[b7] >= z[3]);
+            }
+            CHECK(!bad, "meter: the metronome sounds the groups (3 + 2 + 2: 1 high, 4 and 6 loud, the others low and soft)");
+            btn(BTN_PLAY);
+            run_ms(100);
+            LP.met_on = (uint8_t)met0;
+            LP.countin = (uint8_t)cnt0;
+            APP.page = PG_GLOBAL;
+            APP.gpage = 2;
+        }
         turn(2, -1, 3);
         CHECK(looper_meter_groups() == 0x7F, "meter: knob 3 back to every beat");
         CHECK(looper_groupings(16, opts) == 38 && looper_groupings(1, opts) == 1 && looper_groupings(5, opts) == 3,

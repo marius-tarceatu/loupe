@@ -786,11 +786,13 @@ void out_param(int trk_i, int id, int value) { synth_set_param(trk_i, id, value)
 void out_bend(int trk_i, int value14) { synth_bend(trk_i, value14); }
 void out_press(int trk_i, int value) { synth_press(trk_i, value); }
 void out_all_off(int trk_i) { synth_all_off(trk_i); }
-void out_click(int level)                        /* (21 Dec) 2 the bar's first beat, 1 a beat, 0 a soft one (6/8's 2) */
+void out_click(int level)                        /* (21 Dec) 2 the bar's first beat, 1 a beat or a group's first, 0 one
+                                                  * inside a group (7/8's 2, 4, 6, 7 as 2 + 2 + 3): (22 Dec) lower, a
+                                                  * quarter as loud and shorter, so the groups are what you hear */
 {
-    click_amp = level ? 65536 : 30000;
-    click_k = half_life_k(blocks_of_ms(14));
-    click_inc = hz_inc(level == 2 ? 1760 : 1175);
+    click_amp = level ? 65536 : 16384;
+    click_k = half_life_k(blocks_of_ms(level ? 14 : 8));
+    click_inc = hz_inc(level == 2 ? 1760 : level ? 1175 : 784);
     click_ph = 0;
 }
 

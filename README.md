@@ -179,7 +179,7 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **time signatures** (21 Dec): bars, the count-in, loops closing on a bar, the song's bars and the scenes' phrase
   ends follow it. The tempo stays in quarter notes (as MIDI clock and every DAW); in x/8 a beat is an eighth, in x/16
   a sixteenth. The metronome clicks every beat, the bar's first high; grouped, each group's first clicks and the
-  others softly, and the screen's beat dots are the groups. Not 4/4: the screen's header shows it beside the tempo.
+  others low and soft (7/8 as 2+2+3: loud on 1, 3 and 5), and the screen's beat dots are the groups. Not 4/4: the screen's header shows it beside the tempo.
   Loops recorded keep their length when it changes. The longest loop is 16 bars, or as many as fit in 64 beats of
   4/4 (7/4: 9 bars, 16/4: 4). HALF a bar for LOOP CLOSES ON is whole beats (3/4: 1, 7/8: 3)
 - **velocity** (17 Dec): every sound but the organ (an organ's keys have none) is clearly softer played softly, on
