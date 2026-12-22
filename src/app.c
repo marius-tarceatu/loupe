@@ -870,19 +870,15 @@ static uint8_t ch_ref[128];
 static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
 {
     const chord_set_t *c = &APP.chord[t];
-    int iv[CH_MAX + 1], vl[CH_MAX + 1], n = 0, i, j, k;
+    int iv[CH_MAX + 1], n = 0, i, j, k;
     if (c->mode == CM_OFF || c->mode >= CM_COUNT || synth_engine(t) == ENG_DRUMS)
         return 0;
-    for (i = 0; i <= CH_MAX; i++)
-        vl[i] = 127;
     if (c->mode == CM_LEARNED) {
         const chord_lrn_t *l = &APP.lchord[c->slot % CH_SLOTS];
         if (!l->n)
             return 0;
-        for (n = 0; n < l->n && n < CH_MAX; n++) {
+        for (n = 0; n < l->n && n < CH_MAX; n++)
             iv[n] = l->iv[n];
-            vl[n] = l->vl[n] ? l->vl[n] : 127;
-        }
     } else if (c->mode == CM_SCALE3 || c->mode == CM_SCALE4) {   /* thirds stacked in the song's scale */
         uint32_t m = APP.scale == SC_OFF || APP.scale == SC_PENTA || APP.scale >= SC_COUNT ? SCALE_MASK[SC_MAJOR]
                    : APP.scale == SC_PENTAM || APP.scale == SC_BLUES ? SCALE_MASK[SC_MINOR] : SCALE_MASK[APP.scale];
@@ -900,16 +896,12 @@ static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
             iv[n] = ty[1 + n];
     }
     for (k = 0; k < c->inv && k < n - 1; k++) {  /* an inversion: the lowest note up an octave, k times */
-        int a = iv[0], va = vl[0];
-        for (i = 1; i < n; i++) {
+        int a = iv[0];
+        for (i = 1; i < n; i++)
             iv[i - 1] = iv[i];
-            vl[i - 1] = vl[i];
-        }
         iv[n - 1] = a + 12;
-        vl[n - 1] = va;
         for (i = n - 1; i > 0 && iv[i] < iv[i - 1]; i--) {   /* (kept in order) */
             j = iv[i]; iv[i] = iv[i - 1]; iv[i - 1] = j;
-            j = vl[i]; vl[i] = vl[i - 1]; vl[i - 1] = j;
         }
     }
     k = 0;
@@ -922,12 +914,12 @@ static int chord_notes(int t, int root, int vel, uint8_t *nt, uint8_t *vv)
         if (x < 0 || x > 127)
             continue;
         nt[k] = (uint8_t)x;
-        vv[k++] = (uint8_t)lp_clamp(vel * vl[i] / 127, 1, 127);
+        vv[k++] = (uint8_t)vel;                  /* (every note as hard as the key) */
     }
     return k;
 }
 
-/* a chord pad: its learned chord exactly as played, at its pitch (moved by the octave buttons since) */
+/* a chord pad: its learned chord's notes as played, at their pitch (moved by the octave buttons since) */
 static int pad_chord_notes(int t, int slot, int vel, uint8_t *nt, uint8_t *vv)
 {
     const chord_lrn_t *l = &APP.lchord[slot % CH_SLOTS];
@@ -937,7 +929,7 @@ static int pad_chord_notes(int t, int slot, int vel, uint8_t *nt, uint8_t *vv)
         if (x < 0 || x > 127)
             continue;
         nt[k] = (uint8_t)x;
-        vv[k++] = (uint8_t)lp_clamp(vel * (l->vl[i] ? l->vl[i] : 127) / 127, 1, 127);
+        vv[k++] = (uint8_t)vel;                  /* (22 Dec: every note as hard as the pad) */
     }
     return k;
 }
@@ -1051,17 +1043,15 @@ int app_chord_notes(int t, int root, uint8_t *nt)
 }
 
 /* learning: the notes of the next chord played, kept when the last key comes up */
-static void chord_learn(int note, int vel, int down)
+static void chord_learn(int note, int down)
 {
     int i, j;
     if (down) {
         APP.ch_ldown++;
         for (i = 0; i < APP.ch_ln && APP.ch_lnote[i] != note; i++)
             ;
-        if (i == APP.ch_ln && APP.ch_ln < CH_MAX) {
-            APP.ch_lnote[APP.ch_ln] = (uint8_t)note;
-            APP.ch_lvel[APP.ch_ln++] = (uint8_t)lp_clamp(vel, 1, 127);
-        }
+        if (i == APP.ch_ln && APP.ch_ln < CH_MAX)
+            APP.ch_lnote[APP.ch_ln++] = (uint8_t)note;
         return;
     }
     if (APP.ch_ldown)
@@ -1072,27 +1062,18 @@ static void chord_learn(int note, int vel, int down)
         int lt = (APP.ch_learn - 1) % LP_NTRK;
         chord_set_t *c = &APP.chord[lt];
         chord_lrn_t *l = &APP.lchord[APP.ch_lslot % CH_SLOTS];
-        int top = 1;
         char b[28], n[4];
         for (i = 1; i < APP.ch_ln; i++)          /* lowest first */
             for (j = i; j > 0 && APP.ch_lnote[j] < APP.ch_lnote[j - 1]; j--) {
                 uint8_t x = APP.ch_lnote[j];
                 APP.ch_lnote[j] = APP.ch_lnote[j - 1];
                 APP.ch_lnote[j - 1] = x;
-                x = APP.ch_lvel[j];
-                APP.ch_lvel[j] = APP.ch_lvel[j - 1];
-                APP.ch_lvel[j - 1] = x;
             }
-        for (i = 0; i < APP.ch_ln; i++)
-            if (APP.ch_lvel[i] > top)
-                top = APP.ch_lvel[i];
         l->n = APP.ch_ln;
         l->base = APP.ch_lnote[0];
         l->boct = APP.oct[lt];
-        for (i = 0; i < CH_MAX; i++) {
+        for (i = 0; i < CH_MAX; i++)
             l->iv[i] = (uint8_t)(i < APP.ch_ln ? APP.ch_lnote[i] - APP.ch_lnote[0] : 0);
-            l->vl[i] = (uint8_t)(i < APP.ch_ln ? lp_clamp(APP.ch_lvel[i] * 127 / top, 1, 127) : 0);
-        }
         if (!APP.ch_lpad) {                      /* (from the page: the keys play it; from a pad: as they were) */
             c->mode = CM_LEARNED;
             c->inv = 0;
@@ -1119,7 +1100,7 @@ static void play_note(int note, int vel, int down)
 {
     int t = APP.sel, i, n;
     if (APP.ch_learn == t + 1 && synth_engine(t) != ENG_DRUMS) {   /* learning: as played, and kept */
-        chord_learn(note, vel, down);
+        chord_learn(note, down);
         play_one(note, vel, down);
         return;
     }

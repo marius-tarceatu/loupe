@@ -30,7 +30,6 @@ typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SL
     uint8_t base;                /* its lowest note as played, ... */
     int8_t boct;                 /* ... with the keys' octave then (a pad plays it there, moved by OCT since) */
     uint8_t iv[CH_MAX];          /* each note's semitones above its lowest */
-    uint8_t vl[CH_MAX];          /* ... and how hard each was played, 1..127 (the loudest 127) */
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
@@ -112,7 +111,7 @@ typedef struct {
     uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again) */
     uint8_t ch_learn;            /* a chord being learned on this track + 1 (0 none): the next chord played */
     uint8_t ch_ln, ch_ldown;     /* its notes so far; the keys still down */
-    uint8_t ch_lnote[CH_MAX], ch_lvel[CH_MAX];
+    uint8_t ch_lnote[CH_MAX];
     uint32_t input_at, stop_at, auto_at;   /* the last input; when the loops stopped; the last jam's last save */
     uint8_t auto_big, auto_told, was_playing;   /* the jam too big to keep (told once); the last jam told of at
                                                  * power-up; the transport was running (stop_at) */

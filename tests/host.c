@@ -6091,7 +6091,7 @@ int main(int argc, char **argv)
         CHECK(ng == 4 && got[3] == 24, "chords: the scale's sevenths (D F A C)");
         APP.scale = SC_OFF;
         APP.sroot = 0;
-        /* learning: knob 4 right, a chord played (its notes as played), let go: kept, voicing and velocities, moved to
+        /* learning: knob 4 right, a chord played (its notes as played), let go: kept, its voicing, moved to
          * the key played. C2 E3 B3 D4 (a spread voicing), the top note soft */
         turn(4, 1, 1);
         CHECK(APP.ch_learn == 8 && APP.ch_lslot == 0, "chords: knob 5 arms learning (into learned chord 1)");
@@ -6116,15 +6116,14 @@ int main(int argc, char **argv)
             const chord_lrn_t *l = &APP.lchord[0];
             CHECK(!APP.ch_learn && APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 0 && l->n == 4
                   && l->iv[1] == 16 && l->iv[2] == 23 && l->iv[3] == 26, "chords: learned when let go (the voicing kept)");
-            printf("   learned: %d %d %d %d, velocities %d %d %d %d\n", l->iv[0], l->iv[1], l->iv[2], l->iv[3], l->vl[0],
-                   l->vl[1], l->vl[2], l->vl[3]);
+            printf("   learned: %d %d %d %d\n", l->iv[0], l->iv[1], l->iv[2], l->iv[3]);
         }
         APP.last_knob = 4;
         APP.dirty = 1;
         run_ms(20);
         shot("88_chord_learned");
         m0 = mo_n;
-        loupe_key(5, 80, 1);                     /* from F: F A3 E4 G4, the top one softer */
+        loupe_key(5, 80, 1);                     /* from F: F A3 E4 G4, all as hard as the key */
         run_ms(10);
         for (i = 0, ng = 0, k = m0; k + 2 < mo_n; k++)
             if (mo_log[k] == 0x94 && mo_log[k + 2] > 0 && ng < 8) {
@@ -6137,8 +6136,9 @@ int main(int argc, char **argv)
             }
         printf("   learned from F: %d %d %d %d, velocities %d %d %d %d\n", got[0], got[1], got[2], got[3], want_vl[0],
                want_vl[1], want_vl[2], i);
-        CHECK(ng == 4 && got[0] == 5 && got[1] == 21 && got[2] == 28 && got[3] == 31 && want_vl[0] == 80 && i < 50,
-              "chords: the learned chord from another key, voicing and velocities kept");
+        CHECK(ng == 4 && got[0] == 5 && got[1] == 21 && got[2] == 28 && got[3] == 31 && want_vl[0] == 80
+              && want_vl[1] == 80 && want_vl[2] == 80 && i == 80,
+              "chords: the learned chord from another key, every note as hard as the key");
         loupe_key(5, 0, 0);
         run_ms(10);
         shot("89_chord_keyboard");
@@ -6200,6 +6200,13 @@ int main(int argc, char **argv)
         CHORD_ONS(m0, got, ng);
         CHECK(ng == 4 && got[0] == 0 && got[1] == 16 && got[2] == 23 && got[3] == 26,
               "chord pads: pad 1 plays chord 1 as learned, where it was learned");
+        for (k = m0, ok = 1, i = 0; k + 2 < mo_n; k++)   /* (22 Dec: learned with a soft top note; the pad's velocity counts) */
+            if (mo_log[k] == 0x94 && mo_log[k + 2] > 0) {
+                if (!i)
+                    i = mo_log[k + 2];
+                ok &= mo_log[k + 2] == i;
+            }
+        CHECK(ok && i >= 90, "chord pads: every note as hard as the pad");
         CHECK(loupe_pad_rgb(8) == 0xFFFFFF, "chord pads: white while held");
         k = mo_n;
         loupe_key(7, 100, 1);
@@ -6282,7 +6289,7 @@ int main(int argc, char **argv)
         lp_memset(APP.chord, 0, sizeof APP.chord);
         lp_memset(APP.lchord, 0, sizeof APP.lchord);
         CHECK(session_load(6) && APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 0 && APP.lchord[0].n == 4
-              && APP.lchord[0].iv[3] == 26 && APP.lchord[0].vl[3] < 70 && APP.lchord[1].n == 5 && APP.lchord[1].iv[4] == 14
+              && APP.lchord[0].iv[3] == 26 && APP.lchord[1].n == 5 && APP.lchord[1].iv[4] == 14
               && APP.lchord[2].n == 3 && APP.lchord[2].base == n0 + 17 && APP.lchord[2].boct == APP.oct[7],
               "chords: the song keeps its learned chords, and where they were played");
         /* the arp plays the chord's notes */

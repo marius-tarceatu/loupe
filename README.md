@@ -137,11 +137,11 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   picks one of the song's 16 learned chords (any track can play any of them; shown as the pads), knob 3 the
   inversion, knob 4 the root an octave under it. **Learn** (knob 5 right, left cancels): play the chord the way you
   want it, any voicing, up to 8 notes; when the last key comes up it is kept in the learned chord knob 2 shows, its
-  spacing and how hard each note was played, and every key plays it from that key. A keyboard under the knobs shows
+  spacing (not how hard it was played), and every key plays it from that key, every note as hard as the key. A keyboard under the knobs shows
   the chord as you last played it (or the notes being learned). Chords go to the arpeggiator and the loops as notes,
   work from the keys, the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
-- **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord exactly as you played it, at its pitch (the
-  OCT buttons move them), on the selected track: chord 1 bottom left, 9 top left. The keys stay as they are, so the
+- **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
+  OCT buttons move them), all as hard as you hit the pad, on the selected track: chord 1 bottom left, 9 top left. The keys stay as they are, so the
   pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** learns into it: play the chord
   on the keys and let go (SHIFT + it again cancels). Learned pads are lit (the last one played brighter), empty ones
   dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is

@@ -296,7 +296,7 @@ int session_save(int slot)
             for (k = 0; k < CH_MAX; k++)
                 w_u8(l->iv[k]);
             for (k = 0; k < CH_MAX; k++)
-                w_u8(l->vl[k]);
+                w_u8(k < l->n ? 127 : 0);        /* (builds 74 to 81: how hard each was played; not used now) */
         }
     }
     if (!looper_meter_is_44()) {                 /* (21 Dec) the time signature: beats, the beat, the grouping */
@@ -333,10 +333,8 @@ static void ld_chord(chord_lrn_t *l, const uint8_t *b, int pitched)
     l->base = (uint8_t)(pitched && b[1] < 128 ? b[1] : LP_KEY_LOW + 12);
     l->boct = (int8_t)(pitched ? lp_clamp((int8_t)b[2], -4, 4) : 0);
     b += pitched ? 2 : 0;
-    for (k = 0; k < CH_MAX; k++) {
+    for (k = 0; k < CH_MAX; k++)                 /* (then a byte a note not read: how hard it was played) */
         l->iv[k] = (uint8_t)(k < l->n && b[1 + k] < 96 ? b[1 + k] : 0);
-        l->vl[k] = (uint8_t)(k < l->n ? lp_clamp(b[1 + CH_MAX + k], 1, 127) : 0);
-    }
 }
 
 static int parse(int slot, int apply)
