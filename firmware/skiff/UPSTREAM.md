@@ -41,6 +41,9 @@ Local changes (marked "Loupe, local change" in the files):
 - `hal/smk_input.h`: a pad's release takes 4 low samples in a row (~10 ms; was 2), then the pad may not hit again for
   10 samples (~24 ms): one press that wobbled at the threshold counted twice, selecting a track and recording it
   (2026-12-05).
+- `hal/smk_input.h`, `hal/smk_pads.h`: `smk_pad_min`, the velocity a pad's hit starts from (the core's setting, 20 as
+  it comes; 1 is Skiff's behaviour): a lighter touch is silent, and becomes a hit if it is pressed harder. A finger
+  grazing the next pad played it, at full level with FIXED velocity (2026-12-22, tests/pads.c).
 
 - `loader/ldr_screen.c`: the update mode screen names the Loupe installer (Skiff's says the Skiff installer).
 - `web/fm1ota.js`: the installer also probes MIDI ports named "Loupe". A link's close() closes its ports (they

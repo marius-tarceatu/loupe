@@ -161,7 +161,10 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   a DAW records, doesn't) and the **theme** (yellow, white, teal, pink, blue, green, red, purple). They, the clock
   source and the master volume are kept as the device's settings; CHORD alone switches the metronome, **SHIFT +
   CHORD tapped in time sets the tempo** (tap tempo: two taps or more, a pause of 2 s starts over)
-- **GLOBE again: the second page** (GLOBE a third time closes it): **KEYS VELOCITY** and **PADS VELOCITY** (SOFT: a
+- **PADS START AT** (22 Dec; GLOBE again, knob 7, 1 to 63, 20 as it comes): how hard a pad must be hit to count, as a
+  velocity. A lighter touch is silent, and plays once it is pressed harder; it comes before the velocity curve, so it
+  is the same for SOFT, NORMAL, HARD and FIXED, and for every pad mode. A keyboard setting
+- **GLOBE again: the second page** (GLOBE a third time: the time signature): **KEYS VELOCITY** and **PADS VELOCITY** (SOFT: a
   lighter touch plays louder, NORMAL, HARD: the reverse, FIXED: always the **FIXED VELOCITY** of knob 3), the
   **SUSTAIN PEDAL** (on or off), and the **SCALE** the keys keep to with its **KEY** (major, minor, dorian,
   mixolydian, harmonic minor, pentatonic, minor pentatonic, blues; a note outside it plays the nearest one inside,

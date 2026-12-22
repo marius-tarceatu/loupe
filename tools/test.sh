@@ -10,6 +10,12 @@ CC="${CC:-gcc}"
     -fno-sanitize-recover=all -Isrc src/*.c tests/host.c -lm -o build/host
 python3 tools/gen_setups.py --check          # (16 Dec) src/setups_data.h is what setups/ makes
 ./build/host
+# (22 Dec) the pads' scan: smk_input.h's own lines, without the registers around them
+{ sed -n '/^static uint32_t smk_curve(/,/^}/p; /^FM1_INLINE uint8_t smk_vel7/p; /^#define SMK_PAD_ON /,/^static void smk__analog/p' \
+    firmware/skiff/hal/smk_input.h | sed '$d'; } > build/pads_cut.h
+"$CC" -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-variable -fsanitize=address,undefined \
+    -fno-sanitize-recover=all -Ibuild -Ifirmware/skiff/hal tests/pads.c -o build/pads
+./build/pads
 # the Library page's link against the same core (build/host --remote-sim)
 if command -v node >/dev/null 2>&1; then
     node tests/library_test.mjs

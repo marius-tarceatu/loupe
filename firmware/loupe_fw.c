@@ -672,6 +672,7 @@ static void inputs_poll(void)
         else
             loupe_key((int)(e >> 8), 0, 0);
     }
+    smk_pad_min = (uint8_t)loupe_pad_min();             /* (22 Dec) GLOBE page 2's PADS START AT */
     while ((v = smk_padq_take()) >= 0) {                /* pads (smk_pad_steps: each press comes here) */
         uint32_t pad = (uint32_t)v >> 8, vel = (uint32_t)v & 255u;
         loupe_pad((int)pad, vel ? (int)smk_vel(vel) : 0, vel != 0);

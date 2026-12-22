@@ -122,7 +122,8 @@ static volatile struct {
     int8_t enc_dir[FM1_NENC];    /* the last click's direction, and its frame */
     uint32_t enc_dfr[FM1_NENC];
     uint16_t pad_raw[SMK_NPAD], pad_base[SMK_NPAD], pad_peak[SMK_NPAD];
-    uint8_t pad_st[SMK_NPAD];    /* 0 idle, 1..SMK_PAD_PEAKN collecting the peak, 0x80 on */
+    uint8_t pad_st[SMK_NPAD];    /* 0 idle, 1..SMK_PAD_PEAKN collecting the peak, SMK_PAD_LIGHT touched too lightly to
+                                  * count (Loupe, 22 Dec), 0x80 on */
     uint8_t pad_low[SMK_NPAD];
     uint8_t pad_hold[SMK_NPAD];  /* (Loupe, 5 Dec) samples left before a released pad may hit again */
     uint8_t pad_press[SMK_NPAD]; /* pressure 0..127 while on */
@@ -452,6 +453,8 @@ static void fm1__frame(void)
 #define SMK_PAD_LOCKN 10u         /* (Loupe) then ~24 ms before the pad may hit again: one press that
                                      wobbles at the threshold made two hits (select, then record) */
 
+#define SMK_PAD_LIGHT 0x40u        /* (Loupe, 22 Dec) a touch under smk_pad_min: silent until it is pressed harder */
+
 static void smk__padq(uint32_t pad, uint32_t vel)     /* a pad hit (vel) or release (0): see the tables */
 {
     uint32_t how = vel ? (smk_pad_steps ? SMK_PAD_TAP : SMK_WHITE_NOTE[pad] + 1u) : smk_pad_note[pad], n, bit;
@@ -497,16 +500,31 @@ static void smk__pad(uint32_t p, uint32_t raw)
         }
         return;
     }
+    if (st == SMK_PAD_LIGHT) {                              /* (Loupe) let go: nothing happened; harder: a hit after all */
+        if (raw < base + SMK_PAD_OFF) {
+            fm1_in.pad_st[p] = 0;
+        } else if (smk_vel7(smk_curve(smk_trim_pad[p], raw)) >= smk_pad_min) {
+            fm1_in.pad_st[p] = 1;
+            fm1_in.pad_peak[p] = (uint16_t)raw;
+        }
+        return;
+    }
     if (st < 0x80u) {                                       /* the peak of the first samples */
+        uint32_t vel;
         if (raw > fm1_in.pad_peak[p])
             fm1_in.pad_peak[p] = (uint16_t)raw;
         if (++st < SMK_PAD_PEAKN) {
             fm1_in.pad_st[p] = (uint8_t)st;
             return;
         }
+        vel = smk_vel7(smk_curve(smk_trim_pad[p], fm1_in.pad_peak[p]));
+        if (vel < smk_pad_min) {                            /* (Loupe) a graze: not a hit (yet) */
+            fm1_in.pad_st[p] = SMK_PAD_LIGHT;
+            return;
+        }
         fm1_in.pad_st[p] = 0x80;
         fm1_in.pad_low[p] = 0;
-        smk__padq(p, smk_vel7(smk_curve(smk_trim_pad[p], fm1_in.pad_peak[p])));
+        smk__padq(p, vel);
         return;
     }
     fm1_in.pad_press[p] = (uint8_t)(raw <= 0x200u ? raw >> 4 : (raw - 0x200u) / 4u + 32u > 127u ? 127u

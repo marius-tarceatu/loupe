@@ -5953,10 +5953,19 @@ int main(int argc, char **argv)
         APP.vel_pads = VC_FIXED;
         APP.vel_fixed = 77;
         APP.pedal_on = 0;
+        CHECK(loupe_pad_min() == 20, "PADS START AT: 20 as it comes");
+        APP.page = PG_GLOBAL;
+        APP.gpage = 1;
+        turn(6, 1, 2);
+        CHECK(APP.pad_min > 20, "PADS START AT: GLOBE page 2, knob 7");
+        APP.dirty = 1;
+        run_ms(20);
+        shot("100_pads_start_at");
+        APP.pad_min = 33;
         loupe_encoder(2, 1);                     /* (a change on page 2: saved once at rest) */
         run_ms(2000);
         CHECK(settings_load(&st) && st.vel_keys == VC_HARD && st.vel_pads == VC_FIXED && st.vel_fixed == 78
-              && st.pedal_on == 0, "velocity and the pedal are kept as the keyboard's settings");
+              && st.pedal_on == 0 && st.pad_min == 33, "velocity, the pedal and the pads' start are kept as the keyboard's settings");
         APP.vel_keys = APP.vel_pads = VC_NORMAL;
         APP.vel_fixed = 100;
         APP.pedal_on = 1;

@@ -689,6 +689,7 @@ void loupe_init(void)
     APP.vel_keys = APP.vel_pads = VC_NORMAL;     /* (17 Dec; the device settings below may change them) */
     APP.vel_fixed = 100;
     APP.pedal_on = 1;
+    APP.pad_min = PAD_MIN_DEF;
     APP.scale = SC_OFF;
     APP.pop_frac = -1;
     APP.copy_pending = -1;
@@ -705,6 +706,7 @@ void loupe_init(void)
             APP.vel_pads = st.vel_pads;
             APP.vel_fixed = st.vel_fixed;
             APP.pedal_on = st.pedal_on;
+            APP.pad_min = st.pad_min;
             APP.start_slot = st.start_slot;
         } else {
             APP.start_slot = -1;
@@ -1576,6 +1578,11 @@ void loupe_pad(int i, int vel, int down)
     }
     if (down)
         mute_pad(i - 8);
+}
+
+int loupe_pad_min(void)
+{
+    return APP.pad_min;
 }
 
 void loupe_pad_pressure(int i, int v)
@@ -2562,6 +2569,9 @@ static void knob_turn(int k, int delta, int pick)
                 APP.scale = (uint8_t)lp_clamp(APP.scale + (pick > 0 ? 1 : -1), 0, SC_COUNT - 1);
             } else if (k == 5 && pick) {
                 APP.sroot = (uint8_t)((APP.sroot + 12 + (pick > 0 ? 1 : -1)) % 12);
+            } else if (k == 6) {                 /* (22 Dec) how hard a pad must be hit to count */
+                APP.pad_min = (uint8_t)lp_clamp(APP.pad_min + delta * APP.knob_speed, 1, PAD_MIN_TOP);
+                settings_changed();
             }
             break;
         }
@@ -2919,6 +2929,7 @@ void loupe_control(uint32_t now)
         st.vel_pads = APP.vel_pads;
         st.vel_fixed = APP.vel_fixed;
         st.pedal_on = APP.pedal_on;
+        st.pad_min = APP.pad_min;
         st.start_slot = APP.start_slot;
         settings_save(&st);
         APP.settings_at = 0;

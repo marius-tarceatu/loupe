@@ -20,6 +20,8 @@ enum { SC_OFF, SC_MAJOR, SC_MINOR, SC_DORIAN, SC_MIXO, SC_HARM, SC_PENTA, SC_PEN
 #define CH_MAX 8
 enum { CM_OFF, CM_LEARNED, CM_SCALE3, CM_SCALE4, CM_MAJ, CM_MIN, CM_7, CM_MAJ7, CM_MIN7, CM_SUS2, CM_SUS4, CM_DIM,
        CM_AUG, CM_5, CM_ADD9, CM_MIN9, CM_COUNT };
+#define PAD_MIN_DEF 20
+#define PAD_MIN_TOP 63
 #define CH_SLOTS 16       /* (21 Dec) a learned chord a pad */
 typedef struct {
     uint8_t mode, inv, bass;     /* CM_*; the inversion 0..3; the root an octave under it too */
@@ -98,6 +100,7 @@ typedef struct {
     uint8_t vel_keys, vel_pads;  /* the keys' and the pads' velocity curve (VC_*; device settings) */
     uint8_t vel_fixed;           /* the velocity of VC_FIXED, 1..127 */
     uint8_t pedal_on;            /* the sustain pedal used (a device setting) */
+    uint8_t pad_min;             /* (22 Dec) the velocity a pad's hit starts from, 1..PAD_MIN_TOP (a device setting) */
     uint8_t pedal;               /* it is down now (and used) */
     uint8_t scale, sroot;        /* the scale the keys keep to (SC_*, SC_OFF none) and its root 0..11 (C..B): the
                                   * song's, kept with it */

@@ -739,7 +739,8 @@ int upatch_save(void)
 /* ---------------------------------------------------------- device settings --- */
 /* "LSET", version 1, theme, met_auto, clock_src, the master volume + 1 (0: none, older files), the metronome on USB
  * audio (12 Dec; 0 in older files: off), (17 Dec; 0 in older files: the defaults) the keys' and the pads' velocity
- * curve + 1, the fixed velocity, the sustain pedal + 1, (22 Dec) the slot Loupe starts with + 1 (0: none, older
+ * curve + 1, the fixed velocity, the sustain pedal + 1 (22 Dec: in its low 2 bits; over them the velocity
+ * pads start at, 0 in older files: 20), (22 Dec) the slot Loupe starts with + 1 (0: none, older
  * files; 9: the last jam), a checksum (the sum of the 15 bytes before it) */
 int settings_load(settings_t *out)
 {
@@ -765,7 +766,8 @@ int settings_load(settings_t *out)
     out->vel_keys = (uint8_t)(b[10] && b[10] <= VC_COUNT ? b[10] - 1 : VC_NORMAL);
     out->vel_pads = (uint8_t)(b[11] && b[11] <= VC_COUNT ? b[11] - 1 : VC_NORMAL);
     out->vel_fixed = (uint8_t)(b[12] ? lp_clamp(b[12], 1, 127) : 100);
-    out->pedal_on = (uint8_t)(b[13] ? b[13] - 1 != 0 : 1);
+    out->pedal_on = (uint8_t)(b[13] & 3 ? (b[13] & 3) - 1 != 0 : 1);
+    out->pad_min = (uint8_t)(b[13] >> 2 ? b[13] >> 2 : PAD_MIN_DEF);
     out->start_slot = (int8_t)(b[14] && b[14] <= LP_SLOTS + 1 ? b[14] - 1 : -1);
     return 1;
 }
@@ -782,7 +784,7 @@ int settings_save(const settings_t *in)
     b[10] = (uint8_t)(in->vel_keys + 1);
     b[11] = (uint8_t)(in->vel_pads + 1);
     b[12] = in->vel_fixed;
-    b[13] = (uint8_t)(in->pedal_on + 1);
+    b[13] = (uint8_t)((in->pedal_on != 0) + 1) | (uint8_t)(lp_clamp(in->pad_min, 1, PAD_MIN_TOP) << 2);
     b[14] = (uint8_t)(in->start_slot >= 0 && in->start_slot <= LP_SLOTS ? in->start_slot + 1 : 0);
     for (k = 0; k < 15; k++)
         sum += b[k];

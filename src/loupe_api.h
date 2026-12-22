@@ -27,6 +27,7 @@ void loupe_set_rails(uint32_t mv, uint32_t mv_found);
 /* inputs (control context) */
 void loupe_key(int index, int velocity, int down);    /* keybed key 0..36 (C3..C6 at octave 0), velocity 1..127 */
 void loupe_pad(int index, int velocity, int down);    /* pad 0..15: 0..7 the top row, 8..15 the bottom, left to right */
+int loupe_pad_min(void);         /* (22 Dec) the velocity (1..63) a pad's hit starts from: lighter touches don't count */
 void loupe_pad_pressure(int index, int value);        /* 0..127 */
 void loupe_button(int id, int down);                  /* BTN_* (loupe.h) */
 void loupe_encoder(int index, int delta);             /* knob 0..7: steps since the last call, + clockwise; a list

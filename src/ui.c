@@ -1245,14 +1245,11 @@ static void global_page2(void)
     on = k == 5;
     y = gl_row(5, 5, "KEY", on);
     gl_tab(232, y + GL_MID - 8, &FONT_M, roots[APP.sroot % 12], on ? C_ACC : APP.scale ? C_INK : C_MUTED);
-    y = gl_row(6, -1, "", 0);
-    b[0] = 0;
-    meter_text(b);
-    {
-        char t[40] = "GLOBE AGAIN: TIME SIGNATURE ";
-        scat(t, b);
-        gfx_text(10, y + GL_MID - 8, &FONT_S, t, C_SOFT);
-    }
+    on = k == 6;                                 /* (22 Dec) how hard a pad must be hit to count: a velocity */
+    y = gl_row(6, 6, "PADS START AT", on);
+    fmt_int(b, APP.pad_min);
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_slider(y, APP.pad_min * 256 / PAD_MIN_TOP, 0, on, 0);
 }
 
 /* (21 Dec) the GLOBE page's third page (GLOBE a third time): the time signature. Knob 1 the beats in a bar, 2 the

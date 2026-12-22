@@ -19,6 +19,7 @@ enum { SMK_BTN_KNOB_BANK = 0, SMK_BTN_FADER_BANK = 1, SMK_BTN_LEFT = 2, SMK_BTN_
  * (smk_padq_take), never a note. A release goes where its press went */
 static const uint8_t SMK_WHITE_NOTE[SMK_NPAD] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 #define SMK_PAD_TAP 0x80u
+static volatile uint8_t smk_pad_min = 1;   /* (Loupe, 22 Dec) the velocity a pad's hit starts from (1: any touch) */
 static uint8_t smk_pad_note[SMK_NPAD];   /* what a pad's press did: its white key + 1, SMK_PAD_TAP a step tap, 0 none */
 static volatile uint8_t smk_pad_steps;   /* the UI's: 1 the pads are step taps (smk_padq), 0 the white keys */
 static volatile uint8_t smk_pedal;       /* the UI's (smk_ui.c): 1 the pedal is down, it holds the keys (seq.c) */
