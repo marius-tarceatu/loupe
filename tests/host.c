@@ -7299,6 +7299,19 @@ int main(int argc, char **argv)
         }
         turn(2, -1, 3);
         CHECK(looper_meter_groups() == 0x7F, "meter: knob 3 back to every beat");
+        shot("113_meter_none");
+        turn(0, -1, 2);                          /* (22 Dec) without a grouping it stays without one: 5/8, 11/8, 11/16 */
+        ok = looper_meter_num() == 5 && looper_meter_groups() == 0x1F;
+        turn(0, 1, 6);
+        ok &= looper_meter_num() == 11 && looper_meter_groups() == 0x7FF;
+        turn(1, 1, 1);
+        ok &= looper_meter_den() == 16 && looper_meter_groups() == 0x7FF;
+        for (i = 1; i < 11; i++)
+            ok &= looper_beat_level(i) == 1;
+        CHECK(ok && looper_beat_level(0) == 2, "meter: no grouping stays when the beats change: 5/8, 11/8, 11/16, every beat the same");
+        turn(1, -1, 1);
+        turn(0, -1, 4);
+        CHECK(looper_meter_num() == 7 && looper_meter_den() == 8 && looper_meter_groups() == 0x7F, "meter: back to 7/8, none");
         CHECK(looper_groupings(16, opts) == 38 && looper_groupings(1, opts) == 1 && looper_groupings(5, opts) == 3,
               "meter: 16 beats split 37 ways (+ every beat); 1 beat one way; 5 two (+ every beat)");
         turn(2, 1, 1);

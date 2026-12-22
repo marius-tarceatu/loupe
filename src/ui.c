@@ -128,7 +128,7 @@ static void groups_text(char *out, int num, int g)
     char d[4];
     out[0] = 0;
     if (g == (1 << num) - 1) {
-        scat(out, "EVERY BEAT");
+        scat(out, "NONE");
         return;
     }
     for (i = 0; i <= num; i++) {
@@ -1386,7 +1386,7 @@ static void global_page3(void)
     }
     gfx_text(10, y + 6, &FONT_L, b, C_INK);
     if (g == (1 << num) - 1)
-        gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT CLICKS", C_SOFT);
+        gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT THE SAME", C_SOFT);
     else
         gfx_text_r(232, y + 18, &FONT_S, "LOUD AT EACH GROUP", C_SOFT);
     meter_blocks(num, g, 222, 44, 32, 18, playing && LP.xport == XP_PLAYING ? beat : 0);

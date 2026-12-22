@@ -2635,6 +2635,7 @@ static void knob_turn(int k, int delta, int pick)
             int wait = APP.ask == ASK_METER, d1 = pick > 0 ? 1 : -1;
             int num = wait ? APP.mt_num : looper_meter_num(), den = wait ? APP.mt_den : looper_meter_den();
             int g = wait ? APP.mt_groups : looper_meter_groups();
+            int none = den > 4 && g == (1 << num) - 1;   /* (22 Dec) no grouping, in eighths or sixteenths: it stays so */
             if (!pick)
                 break;
             if (recording()) {
@@ -2659,7 +2660,7 @@ static void knob_turn(int k, int delta, int pick)
                 break;
             }
             if (g == 0)
-                g = looper_default_groups(num, den);
+                g = none && den > 4 ? (1 << num) - 1 : looper_default_groups(num, den);
             APP.ask = ASK_NONE;
             if (num == looper_meter_num() && den == looper_meter_den() && g == looper_meter_groups())
                 break;                           /* (back where it was) */

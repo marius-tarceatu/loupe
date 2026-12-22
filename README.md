@@ -182,9 +182,10 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   < > the slot (32 of them), PATCH saves (over another sound: asked first), PARA goes back. They are listed under USER
   after the engine's own. Every engine's (22 Dec; the VA's and the DX7's before); a kit is kept with the song
 - **GLOBE a third time: the time signature** (again closes it): knob 1 **BEATS IN A BAR** (1 to 16), knob 2 **THE
-  BEAT** (1/4, 1/8, 1/16), knob 3 **GROUPING**: every beat, or the bar split into groups of 2 and 3 in any order (7/8:
+  BEAT** (1/4, 1/8, 1/16), knob 3 **GROUPING**: NONE (every beat the same after the first), or the bar split into groups of 2 and 3 in any order (7/8:
   2+2+3, 2+3+2, 3+2+2; 9/16: 2+2+2+3 ... 3+3+3; 16 beats can split 37 ways). Changing the beats or the beat picks
-  the usual grouping (x/4 every beat; x/8 and x/16 threes then twos, 7 as 2+2+3). Under the knobs the bar: a block
+  the usual grouping (x/4 none; x/8 and x/16 threes then twos, 7 as 2+2+3), unless it is on NONE in x/8 or x/16: then
+  it stays without one. Under the knobs the bar: a block
   a beat, a group's first taller, the bar's first tallest, the beat playing lit. The song keeps it
 - **a song is in one time signature** (22 Dec): with loops recorded, turning to another one asks "DELETE THE SONG?": >
   deletes it (every loop in every scene) and starts a new one on the same tracks, sounds, chords and tempo, < keeps
