@@ -420,6 +420,8 @@ a grand (A0, C2, C3, C4 and C6, C4 at four velocities): `tools/gen_piano.py` mak
 - a note's partials come from two places in the stereo field (SPREAD)
 - letting go brings the damper down (DAMP how fast; the bass slower); from F6 up there are none, as on a piano
 - up to 16 notes sharing 160 partials: when many sound, a new note leaves out the ones they would hide
+- a chord starts with every note's loudest partials and the thump, the rest join within a few ms: all at once took the
+  time of ~20 blocks and crackled (22 Dec)
 - presets: GRAND, MELLOW GRAND, BRIGHT GRAND, UPRIGHT, HONKY TONK. `tools/piano_demo.c` plays `tools/piano_score.py`'s
   score through the synth into a WAV (the sound check)
 

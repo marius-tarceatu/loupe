@@ -15,6 +15,7 @@ at four velocities: each partial's pitch, level and fall. By note (A0 .. C8):
 by pitch:
   PN_BOARD   the soundboard (weak in the deep bass, warm below ~600 Hz), dB x 16 by semitone (MIDI 0 .. 135)
   PN_LOGK8   1200 log2(k), 1/8 cents: partial k's place above the note
+  PN_EXP     2^(-i / 64) (Q15), PN_SQRT  sqrt(1 + i / 16) (Q14): a partial's start needs no long sums
   PN_HAM     the lid's low-pass, 12 dB an octave above its corner, by cents from it (Q15)
 
   python3 tools/gen_piano.py      (writes src/piano_tables.h)
@@ -45,11 +46,11 @@ def stretch_cents(n):
     return 0.018 * (n - 60) ** 2 if n > 60 else -0.0083 * (60 - n) ** 2
 
 
-SIG = [(21, 5.5), (33, 7.5), (48, 8.5), (60, 11.5), (69, 17), (76, 27), (84, 50), (96, 72), (108, 105)]
+SIG = [(21, 5.5), (33, 7.5), (48, 8.5), (60, 11.5), (69, 17), (76, 29), (84, 55), (96, 72), (108, 105)]
 SIGF = [(21, 3), (36, 2.5), (48, 7), (60, 8.5), (72, 11), (84, 17), (108, 24)]
 SLOPE = [(21, 1.62), (36, 1.42), (48, 1.1), (60, 1.0), (84, 1.0), (108, 0.9)]
 LEVEL = [(21, -5), (36, -2), (48, -0.5), (60, 0), (72, 4), (84, 6), (108, 5)]
-LATE = [(21, 0.85), (48, 0.75), (60, 0.4), (72, 0.25), (84, 0.16), (108, 0.12)]
+LATE = [(21, 0.85), (48, 0.78), (60, 0.5), (72, 0.25), (84, 0.16), (108, 0.12)]
 BOARD = [(20, -38), (27.5, -32), (41, -20), (55, -11), (65, -3), (80, 0), (520, 0), (850, -4), (1500, -2), (3000, -1), (6000, -1),
          (12000, -4), (20000, -14)]
 
@@ -83,6 +84,8 @@ def main():
     table("uint8_t", "PN_LATE", 88, [round(curve(LATE, n) * 256) for n in keys])
     table("uint16_t", "PN_LOGK8", "PN_KMAX + 1", [0] + [round(1200 * math.log2(k) * 8) for k in range(1, KMAX + 1)])
     table("uint16_t", "PN_HAM", 121, [round(32767 / (1 + 2 ** (d / 600.0))) for d in range(-6000, 6001, 100)])
+    table("uint16_t", "PN_EXP", 65, [round(32768 * 2 ** (-i / 64)) for i in range(65)])
+    table("uint16_t", "PN_SQRT", 65, [round(32768 * math.sqrt(1 + i / 16) / 2) for i in range(65)])
     table("int16_t", "PN_BOARD", 136, [round(board_db(440 * 2 ** ((m - 69) / 12)) * 16) for m in range(0, 136)])
     with open(OUT, "w") as f:
         f.write("\n".join(rows) + "\n")

@@ -6741,6 +6741,24 @@ int main(int argc, char **argv)
                    top_held, top_after);
             CHECK(after < held / 30 && top_after > top_held / 8 && top_after > 20 * after * top_held / held, "piano: dampers stop C4; C7 (no damper) rings on");
             synth_all_off(t);
+            {   /* (22 Dec) a ten-note chord struck at once: its partials start over several blocks (all in one took ~20
+                 * blocks' time and crackled), the whole chord within 15 ms */
+                static const int ch[10] = {29, 36, 43, 48, 55, 60, 64, 67, 72, 76};
+                int16_t out[2 * LP_BLOCK];
+                int b, was = 0, step = 0, now = 0;
+                for (b = 0; b < 10; b++)
+                    synth_note(t, ch[b], 115, 1);
+                for (b = 0; b < 20; b++) {
+                    synth_render(out, LP_BLOCK);
+                    now = synth_piano_partials(t);
+                    if (now - was > step)
+                        step = now - was;
+                    was = now;
+                }
+                printf("   piano: a ten-note chord: %d partials, at most %d started a block\n", now, step);
+                CHECK(step <= 28 && now > 90, "piano: a big chord's start is spread over a few ms");
+                synth_all_off(t);
+            }
         }
         for (k = 0; k < 400; k++) {              /* a busy pedal: 400 notes, none let go till the end, some again */
             rnd = rnd * 1103515245u + 12345u;

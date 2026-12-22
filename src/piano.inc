@@ -12,7 +12,7 @@
  *                 hard ~6), so a soft note is dark and a hard one bright (HARD its felt, VEL how much velocity
  *                 matters); it strikes an eighth or so along the string, so the partials near 8, 16 are weaker
  *                 (STRIKE moves it)
- *   the decay     each note's fall is two: a quick one, then, ~20 dB down, the long aftersound (PROMPT: how much
+ *   the decay     each note's fall is two: a quick one, then, 20 dB down (the higher partials sooner), the long aftersound (PROMPT: how much
  *                 slower it is); the low partials' strings a hair apart, so they beat (UNISON); higher partials fade
  *                 faster (BRIGHT: less so); DECAY the whole length
  *   the dampers   letting go stops the note (DAMP how fast; the bass slower); the top notes have none, as on a
@@ -22,6 +22,9 @@
  *                 (partials as well, at their own pitches), with the action's short noise (KNOCK)
  *   the width     a note's partials are shared between two places in the stereo field (SPREAD)
  *   the lid       open (127) or closing: the highs softened (LID); TONE tilts the whole sound darker or brighter
+ *
+ * A note starts at once with its loudest partials and the rest join within a few ms: PN_BUILD a block for all the notes
+ * together (22 Dec: all of a chord's in one block took ~20 blocks' time, and crackled).
  *
  * A track's notes share a pool of PN_POOL partials (its engine memory, as every engine's): a note takes up to PARTS,
  * fewer when soft (the quiet ones aren't started); partials that have faded give their place back, and a new note
@@ -67,10 +70,13 @@ static const xpreset_t PIANO_PRESETS[] = {
 #define PN_NONE 0xFF
 #define PN_TWINS 4               /* partials 1 .. 4: a beating twin beside each (its unison strings) */
 #define PN_FADE 1                /* q.rsv: fading out to make room ... */
-#define PN_SIDE 2                /* ... and which of the note's two places it sounds from */
+#define PN_SIDE 2                /* ... which of the note's two places it sounds from ... */
+#define PN_NEW 4                 /* ... just started: it comes in over its first block */
+#define PN_TAIL 8                /* ... in its aftersound */
+#define PN_BUILD 14              /* partials started a block, all notes together */
 #define PN_AMIN 1000             /* a partial quieter than this (Q23 of a sine: ~ -78 dB) gives its place back */
 #define PN_MODES 6               /* the wood's modes (PN_WOOD) */
-#define PN_GAIN 100              /* the notes' level against the other engines */
+#define PN_GAIN 115              /* the notes' level against the other engines */
 #define PN_ROOM 40               /* partials kept free (or fading out) for the next notes */
 typedef struct {
     uint32_t ph, inc;
@@ -80,7 +86,13 @@ typedef struct {
 } pnp_t;
 typedef struct {
     int32_t lvl;                 /* its partials' amplitudes summed at the last block (the quietest is stolen) */
-    uint16_t slow, kslow;        /* blocks until its aftersound (0: it's there), and how much slower that falls, Q15 */
+    uint16_t age, kslow;         /* blocks since the strike; how much slower a partial's aftersound falls, Q15 */
+    int32_t base;                /* its level (Q15-ish) ... */
+    uint32_t inc0;               /* ... its first partial's step ... */
+    int16_t f1, slope, sig0;     /* ... and pitch (Hz), the hammer's fall (dB x 16 a kHz), the note's (dB x 16 a s) */
+    uint8_t step;                /* what it starts next (pn_start: 0 done) */
+    uint8_t half;                /* struck again: this strike falls by half */
+    uint16_t dk;                 /* the damper's fall a block, Q16 (0: off the string) */
     int16_t g[2][2];             /* its two places in the stereo field: left, right (Q14) */
     uint8_t note, gate, live, head;
     int16_t att, atts;           /* the felt's contact: the strike rises over ~1 ms (hard) .. 4 ms (soft), Q15 */
@@ -88,7 +100,7 @@ typedef struct {
 typedef struct {
     pnp_t q[PN_POOL];
     pnv_t v[PN_NV];
-    uint8_t free, nfree, nfading, rsv;
+    uint8_t free, nfree, nfading, building;   /* building: notes still starting partials */
     int32_t nz, nenv, nlp, nlp2, nk, ns;   /* the action's noise: its envelope, two low-passes, ... */
 } piano_part_t;
 
@@ -162,102 +174,177 @@ static void pn_release_list(piano_part_t *pp, uint8_t h)
     }
 }
 
-/* make room: give back every partial quieter than a threshold, raised until `need` are free (or nothing's quiet) */
-#ifdef PN_STATS
-int pn_stat_trims, pn_stat_steals, pn_stat_short, pn_stat_maxth;
-#endif
-static void pn_trim(piano_part_t *pp, int need)
-{
-    int32_t th = PN_AMIN * 4;
-    int j;
-#ifdef PN_STATS
-    pn_stat_trims++;
-#endif
-    while (pp->nfree < need && th <= PN_AMIN * 64) {
-        for (j = 0; j < PN_NV; j++) {
-            pnv_t *v = &pp->v[j];
-            uint8_t h = v->head, prev = PN_NONE;
-            if (!v->live)
-                continue;
-            while (h != PN_NONE) {
-                uint8_t nx = pp->q[h].next;
-                if (pp->q[h].a < th) {
-                    if (pp->q[h].rsv & PN_FADE)
-                        pp->nfading--;
-                    if (prev == PN_NONE)
-                        v->head = nx;
-                    else
-                        pp->q[prev].next = nx;
-                    pp->q[h].next = pp->free;
-                    pp->free = h;
-                    pp->nfree++;
-                } else {
-                    prev = h;
-                }
-                h = nx;
-            }
-            if (v->head == PN_NONE)
-                v->live = 0;
-        }
-        th <<= 2;
-    }
-#ifdef PN_STATS
-    if ((th >> 2) > pn_stat_maxth)
-        pn_stat_maxth = th >> 2;
-#endif
-}
-
 /* dB (x 16) as a factor, Q15 (up to +18 dB) */
 static inline __attribute__((always_inline)) int32_t pn_db(int32_t d16)
 {
-    if (d16 < -1600)
+    int32_t x = 768 - (((d16 > 280 ? 280 : d16) * 680) >> 8), i, f;   /* octaves under +18 dB, Q8 */
+    if (x > 18 * 256)
         return 0;
-    return (int32_t)(pn_exp2((d16 > 288 ? 288 : d16) * 9966 / 100) >> 15);
+    i = (x & 255) >> 2;
+    f = x & 3;
+    return (int32_t)(((uint32_t)(PN_EXP[i] - (((PN_EXP[i] - PN_EXP[i + 1]) * f) >> 2)) << 3) >> (x >> 8));
 }
 
-/* sqrt(1 + x), x Q20 (up to 2.9), Q15: two of Newton's steps (32-bit divisions) */
+/* a fall of dB (x 16) a second as a factor a block, Q16 */
+static inline __attribute__((always_inline)) uint16_t pn_falldb(int32_t d16)
+{
+    uint32_t x = (uint32_t)lp_clamp(d16, 0, 90000) * 351u >> 10, xx;   /* nepers a block, Q16 */
+    xx = x * x >> 16;
+    x = 65536u - x + (xx >> 1) - xx * x / 393216u;
+    return (uint16_t)(x > 65535u ? 65535u : x);
+}
+
+/* sqrt(1 + x), x Q20 (up to 4), Q15 */
 static inline __attribute__((always_inline)) uint32_t pn_sqrt1(uint32_t x)
 {
-    uint32_t a = (1u << 30) + ((x > 3040870u ? 3040870u : x) << 10), y = 32768u + ((x > 3040870u ? 3040870u : x) >> 6);
-    y = (y + a / y) >> 1;
-    return (y + a / y + 1) >> 1;
+    uint32_t i = x >> 16, f = (x & 65535u) >> 2;
+    if (i > 63u)
+        return 2u * PN_SQRT[64];
+    return 2u * PN_SQRT[i] + ((2u * (uint32_t)(PN_SQRT[i + 1] - PN_SQRT[i]) * f) >> 14);
 }
 
-/* a number of its own for each note and partial, the same each time: 0 .. 65535 */
-static inline __attribute__((always_inline)) int32_t pn_rnd(uint32_t note, uint32_t k, uint32_t salt)
+/* bits of its own for each note and partial, the same each time */
+static inline __attribute__((always_inline)) uint32_t pn_bits(uint32_t note, uint32_t k)
 {
-    uint32_t h = (note * 131u + k) * 2654435761u + salt * 40503u * 65537u;
+    uint32_t h = (note * 131u + k) * 2654435761u;
     h ^= h >> 15;
     h *= 2246822519u;
     h ^= h >> 13;
     h *= 3266489917u;
-    return (int32_t)((h ^ (h >> 16)) & 65535u);
+    return h ^ h >> 16;
 }
 
 /* the wood: the soundboard's and the case's lowest modes. Hz, dB under the note at C4 and below / at C6 and above,
  * the fall in dB a second */
 static const struct { int16_t hz, lo, hi, fall; } PN_WOOD[PN_MODES] = {
-    {53, -13, -42, 110}, {84, -5, -30, 300}, {123, -11, -32, 230}, {177, -13, -32, 220}, {281, -28, -27, 260},
+    {53, -24, -44, 110}, {84, -12, -31, 260}, {123, -13, -32, 210}, {177, -15, -33, 200}, {281, -28, -27, 260},
     {452, -34, -22, 340}};
 
-/* a partial for a note: from the pool (making room if it must); PN_NONE: none */
-static uint8_t pn_take(piano_part_t *pp)
+/* a partial for a note, from the pool: its step, its level, its fall; it comes in over its first block */
+static inline __attribute__((always_inline)) void pn_add(piano_part_t *pp, pnv_t *v, uint32_t inc, int32_t a, uint16_t k,
+                                                         uint32_t ph, int side)
 {
-    uint8_t h;
-    if (!pp->nfree)
-        pn_trim(pp, 4);
-    if (!pp->nfree) {
-#ifdef PN_STATS
-        pn_stat_short++;
-#endif
-        return PN_NONE;
-    }
-    h = pp->free;
-    pp->free = pp->q[h].next;
+    uint8_t h = pp->free;
+    pnp_t *q;
+    if (h == PN_NONE)
+        return;
+    q = &pp->q[h];
+    pp->free = q->next;
     pp->nfree--;
-    pp->q[h].rsv = 0;
-    pp->q[h].next = PN_NONE;
-    return h;
+    q->inc = inc;
+    q->a = a << 8;
+    q->k = k;
+    q->ph = ph;
+    q->rsv = (uint8_t)(PN_NEW | (side & 1 ? PN_SIDE : 0) | (side & PN_TAIL));
+    q->next = v->head;
+    v->head = h;
+    v->lvl += a;
+}
+
+/* a note's next partial (v->step: 1, 2 the first two; 3 .. 8 the wood; from 9 on partials 3 ...) */
+static void pn_start(piano_part_t *pp, pnv_t *v, const int16_t *m, int kmax, int32_t beta, int32_t brt_q8)
+{
+    int note = v->note, ni = lp_clamp(note, PN_LO, PN_HI) - PN_LO, st = v->step++, k, i;
+    int32_t base = v->base, f1 = v->f1, f, d, p8, a, comb, sig, floor_a, skip = 0;
+    uint64_t inc64;
+    uint32_t inc, bits, ph;
+    if (st > 2 && st <= 2 + PN_MODES) {
+        i = st - 3;
+        d = note <= 60 ? PN_WOOD[i].lo * 16 : note >= 84 ? PN_WOOD[i].hi * 16
+            : PN_WOOD[i].lo * 16 + (PN_WOOD[i].hi - PN_WOOD[i].lo) * (note - 60) * 2 / 3;
+        a = (int32_t)(((int64_t)base * pn_db(d)) >> 15) * m[PN_KNOCK] / 50;
+        if (a >= 8)
+            pn_add(pp, v, ((uint32_t)PN_WOOD[i].hz * 16u + (uint32_t)(note & 7)) * 6087u, a,
+                   pn_falldb(PN_WOOD[i].fall * 16), pn_bits((uint32_t)note, 200u + (uint32_t)i), (i & 1) | PN_TAIL);   /* (no tail) */
+        return;
+    }
+    k = st <= 2 ? st : st - PN_MODES;
+    if (k > kmax)
+        goto done;
+    bits = pn_bits((uint32_t)note, (uint32_t)k);
+    if (k > 20 && f1 < 110) {                    /* five in eight under ~C3, one in two under ~C2, a little louder */
+        skip = f1 < 60 ? 2 : 1;
+        if ((bits >> 25 & 7u) < (skip == 2 ? 4u : 3u))
+            return;
+    }
+    inc64 = ((uint64_t)v->inc0 * (uint32_t)k * pn_sqrt1((uint32_t)(PN_B[ni] * m[PN_STRETCH] / 64 * k * k))) >> 15;
+    if (inc64 >= 1558249274u)                    /* (above 16 kHz: none) */
+        goto done;
+    inc = (uint32_t)inc64;
+    f = (int32_t)((inc64 * LP_SR) >> 32);
+    p8 = note * 800 + PN_STR8[ni] * m[PN_STRETCH] / 64 + (m[PN_TUNE] - 24) * 800 + PN_LOGK8[k];
+    d = -v->slope * (f - f1) / 1000 + skip * 22;
+    i = p8 / 800;
+    d += i < 0 ? PN_BOARD[0] : i > 134 ? PN_BOARD[135] : PN_BOARD[i] + (PN_BOARD[i + 1] - PN_BOARD[i]) * (p8 - i * 800) / 800;
+    i = (int32_t)(bits & 255u) + (int32_t)(bits >> 8 & 255u) - 255;
+    d += i * (k < 3 ? 40 : k < 8 ? 88 : 160) / 256;   /* (its own: +-2.5 dB, the third to seventh +-5, then +-10) */
+    if (f > (f1 > 45 ? f1 : 45) * 9 / 4)
+        d -= note < 36 ? 80 + (36 - note) * 5 : 80;   /* (the first few stand out: ~5 dB, 10 at the bottom) */
+    d += (m[PN_TONE] - 64) * (p8 - 57600) / 6400;    /* TONE: +-4 dB an octave about 1 kHz (x 16) */
+    if (d < -52 * 16) {                          /* far under: past the hammer's reach nothing louder comes */
+        if (d < -70 * 16)
+            goto done;
+        return;
+    }
+    a = (int32_t)(((int64_t)base * pn_db(d)) >> 15);
+    comb = sine_i((uint32_t)beta * (uint32_t)k);
+    comb = 14000 + (((comb < 0 ? -comb : comb) * 18767) >> 15);   /* (the hammer is wide: a shallow dip) */
+    a = (int32_t)(((int64_t)a * comb) >> 15);
+    if (m[PN_LID] < 127)                         /* LID: closing it, a gentle low-pass from ~20 down to ~2 kHz */
+        a = (int32_t)(((int64_t)a * pn_lerp(PN_HAM, 121, p8 - (95 + m[PN_LID] * 40 / 127) * 800 + 48000, 800)) >> 15);
+    /* only partials within ~50 dB of the note's level; fewer when many already sound (they'd hide them) */
+    floor_a = base / (pp->nfree > 60 ? 300 : pp->nfree > 30 ? 120 : pp->nfree > 12 ? 60 : 24);
+    if (a < (floor_a < 8 ? 8 : floor_a))
+        return;
+    sig = v->sig0 + ((PN_SIGF[ni] * ((f - f1) >> 2) / 250) * brt_q8 >> 8);
+    sig = sig * (208 + (int32_t)(bits >> 16 & 255u) * 96 / 256) >> 8;   /* (+-19 %: its own) */
+    ph = bits * 2654435769u;
+    pn_add(pp, v, inc, a, pn_falldb(sig), ph, k < 5 ? k & 1 : (int)(bits >> 24 & 1u));
+    if (k <= PN_TWINS && m[PN_UNISON]) {         /* the unison's other string (UNISON 30: a quarter as loud), a hair off */
+        int32_t df = (int32_t)(ph >> 8 & 255u) - 128;
+        df += df < 0 ? -64 : 64;                 /* (UNISON 30: 0.2 .. 0.5 Hz at C4, more up high) */
+        pn_add(pp, v, inc + (uint32_t)(df * m[PN_UNISON] * (7 + f / 120)), a * m[PN_UNISON] / 128, pn_falldb(sig),
+               ph + 0x50000000u, (k + 1) & 1);
+    }
+    return;
+done:
+    v->step = 0;
+    pp->building--;
+}
+
+/* the notes being started: PN_BUILD partials a block among them, first each note's lowest and its wood, then from the
+ * lowest pitch up */
+static void pn_build(int p, piano_part_t *pp)
+{
+    const int16_t *m = trk[p].p;
+    int32_t beta = (int32_t)(0x80000000u / (uint32_t)(65 + m[PN_STRIKE] * 50 / 127) * 10u);   /* pi / (6.5 .. 11.5) */
+    int32_t brt_q8 = (int32_t)(pn_exp2((64 - m[PN_BRIGHT]) * 9600 * 2 / 64) >> 22);
+    int kmax = 12 + m[PN_PARTS] * (PN_KMAX - 12) / 127, n, j;   /* (of a bass note's upper ones, only some) */
+    for (n = 0; n < PN_BUILD && pp->building; n++) {
+        int32_t lo = 0x7FFFFFFF;
+        pnv_t *b = 0;
+        for (j = 0; j < PN_NV; j++) {
+            pnv_t *v = &pp->v[j];
+            int32_t key;
+            if (!v->live || !v->step)
+                continue;
+            key = v->step <= 2 + PN_MODES ? v->step : 100 + (v->step - PN_MODES) * v->f1;
+            if (key < lo) {
+                lo = key;
+                b = v;
+            }
+        }
+        if (!b)
+            break;
+        if (pp->nfree < 2) {                     /* full: wait for the ones fading out, or do without */
+            if (!pp->nfading) {
+                b->step = 0;
+                pp->building--;
+            }
+            break;
+        }
+        pn_start(pp, b, m, kmax, beta, brt_q8);
+    }
 }
 
 static void piano_note(int p, int note, int vel, int on)
@@ -265,9 +352,8 @@ static void piano_note(int p, int note, int vel, int on)
     piano_part_t *pp = piano_of(p);
     const int16_t *m = trk[p].p;
     pnv_t *v;
-    int i, j, k, best = -1, kmax, ni;
-    int32_t vg, str8, beta, tune8, unis, tone, base_a, dec_q8, brt_q8, h_q, slope, b_q, f1, sig0;
-    uint32_t inc0, lim, lastp = PN_NONE;
+    int j, best = -1, ni;
+    int32_t vg, base_a, dec_q8, h_q, slope;
     note = lp_clamp(note, 0, 127);
     if (!on) {                                   /* the dampers (none from F6 up) */
         int32_t sd, tdm;
@@ -278,31 +364,20 @@ static void piano_note(int p, int note, int vel, int on)
         if (note < 60)                           /* (the longer strings take longer: C2 half, A0 a fifth) */
             sd = note >= 36 ? sd - (sd / 48) * (60 - note) : sd / 2 - (sd / 50) * (36 - note);
         for (j = 0; j < PN_NV; j++) {
-            uint8_t h;
             v = &pp->v[j];
-            if (!v->live || v->note != note)    /* (a note struck again: its earlier strike too) */
+            if (!v->live || v->note != note || v->dk)   /* (a note struck again: its earlier strike too) */
                 continue;
             v->gate = 0;
-            v->slow = 0;
-            for (h = v->head; h != PN_NONE; h = pp->q[h].next) {
-                pnp_t *q = &pp->q[h];
-                int32_t f = (int32_t)(((uint64_t)q->inc * LP_SR) >> 32);   /* Hz: the felt stops high partials sooner */
-                int64_t sdf = (int64_t)sd + (int64_t)(sd / 4000) * f;
-                uint32_t kd = pn_fall(sdf > 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)sdf);
-                if (kd < q->k)
-                    q->k = (uint16_t)kd;
-            }
+            v->dk = (uint16_t)pn_fall(sd);       /* (the render: the high partials twice as fast) */
         }
         return;
     }
     for (j = 0; j < PN_NV; j++) {                /* struck again while it rings: the hammer stops half of it */
-        uint8_t h;
         v = &pp->v[j];
-        if (!v->live || v->note != note)
-            continue;
-        v->gate = 0;
-        for (h = v->head; h != PN_NONE; h = pp->q[h].next)
-            pp->q[h].a >>= 1;
+        if (v->live && v->note == note) {
+            v->gate = 0;
+            v->half = 1;
+        }
     }
     for (j = 0; j < PN_NV; j++)                  /* a free note, else the quietest */
         if (!pp->v[j].live) {
@@ -316,7 +391,24 @@ static void piano_note(int p, int note, int vel, int on)
                 lo = pp->v[j].lvl;
                 best = j;
             }
-        pn_release_list(pp, pp->v[best].head);
+        v = &pp->v[best];
+        if (v->step)
+            pp->building--;
+        for (j = 0; j < PN_NV && (j == best || pp->v[j].att < 32767); j++)
+            ;
+        if (j < PN_NV) {                         /* its partials fade out with another note's (no click) */
+            uint8_t h;
+            while ((h = v->head) != PN_NONE) {
+                v->head = pp->q[h].next;
+                pp->nfading += !(pp->q[h].rsv & PN_FADE);
+                pp->q[h].rsv |= PN_FADE;
+                pp->q[h].k = 40000;
+                pp->q[h].next = pp->v[j].head;
+                pp->v[j].head = h;
+            }
+        } else {
+            pn_release_list(pp, v->head);
+        }
 #ifdef PN_STATS
         pn_stat_steals++;
 #endif
@@ -325,8 +417,11 @@ static void piano_note(int p, int note, int vel, int on)
     v->head = PN_NONE;
     v->note = (uint8_t)note;
     v->gate = 1;
-    v->live = 0;                                 /* (live once its partials are in: pn_trim leaves it alone till then) */
-    v->lvl = 0;
+    v->live = 1;
+    v->half = 0;
+    v->dk = 0;
+    v->step = 1;
+    pp->building++;
     {                                            /* its two places: low notes left, high right (the player's side) */
         int32_t sp = m[PN_SPREAD], c = 0x20000000 + (note - 64) * sp / 127 * (0x0C000000 / 64), w = sp * (0x16000000 / 64);
         for (j = 0; j < 2; j++) {
@@ -344,115 +439,16 @@ static void piano_note(int p, int note, int vel, int on)
     h_q = 80 + (vel - 80) * m[PN_VEL] / 110;
     h_q = lp_clamp(h_q, 1, 160) * (32 + m[PN_HARD]) / 96;
     slope = (int32_t)((512 * pn_exp2(-h_q * 188)) >> 30) * PN_SLOPE[ni] >> 8;
-    tune8 = (m[PN_TUNE] - 24) * 800;
-    str8 = PN_STR8[ni] * m[PN_STRETCH] / 64;
-    beta = (int32_t)(0x80000000u / (uint32_t)(65 + m[PN_STRIKE] * 50 / 127) * 10u);   /* pi / (6.5 .. 11.5) */
-    unis = m[PN_UNISON];
-    tone = m[PN_TONE] - 64;
     dec_q8 = (int32_t)(pn_exp2((64 - m[PN_DECAY]) * 9600 * 2 / 64) >> 22);   /* 1/4 .. 4 x the fall, Q8 */
-    brt_q8 = (int32_t)(pn_exp2((64 - m[PN_BRIGHT]) * 9600 * 2 / 64) >> 22);
-    kmax = 12 + m[PN_PARTS] * (PN_KMAX - 12) / 127;   /* (of a bass note's upper ones, close together, only some) */
     base_a = (int32_t)(((int64_t)vg * (m[PN_VOL] + 16) * PN_GAIN) >> 14);   /* the note's level, Q15-ish */
     base_a = (int32_t)(((int64_t)base_a * vel_gain(vel, m[PN_VEL] * 3 / 8)) >> 15);   /* (a grand's range: ~1.4 x ours) */
     base_a = (int32_t)(((int64_t)base_a * pn_db(PN_LEVEL[ni])) >> 15);
-    inc0 = (uint32_t)(((uint64_t)xe_pinc(note * 16) * pn_exp2(str8 + tune8)) >> 30);
-    b_q = PN_B[ni] * m[PN_STRETCH] / 64;         /* x 2^20 */
-    lim = (uint32_t)(((uint64_t)16000 << 32) / LP_SR);   /* partials above 16 kHz: none */
-    f1 = (int32_t)(((uint64_t)inc0 * LP_SR) >> 32);
-    sig0 = PN_SIG[ni] * dec_q8 >> 8;             /* dB a second x 16 */
-    {
-        int32_t floor_a = base_a / (pp->nfree > 90 ? 300 : pp->nfree > 60 ? 120 : 60);   /* only partials within ~50 dB of
-                                                  * the note's level (42, 36 when many already sound: they mask it) */
-        if (floor_a < 8)
-            floor_a = 8;
-        for (i = 0; i < PN_MODES && m[PN_KNOCK]; i++) {   /* the wood */
-            int32_t d = note <= 60 ? PN_WOOD[i].lo : note >= 84 ? PN_WOOD[i].hi
-                        : PN_WOOD[i].lo + (PN_WOOD[i].hi - PN_WOOD[i].lo) * (note - 60) / 24;
-            int32_t a = (int32_t)(((int64_t)base_a * pn_db(d * 16)) >> 15) * m[PN_KNOCK] / 50;
-            uint8_t h;
-            pnp_t *q;
-            if (a < 8)
-                continue;
-            h = pn_take(pp);
-            if (h == PN_NONE)
-                break;
-            q = &pp->q[h];
-            q->inc = (uint32_t)((uint64_t)((uint32_t)PN_WOOD[i].hz * 16u + (uint32_t)(note & 7)) * 97391u / 16u);
-            q->k = (uint16_t)pn_fall(PN_WOOD[i].fall * 7545);
-            q->rsv = i & 1 ? PN_SIDE : 0;
-            q->a = a << 8;
-            v->lvl += a;
-            q->ph = (uint32_t)pn_rnd((uint32_t)note, (uint32_t)i, 7) << 16;
-            if (lastp == PN_NONE)
-                v->head = h;
-            else
-                pp->q[lastp].next = h;
-            lastp = h;
-        }
-        for (k = 1; k <= kmax; k++) {            /* each partial's pitch and level ... */
-            uint64_t inc;
-            int32_t f, d, p8, a, comb, sig, tw, skip = 0;
-            if (k > 20 && f1 < 110) {            /* two in three under ~C3, one in two under ~C2, a little louder */
-                skip = f1 < 60 ? 2 : 1;
-                i = pn_rnd((uint32_t)note, (uint32_t)k, 8);
-                if (skip == 2 ? i & 256 : i % 3 == 0)
-                    continue;
-            }
-            inc = ((uint64_t)inc0 * (uint32_t)k * pn_sqrt1((uint32_t)(b_q * k * k))) >> 15;
-            if (inc >= lim)
-                break;
-            f = (int32_t)((inc * LP_SR) >> 32);
-            p8 = note * 800 + str8 + tune8 + PN_LOGK8[k];
-            d = -slope * (f - f1) / 1000 + skip * 24;
-            i = p8 / 800;
-            d += i < 0 ? PN_BOARD[0] : i > 134 ? PN_BOARD[135]
-                 : PN_BOARD[i] + (PN_BOARD[i + 1] - PN_BOARD[i]) * (p8 - i * 800) / 800;
-            i = (pn_rnd((uint32_t)note, (uint32_t)k, 1) + pn_rnd((uint32_t)note, (uint32_t)k, 2) - 65536) >> 8;   /* -256 .. 255 */
-            d += i * (k < 3 ? 40 : k < 8 ? 88 : 160) / 256;   /* (its own: +-2.5 dB, the third to seventh +-5, then +-10) */
-            if (f > (f1 > 45 ? f1 : 45) * 9 / 4)
-                d -= note < 36 ? 80 + (36 - note) * 5 : 80;   /* (the first few stand out: ~5 dB, 10 at the bottom) */
-            d += tone * (p8 - 57600) / 6400;     /* TONE: +-4 dB an octave about 1 kHz (x 16) */
-            a = (int32_t)(((int64_t)base_a * pn_db(d)) >> 15);
-            comb = sine_i((uint32_t)beta * (uint32_t)k);
-            comb = 14000 + (((comb < 0 ? -comb : comb) * 18767) >> 15);   /* (the hammer is wide: a shallow dip) */
-            a = (int32_t)(((int64_t)a * comb) >> 15);
-            if (m[PN_LID] < 127)                 /* LID: closing it, a gentle low-pass from ~20 down to ~2 kHz */
-                a = (int32_t)(((int64_t)a * pn_lerp(PN_HAM, 121, p8 - (95 + m[PN_LID] * 40 / 127) * 800 + 48000, 800)) >> 15);
-            if (a < floor_a)
-                continue;
-            sig = sig0 + ((PN_SIGF[ni] * ((f - f1) >> 2) / 250) * brt_q8 >> 8);
-            sig = sig * (208 + (pn_rnd((uint32_t)note, (uint32_t)k, 3) * 96 >> 16)) >> 8;   /* (+-19 %: its own) */
-            for (tw = 0; tw < (k <= PN_TWINS && unis ? 2 : 1); tw++) {
-                uint8_t h = pn_take(pp);
-                pnp_t *q;
-                if (h == PN_NONE)
-                    break;
-                q = &pp->q[h];
-                q->inc = (uint32_t)inc;
-                q->k = (uint16_t)pn_fall(sig * 472);   /* (dB / 16 a second -> nepers, Q16) */
-                q->rsv = (uint8_t)((((k < 5 ? k : pn_rnd((uint32_t)note, (uint32_t)k, 4) >> 8) ^ tw) & 1) ? PN_SIDE : 0);
-                if (tw) {                        /* the unison's other string (UNISON 30: a quarter as loud), a hair off */
-                    int32_t df = (pn_rnd((uint32_t)note, (uint32_t)k, 5) - 32768) / 256;   /* +-128 */
-                    df += df < 0 ? -64 : 64;     /* (UNISON 30: 0.2 .. 0.5 Hz at C4, more up high) */
-                    q->inc += (uint32_t)(df * unis * (7 + f / 120));
-                    a = a * unis / 128;
-                }
-                q->a = a << 8;
-                v->lvl += a;
-                q->ph = (uint32_t)pn_rnd((uint32_t)note, (uint32_t)(k + tw * 64), 6) << 16;
-                if (lastp == PN_NONE)
-                    v->head = h;
-                else
-                    pp->q[lastp].next = h;
-                lastp = h;
-            }
-        }
-    }
-    if (v->head == PN_NONE)
-        return;
-    v->live = 1;
-    i = 20 * 16 * (LP_SR / LP_BLOCK) / (sig0 > 1 ? sig0 : 1);   /* ~20 dB down: the aftersound */
-    v->slow = (uint16_t)lp_clamp(i, 1, 60000);
+    v->base = v->lvl = base_a;
+    v->inc0 = (uint32_t)(((uint64_t)xe_pinc(note * 16) * pn_exp2(PN_STR8[ni] * m[PN_STRETCH] / 64 + (m[PN_TUNE] - 24) * 800)) >> 30);
+    v->f1 = (int16_t)(((uint64_t)v->inc0 * LP_SR) >> 32);
+    v->slope = (int16_t)slope;
+    v->sig0 = (int16_t)lp_clamp(PN_SIG[ni] * dec_q8 >> 8, 1, 32000);
+    v->age = 0;
     v->kslow = (uint16_t)(32767 - (32767 - PN_LATE[ni] * 128) * m[PN_PROMPT] / 127);
     {                                            /* the action's noise: a few ms */
         int32_t kn = (int32_t)(((int64_t)base_a * m[PN_KNOCK]) >> 7) / 2;
@@ -477,20 +473,31 @@ static int piano_voices(int p)
     return n;
 }
 
+static inline __attribute__((always_inline)) int pn_log2(uint32_t x)
+{
+    int n = 0;
+    if (x >> 16) { n += 16; x >>= 16; }
+    if (x >> 8) { n += 8; x >>= 8; }
+    if (x >> 4) { n += 4; x >>= 4; }
+    if (x >> 2) { n += 2; x >>= 2; }
+    return n + (int)(x >> 1);
+}
+
 static void piano_render(int p, int32_t *L, int32_t *R)
 {
     piano_part_t *pp = piano_of(p);
     int32_t vb[2][LP_BLOCK], i, j;
+    if (pp->building)
+        pn_build(p, pp);
     for (j = 0; j < PN_NV; j++) {
         pnv_t *v = &pp->v[j];
         uint8_t h, prev = PN_NONE;
-        int32_t lvl = 0;
+        int32_t lvl = 0, half = v->half;
+        uint32_t dk = v->dk;
         if (!v->live)
             continue;
-        if (v->slow && !--v->slow)               /* its aftersound: every partial falls slower from here */
-            for (h = v->head; h != PN_NONE; h = pp->q[h].next)
-                if (!(pp->q[h].rsv & PN_FADE))
-                    pp->q[h].k = (uint16_t)(65535 - (((65535 - pp->q[h].k) * v->kslow) >> 15));
+        v->age += v->age < 65535;
+        v->half = 0;
         lp_memset(vb, 0, sizeof vb);
         h = v->head;
         while (h != PN_NONE) {
@@ -499,6 +506,20 @@ static void piano_render(int p, int32_t *L, int32_t *R)
             int32_t a0 = q->a, a1 = (int32_t)(((int64_t)a0 * q->k) >> 16), da, amp;
             int32_t *b = vb[q->rsv & PN_SIDE ? 1 : 0];
             uint32_t ph, inc;
+            if (!(q->rsv & (PN_TAIL | PN_FADE)) && (uint32_t)v->age * (65535u - q->k) > 151000u) {   /* 20 dB down: its */
+                q->rsv |= PN_TAIL;                                                        /* aftersound, slower */
+                q->k = (uint16_t)(65535 - (((65535 - q->k) * v->kslow) >> 15));
+            }
+            if (dk) {                            /* the damper: twice as fast above 2 kHz */
+                a1 = (int32_t)(((int64_t)a1 * dk) >> 16);
+                if (q->inc > 194783000u)
+                    a1 = (int32_t)(((int64_t)a1 * dk) >> 16);
+            }
+            a1 >>= half;
+            if (q->rsv & PN_NEW) {               /* (in over its first block) */
+                q->rsv &= (uint8_t)~PN_NEW;
+                a0 = 0;
+            }
             if (a1 < PN_AMIN || (a1 >> 8) < (v->lvl >> 10)) {   /* faded (or ~60 dB under its note): its place back */
                 if (q->rsv & PN_FADE)
                     pp->nfading--;
@@ -518,10 +539,27 @@ static void piano_render(int p, int32_t *L, int32_t *R)
             amp = a0;
             ph = q->ph;
             inc = q->inc;
-            for (i = 0; i < LP_BLOCK; i++) {
-                amp += da;
-                b[i] += (sine_i(ph) * (amp >> 8)) >> 15;
-                ph += inc;
+            if ((a0 >> 5) > v->base) {           /* (within ~18 dB of its note) */
+                for (i = 0; i < LP_BLOCK; i++) {
+                    amp += da;
+                    b[i] += (sine_i(ph) * (amp >> 8)) >> 15;
+                    ph += inc;
+                }
+            } else {                             /* a quiet one: the sine's nearest point does (its error ~-73 dB),
+                                                  * its level a step every 4 samples */
+                uint32_t p2 = ph + (1u << 21);
+                for (i = 0; i < LP_BLOCK; i += 4) {
+                    int32_t g = (amp += 4 * da) >> 8;
+                    b[i] += (SINE[p2 >> 22] * g) >> 15;
+                    p2 += inc;
+                    b[i + 1] += (SINE[p2 >> 22] * g) >> 15;
+                    p2 += inc;
+                    b[i + 2] += (SINE[p2 >> 22] * g) >> 15;
+                    p2 += inc;
+                    b[i + 3] += (SINE[p2 >> 22] * g) >> 15;
+                    p2 += inc;
+                }
+                ph += inc * LP_BLOCK;
             }
             q->ph = ph;
             prev = h;
@@ -529,7 +567,10 @@ static void piano_render(int p, int32_t *L, int32_t *R)
         }
         v->lvl = lvl;
         if (v->head == PN_NONE) {
-            v->live = 0;
+            if (v->step)                         /* (its partials to come) */
+                v->lvl = v->base;
+            else
+                v->live = 0;
             continue;
         }
         if (v->att < 32767) {                    /* the strike's rise */
@@ -551,35 +592,29 @@ static void piano_render(int p, int32_t *L, int32_t *R)
         }
     }
     if (pp->nfree + pp->nfading < PN_ROOM) {    /* room for the next notes: the quietest few fade out in ~10 ms */
-        uint8_t pick[6];
-        int32_t pa[6], np = 0, x, y;
-        for (j = 0; j < PN_NV; j++) {
-            uint8_t h;
-            if (!pp->v[j].live)
-                continue;
-            for (h = pp->v[j].head; h != PN_NONE; h = pp->q[h].next) {
-                int32_t a = pp->q[h].a;
-                if (pp->q[h].rsv & PN_FADE)
-                    continue;
-                if (np < 6) {
-                    pick[np] = h;
-                    pa[np++] = a;
-                } else {
-                    for (x = 0, y = 1; y < 6; y++)   /* the loudest of the six picked gives way */
-                        if (pa[y] > pa[x])
-                            x = y;
-                    if (a < pa[x]) {
-                        pick[x] = h;
-                        pa[x] = a;
+        uint8_t cnt[24];
+        int32_t need = PN_ROOM - pp->nfree - pp->nfading, th, x;
+        uint8_t h;
+        need = need > 8 ? 8 : need;
+        lp_memset(cnt, 0, sizeof cnt);
+        for (j = 0; j < PN_NV; j++)              /* how many there are in each octave of level ... */
+            if (pp->v[j].live)
+                for (h = pp->v[j].head; h != PN_NONE; h = pp->q[h].next)
+                    if (!(pp->q[h].rsv & (PN_FADE | PN_NEW)))
+                        cnt[lp_clamp(pn_log2((uint32_t)pp->q[h].a), 0, 23)]++;
+        for (th = 0, x = 0; th < 18 && (x += cnt[th]) < need; th++)   /* ... those under -24 dB or so at most */
+            ;
+        for (j = 0; j < PN_NV && need > 0; j++)
+            if (pp->v[j].live)
+                for (h = pp->v[j].head; h != PN_NONE && need > 0; h = pp->q[h].next) {
+                    pnp_t *q = &pp->q[h];
+                    if (!(q->rsv & (PN_FADE | PN_NEW)) && !(q->a >> (th + 1))) {
+                        q->rsv |= PN_FADE;
+                        q->k = 40000;            /* (-4.3 dB a block) */
+                        pp->nfading++;
+                        need--;
                     }
                 }
-            }
-        }
-        for (x = 0; x < np && pp->nfree + pp->nfading < PN_ROOM; x++) {
-            pp->q[pick[x]].rsv |= PN_FADE;
-            pp->q[pick[x]].k = 40000;            /* (-4.3 dB a block) */
-            pp->nfading++;
-        }
     }
     if (pp->nenv) {                              /* the action's noise, through two low-passes */
         int32_t e = pp->nenv, lp = pp->nlp, lp2 = pp->nlp2, kk = pp->nk, s = pp->ns;
