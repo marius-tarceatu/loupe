@@ -1615,7 +1615,7 @@ void loupe_pad_pressure(int i, int v)
     press_trk = (uint8_t)t;
 }
 
-static void tap_tempo(void)
+static void tap_tempo(void)                      /* (22 Dec: the nearest whole tempo, no tenths) */
 {
     uint32_t now = APP.now;
     if (looper_following()) {
@@ -1633,11 +1633,11 @@ static void tap_tempo(void)
     APP.taps[APP.ntaps++] = now;
     if (APP.ntaps >= 2) {
         uint32_t span = APP.taps[APP.ntaps - 1] - APP.taps[0];
-        int bpm10 = (int)(600000u * (APP.ntaps - 1) / (span ? span : 1));
+        int bpm10 = (int)((60000u * (uint32_t)(APP.ntaps - 1) + (span ? span : 1) / 2u) / (span ? span : 1)) * 10;
         char b[16];
         bpm10 = lp_clamp(bpm10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
         push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
-        fmt_tenths(b, bpm10);
+        fmt_int(b, bpm10 / 10);
         pop("TAP TEMPO", b, -1);
     } else {
         pop("TAP TEMPO", "TAP...", -1);

@@ -7191,6 +7191,23 @@ int main(int argc, char **argv)
             turn(0, -1, 1);
             dn2 = LP.bpm10;
             CHECK(up == 1210 && up2 == 1220 && dn == 1200 && dn2 == 1190, "tempo: from 120.4 the knob goes to 121, 122 or 120, 119");
+            {   /* tapping: the nearest whole tempo (Marius), whatever the taps */
+                static const int GAP[5] = {498, 503, 357, 612, 441};
+                int g, k, ok = 1;
+                for (g = 0; g < 5; g++) {
+                    run_ms(2300);                /* (a new count) */
+                    for (k = 0; k < 4; k++) {
+                        shift_btn(BTN_CHORD);
+                        run_ms(GAP[g] - 3);
+                    }
+                    {
+                        double real = 180000.0 / (double)(APP.taps[3] - APP.taps[0]);   /* (as they fell) */
+                        printf("   four taps at %.2f BPM: %d.%d\n", real, LP.bpm10 / 10, LP.bpm10 % 10);
+                        ok &= LP.bpm10 == 10 * (int)(real + 0.5);
+                    }
+                }
+                CHECK(ok, "tempo: tapped, the nearest whole number");
+            }
             looper_set_tempo(b0);
             APP.gpage = 2;
         }

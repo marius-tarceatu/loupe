@@ -166,8 +166,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **GLOBE**: **METRONOME ON USB** (knob 5; off: the headphones and line out have the click, USB audio, what OBS or
   a DAW records, doesn't) and the **theme** (yellow, white, teal, pink, blue, green, red, purple). They, the clock
   source and the master volume are kept as the device's settings; CHORD alone switches the metronome, **SHIFT +
-  CHORD tapped in time sets the tempo** (tap tempo: two taps or more, a pause of 2 s starts over). The tempo knob keeps to
-  whole numbers: from a tapped 120.4 its first click is to 121 or 120
+  CHORD tapped in time sets the tempo** (tap tempo: two taps or more, a pause of 2 s starts over), to the nearest whole number.
+  The tempo knob keeps to whole numbers too: from a setup's 123.9 its first click is to 124 or 123
 - **PADS START AT** (22 Dec; GLOBE again, knob 7, 1 to 63, 20 as it comes): how hard a pad must be hit to count, as a
   velocity. A lighter touch is silent, and plays once it is pressed harder; it comes before the velocity curve, so it
   is the same for SOFT, NORMAL, HARD and FIXED, and for every pad mode. A keyboard setting
