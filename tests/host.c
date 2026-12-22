@@ -5517,31 +5517,44 @@ int main(int argc, char **argv)
             printf("   vibes 300 ms after the key: pedal down %.0f, damped %.0f\n", ring[0], ring[1]);
             CHECK(ring[0] > 300 && ring[1] < ring[0] * 0.05, "mallets: DAMP 0 rings on, 127 stops the note");
         }
-        {   /* (23 Dec) the vibes as they come, let go: gone within a second (they rang on for 7 to 9: "forever") */
-            int bad = 0;
-            for (pr = 0; pr < synth_npresets(ENG_MALLET); pr++) {
-                double r0, r1;
-                if (strcmp(synth_preset_name(ENG_MALLET, pr), "VIBES") && strcmp(synth_preset_name(ENG_MALLET, pr), "MOTOR VIBES"))
+        {   /* (23 Dec) every sound of every engine as it comes, let go: 40 dB down in the times agreed on 10 Dec (pads under
+             * 2.8 s, mallets and bells 2.3, plucked strings 1.2). The new presets of 16 Dec had put some back to 4 .. 9 s */
+            static const int NT[2] = {36, 60};
+            int e, bad = 0, n = 0;
+            for (e = 0; e < ENG_COUNT; e++) {
+                double lim = e == ENG_PLUCK ? 1.2 : e == ENG_MALLET || e == ENG_KEYS ? 2.3 : 2.8;
+                if (e == ENG_DRUMS || e == ENG_EXT)
                     continue;
-                synth_load_preset(P, pr);
-                synth_set_param(P, FX_REV, 0);
-                synth_set_param(P, FX_DLY, 0);
-                run_ms(200);
-                t1 = frame_pos;
-                synth_note(P, 60, 100, 1);
-                run_ms(500);
-                r0 = rms_in(t1, frame_pos, 0);
-                synth_note(P, 60, 0, 0);
-                run_ms(1000);
-                t1 = frame_pos;
-                run_ms(100);
-                r1 = rms_in(t1, frame_pos, 0);
-                printf("   %s: held %.0f, a second after letting go %.1f\n", synth_preset_name(ENG_MALLET, pr), r0, r1);
-                bad += r0 < 300 || r1 > r0 * 0.01;
-                synth_all_off(P);
-                run_ms(300);
+                synth_set_engine(P, e);
+                for (pr = 0; pr < synth_npresets(e); pr++)
+                    for (i = 0; i < 2; i++) {
+                        double r0, r = 0, s = 0;
+                        synth_load_preset(P, pr);
+                        synth_set_param(P, FX_REV, 0);
+                        synth_set_param(P, FX_DLY, 0);
+                        synth_note(P, NT[i], 100, 1);
+                        run_ms(500);
+                        r0 = rms_in(frame_pos - 4410, frame_pos, 0);
+                        synth_note(P, NT[i], 0, 0);
+                        for (s = 0; s < lim + 0.3; s += 0.1) {
+                            run_ms(100);
+                            r = rms_in(frame_pos - 4410, frame_pos, 0);
+                            if (r <= r0 * 0.01 || r < 3)
+                                break;
+                        }
+                        n++;
+                        if (s > lim) {
+                            bad++;
+                            printf("   %s %s, note %d: still at %.1f of %.0f after %.1f s\n", synth_engine_name(e),
+                                   synth_preset_name(e, pr), NT[i], r, r0, s);
+                        }
+                        synth_all_off(P);
+                        run_ms(100);
+                    }
             }
-            CHECK(!bad, "mallets: the vibes stop within a second of letting go");
+            synth_set_engine(P, ENG_MALLET);
+            printf("   releases: %d notes, %d too long\n", n, bad);
+            CHECK(!bad && n > 150, "every sound's release is as long as agreed");
         }
         {   /* hardness: a hard mallet's strike has more above 2 kHz */
             double hf[2];

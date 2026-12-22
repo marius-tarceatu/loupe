@@ -365,8 +365,8 @@ MUSIC BOX, GAMELAN, MOTOR VIBES, LOG DRUM, CRYSTAL.
 | MALLET | model (marimba, vibes, xylophone, glockenspiel, kalimba, steel pan, bell, celesta), hardness, decay, damping, tone, resonator, strike noise, velocity |
 | MORE | motor rate, motor depth, stereo spread, warble, stretch, key track, tune, volume |
 
-- the two vibes are damped when the key is let go, in under a second (23 Dec; they rang for 7 to 9 s): hold the pedal
-  or turn DAMP down to let them ring
+- no sound rings on for long when the key is let go (40 dB down: mallets 1-1.6 s, bells about 2; every engine's sounds are
+  tested): hold the pedal or turn DAMP down to let them ring
 - hardness: a soft mallet strikes the upper modes less and takes a few ms to strike; velocity adds to it
 - damping is what letting go of a key does: 0 lets the note ring on (a vibraphone's pedal down), up to a quick stop
 - the resonator is the tube under a bar (the fundamental louder and longer); warble a slow beat beside it
