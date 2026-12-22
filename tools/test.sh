@@ -16,6 +16,9 @@ python3 tools/gen_setups.py --check          # (16 Dec) src/setups_data.h is wha
 "$CC" -O1 -g -Wall -Wextra -Wno-unused-function -Wno-unused-variable -fsanitize=address,undefined \
     -fno-sanitize-recover=all -Ibuild -Ifirmware/skiff/hal tests/pads.c -o build/pads
 ./build/pads
+# (22 Dec) the screen's changed boxes, against a panel in memory
+"$CC" -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all -Ifirmware tests/bands.c -o build/bands
+./build/bands
 # the Library page's link against the same core (build/host --remote-sim)
 if command -v node >/dev/null 2>&1; then
     node tests/library_test.mjs

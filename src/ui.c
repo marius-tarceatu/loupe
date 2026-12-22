@@ -434,13 +434,42 @@ static void toast_box(void)
     gfx_text_c(SCR_W / 2, y + 3, &FONT_S, APP.toast, C_ACC);
 }
 
+/* a bar as blocks from the baseline y up: a block a beat, the bar's first tallest (h2), a group's first tall (h1), the
+ * others low (h0), the groups apart; the beat `lit` (1 .., 0 none) in the accent */
+static void meter_blocks(int num, int g, int base, int h2, int h1, int h0, int lit)
+{
+    int i, x, ng = 0, w, gap_in = 2, gap_g = 12;
+    for (i = 0; i < num; i++)
+        ng += g >> i & 1;
+    w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
+    if (w < 3) {                                 /* (16 groups of one beat: the gaps smaller) */
+        gap_g = 3;
+        w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
+    }
+    for (i = 0, x = 10; i < num; i++) {
+        int lvl = i == 0 ? 2 : g >> i & 1 ? 1 : 0, hh = lvl == 2 ? h2 : lvl == 1 ? h1 : h0;
+        if (i && (g >> i & 1))
+            x += gap_g - gap_in;
+        gfx_fill(x, base - hh, w, hh, lit == i + 1 ? C_ACC : lvl == 2 ? C_INK : lvl == 1 ? RGB(150, 150, 156) : RGB(80, 80, 86));
+        x += w + gap_in;
+    }
+}
+
+/* the count-in: the bar's beats counted up as they click (22 Dec: 1 .. 7 in 7/8; it was 4 3 2 1 whatever the time
+ * signature), a group's first in the accent, the bar under it */
 static void countin(void)
 {
-    int32_t b = LP.gtick >= 0 ? 0 : -((LP.gtick - LP_BEAT + 1) / LP_BEAT);   /* 4, 3, 2, 1 */
-    char s[2] = {(char)('0' + lp_clamp(b, 1, 4)), 0};
+    static int beat = 1;                         /* (the frame's: its bands agree) */
+    int num = looper_meter_num(), g = looper_meter_groups(), now;
+    int32_t at = LP.gtick + LP.bpm10 / 62;       /* (20 ms on: what drawing and sending it takes) */
+    char s[4];
+    now = at >= 0 ? num : (int)((at + LP_BAR) / LP_BEAT) + 1;
+    if (gfx_band_y0() == 0 || now < beat || beat > num)
+        beat = lp_clamp(now, 1, num);
+    fmt_int(s, beat);
     gfx_fill(0, HDR_H, SCR_W, FOOT_Y - HDR_H, C_BG);
-    gfx_text_c(SCR_W / 2, 52, &FONT_XL, s, C_ACC);
-    gfx_text_c(SCR_W / 2, 188, &FONT_M, "COUNT-IN", C_SOFT);
+    gfx_text_c(SCR_W / 2, 28, &FONT_XL, s, g >> (beat - 1) & 1 ? C_ACC : C_SOFT);
+    meter_blocks(num, g, 198, 36, 26, 14, beat);   /* (both on the fewest of the screen's bands: quick to send) */
 }
 
 /* ------------------------------------------------------------- the pages --- */
@@ -1321,10 +1350,9 @@ static void global_page2(void)
 static void global_page3(void)
 {
     static const char *const dens[3] = {"1/4", "1/8", "1/16"};
-    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i, wait = APP.ask == ASK_METER;
+    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, wait = APP.ask == ASK_METER;
     int num = wait ? APP.mt_num : looper_meter_num(), den = wait ? APP.mt_den : looper_meter_den();
-    int g = wait ? APP.mt_groups : looper_meter_groups(), ng = 0, bar = 0, beat = 0, playing = looper_bar_beat(&bar, &beat);
-    int x, w, gap_in = 2, gap_g = 12, top, base;
+    int g = wait ? APP.mt_groups : looper_meter_groups(), bar = 0, beat = 0, playing = looper_bar_beat(&bar, &beat);
     char b[48], d[8];
     gl_y0 = 25;
     gl_rh = 30;
@@ -1342,8 +1370,6 @@ static void global_page3(void)
     gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
 
     /* the bar */
-    for (i = 0; i < num; i++)
-        ng += g >> i & 1;
     y = GL_Y0 + 3 * GL_ROW;
     b[0] = 0;
     meter_cat(b, num, den);
@@ -1363,23 +1389,9 @@ static void global_page3(void)
         gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT CLICKS", C_SOFT);
     else
         gfx_text_r(232, y + 18, &FONT_S, "LOUD AT EACH GROUP", C_SOFT);
-    w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
-    if (w < 3) {                                 /* (16 groups of one beat: the gaps smaller) */
-        gap_g = 3;
-        w = (220 - gap_in * (num - ng) - gap_g * (ng - 1)) / num;
-    }
-    base = 222;
-    for (i = 0, x = 10; i < num; i++) {
-        int lvl = i == 0 ? 2 : g >> i & 1 ? 1 : 0, hh = lvl == 2 ? 44 : lvl == 1 ? 32 : 18;
-        int lit = playing && LP.xport == XP_PLAYING && beat == i + 1;
-        if (i && (g >> i & 1))
-            x += gap_g - gap_in;
-        top = base - hh;
-        gfx_fill(x, top, w, hh, lit ? C_ACC : lvl == 2 ? C_INK : lvl == 1 ? RGB(150, 150, 156) : RGB(80, 80, 86));
-        x += w + gap_in;
-    }
+    meter_blocks(num, g, 222, 44, 32, 18, playing && LP.xport == XP_PLAYING ? beat : 0);
     if (playing && LP.xport == XP_COUNTIN)
-        gfx_text(10, base + 2, &FONT_S, "COUNT-IN", C_REC);
+        gfx_text(10, 224, &FONT_S, "COUNT-IN", C_REC);
 }
 
 /* a slider: a 72-pixel track at x 126, filled to frac/256 (from its middle when centred) */

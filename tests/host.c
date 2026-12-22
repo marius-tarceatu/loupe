@@ -7177,6 +7177,23 @@ int main(int argc, char **argv)
         turn(0, 1, 1);
         CHECK(!APP.ask && looper_meter_num() == 7, "meter: with no loops, nothing to ask");
         looper_set_meter(3, 4, 0);
+        {   /* (22 Dec) the tempo knob from a tapped tempo: whole numbers ("you can't get back to 120 or 121") */
+            int b0 = LP.bpm10, up, dn, up2, dn2;
+            APP.gpage = 0;
+            looper_set_tempo(1204);
+            turn(0, 1, 1);
+            up = LP.bpm10;
+            turn(0, 1, 1);
+            up2 = LP.bpm10;
+            looper_set_tempo(1204);
+            turn(0, -1, 1);
+            dn = LP.bpm10;
+            turn(0, -1, 1);
+            dn2 = LP.bpm10;
+            CHECK(up == 1210 && up2 == 1220 && dn == 1200 && dn2 == 1190, "tempo: from 120.4 the knob goes to 121, 122 or 120, 119");
+            looper_set_tempo(b0);
+            APP.gpage = 2;
+        }
         /* 7/8: 7 beats, the beat an eighth; its usual grouping 2 + 2 + 3; knob 3: 2 + 3 + 2, 3 + 2 + 2, every beat */
         CHECK(meter_knob(0, looper_meter_num, 7) && meter_knob(1, looper_meter_den, 8), "meter: knobs 1 and 2 to 7/8");
         CHECK(LP_BEAT == LP_PPQN / 2 && LP_BAR == 7 * LP_PPQN / 2 && looper_meter_groups() == 0x15,
@@ -7193,6 +7210,42 @@ int main(int argc, char **argv)
         shot("92_globe_meter");
         turn(2, 1, 1);
         CHECK(looper_meter_groups() == 0x29, "meter: knob 3 to 3 + 2 + 2");
+        {   /* (22 Dec) the count-in's number: a beat each, 1 .. 7 (it stood at 4 for the first four: "still says 1-2-3-4") */
+            static uint16_t px[240 * 160];
+            uint32_t seen[7], h;
+            int cnt0 = LP.countin, b7, q, same = 0;
+            LP.countin = 1;
+            APP.page = PG_MAIN;
+            APP.padmode = PM_LOOPS;
+            APP.toast_until = 0;
+            APP.pop_until = 0;
+            APP.sel = 5;
+            loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
+            run_ms(3);
+            CHECK(LP.xport == XP_COUNTIN && LP.t[5].state == TS_ARMED, "meter: (a take waiting in 7/8)");
+            for (b7 = 0; b7 < 7; b7++) {
+                run_to_tick(-LP_BAR + b7 * LP_BEAT + LP_BEAT / 2);
+                loupe_screen_band(px, 0, 1);     /* (a frame's first band, then the number's rows) */
+                loupe_screen_band(px, 24, 160);
+                for (h = 2166136261u, q = 0; q < 240 * 160; q++)
+                    h = (h ^ px[q]) * 16777619u;
+                for (q = 0; q < b7; q++)
+                    same += seen[q] == h;
+                seen[b7] = h;
+                if (b7 == 5)
+                    shot("112_countin_7_8");
+            }
+            CHECK(!same && LP.xport == XP_COUNTIN, "meter: the count-in in 7/8 shows seven different beats");
+            run_to_tick(10);
+            CHECK(LP.xport == XP_PLAYING && LP.t[5].state == TS_REC, "meter: then the take");
+            btn(BTN_PLAY);
+            run_ms(50);
+            looper_clear(5);
+            APP.sel = 2;
+            LP.countin = (uint8_t)cnt0;
+            APP.page = PG_GLOBAL;
+            APP.gpage = 2;
+        }
         {   /* (22 Dec) heard: the metronome alone, a bar of 3 + 2 + 2: each beat's level and pitch */
             int met0 = LP.met_on, cnt0 = LP.countin, bad = 0, z[7], b7;
             double lvl[7];

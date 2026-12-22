@@ -166,7 +166,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **GLOBE**: **METRONOME ON USB** (knob 5; off: the headphones and line out have the click, USB audio, what OBS or
   a DAW records, doesn't) and the **theme** (yellow, white, teal, pink, blue, green, red, purple). They, the clock
   source and the master volume are kept as the device's settings; CHORD alone switches the metronome, **SHIFT +
-  CHORD tapped in time sets the tempo** (tap tempo: two taps or more, a pause of 2 s starts over)
+  CHORD tapped in time sets the tempo** (tap tempo: two taps or more, a pause of 2 s starts over). The tempo knob keeps to
+  whole numbers: from a tapped 120.4 its first click is to 121 or 120
 - **PADS START AT** (22 Dec; GLOBE again, knob 7, 1 to 63, 20 as it comes): how hard a pad must be hit to count, as a
   velocity. A lighter touch is silent, and plays once it is pressed harder; it comes before the velocity curve, so it
   is the same for SOFT, NORMAL, HARD and FIXED, and for every pad mode. A keyboard setting
@@ -191,7 +192,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **time signatures** (21 Dec): bars, the count-in, loops closing on a bar, the song's bars and the scenes' phrase
   ends follow it. The tempo stays in quarter notes (as MIDI clock and every DAW); in x/8 a beat is an eighth, in x/16
   a sixteenth. The metronome clicks every beat, the bar's first high; grouped, each group's first clicks and the
-  others low and soft (7/8 as 2+2+3: loud on 1, 3 and 5), and the screen's beat dots are the groups. Not 4/4: the screen's header shows it beside the tempo.
+  others low and soft (7/8 as 2+2+3: loud on 1, 3 and 5), and the screen's beat dots are the groups. Not 4/4: the screen's header shows it beside the tempo. The
+  count-in counts the bar's own beats up (22 Dec: 1 to 7 in 7/8), its groups under the number
   Loops recorded keep their length when it changes. The longest loop is 16 bars, or as many as fit in 64 beats of
   4/4 (7/4: 9 bars, 16/4: 4). HALF a bar for LOOP CLOSES ON is whole beats (3/4: 1, 7/8: 3)
 - **velocity** (17 Dec): every sound but the organ (an organ's keys have none) is clearly softer played softly, on

@@ -2707,7 +2707,10 @@ static void knob_turn(int k, int delta, int pick)
         if (k == 0 && looper_following()) {
             toast("THE TEMPO FOLLOWS THE CLOCK");
         } else if (k == 0) {
-            int bpm10 = lp_clamp(LP.bpm10 + delta * 10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
+            /* whole numbers: from a tapped (or a setup's) 120.4 the first step is to 121 or 120 (22 Dec: it went on to
+             * 121.4, and never back to a whole one) */
+            int bpm10 = delta > 0 ? (LP.bpm10 / 10 + delta) * 10 : ((LP.bpm10 + 9) / 10 + delta) * 10;
+            bpm10 = lp_clamp(bpm10, LP_BPM_MIN * 10, LP_BPM_MAX * 10);
             push(OP_TEMPO, bpm10 & 255, bpm10 >> 8, 0);
         } else if (k == 1 && pick) {
             push(OP_CLOSEQ, lp_clamp(LP.close_q + pick, 0, 2), 0, 0);

@@ -17,8 +17,7 @@
  *   inputs    the 10 kHz scan (TIMER5) as Skiff's; every key change is caught there and queued with its velocity;
  *             the main loop turns the queues and the readings into Loupe's input calls (keys, pads and their
  *             pressure, buttons, knobs, faders, the wheels self-calibrating as in Skiff's smk_ui.c);
- *   screen    Loupe draws 40-row bands; each is sent only when it differs from what the panel shows (a hash a
- *             band), one band a loop pass, so the inputs are read every millisecond or so while the SPI sends;
+ *   screen    Loupe draws 40-row bands; only what differs from what the panel shows is sent (band_diff.h), one band a loop pass, so the inputs are read every millisecond or so while the SPI sends;
  *             with the computer's Screen page on, the tiles that changed go to it too (mirror.c, over USB SysEx);
  *   storage   Loupe's 9 slots on the flash through Skiff's guarded driver: sessions 0..2 in the stock VM, 3..7 in
  *             USRFLASH (32 KiB each), the settings in the VM's first sector. Never the calibration, never the
@@ -127,6 +126,7 @@ static void draw_text_box(uint32_t x, uint32_t y, uint32_t w, const loupe_font_t
 #include "loupe.h"
 #include "remote.h"
 #include "mirror.h"
+#include "band_diff.h"
 
 /* storage.c's (Skiff): USRFLASH is the stock firmware's mapping with its end marker "usrdata"; before the first erase
  * in it the marker's sector goes, so a return to stock rebuilds its factory mapping (fm1_flash_map.h FL_STOCKTAG) */
@@ -153,29 +153,22 @@ static int st_in_usrflash(uint32_t off) { return off >= FL_SMP_LO && off < FL_SM
 #define BAND_H 40u
 #define NBANDS (240u / BAND_H)
 static uint16_t band_buf[2][240u * BAND_H] __attribute__((section(".pool")));
-static uint32_t band_hash[NBANDS];                     /* what the panel shows (0: unknown) */
+static uint32_t band_hash[NBANDS][BD_NX * BD_NY(BAND_H)];   /* what the panel shows, a tile each (0: unknown) */
 static int8_t band_next = -1;                          /* the band to draw next, -1 none */
 static uint8_t band_flip;
 
 static int lcd_idle(void) { return !lcd_busy || fm1_lcd_done(); }
 
-/* band b into the next buffer; sent when it differs from what the panel has (force: sent anyway) */
+/* band b into the next buffer; the box of it that differs from what the panel has sent (force: all of it) */
 static void band_draw(uint32_t b, int force)
 {
     uint16_t *p = band_buf[band_flip];
-    uint32_t i, h = 2166136261u;
+    bd_box_t x;
     lcd_sync();                                        /* (the buffer's last transfer, two bands ago) */
     loupe_screen_band(p, (int)(b * BAND_H), (int)BAND_H);
     mirror_band(p, (int)(b * BAND_H), (int)BAND_H);    /* (the Screen page's copy: nothing while it is off) */
-    for (i = 0; i < 240u * BAND_H; i++) {              /* the panel takes them high byte first */
-        uint16_t c = p[i];
-        p[i] = (uint16_t)(c >> 8 | c << 8);
-        h = (h ^ c) * 16777619u;
-    }
-    h |= 1u;
-    if (force || h != band_hash[b]) {
-        band_hash[b] = h;
-        lcd_blit(0, b * BAND_H, 240, BAND_H, p);
+    if (band_diff(p, (int)BAND_H, band_hash[b], force, &x)) {
+        lcd_blit(x.x, b * BAND_H + x.y, x.w, x.h, p);
         band_flip ^= 1u;
     }
 }
