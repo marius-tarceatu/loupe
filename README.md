@@ -402,24 +402,24 @@ DIGI HARP, SUB BASS, PULSE BASS.
   position while a note plays. The screen shows the bank and the wave where the position knob stands
 - each wave is kept for five octaves, with fewer harmonics higher up, so high notes do not alias; 8 voices a track
 
-## Piano (on test, 17 Dec)
+## Piano (on test, 17 Dec; rebuilt 22 Dec)
 
 A modelled piano, Loupe's own code, not samples (on the engine knob after the DX7 keys). Each note is its strings'
-partials, each a sine at its own frequency fading at its own rate, set going by a felt hammer:
+partials, each at its own pitch, level and fall. On 22 Dec the model's curves were drawn again through measurements of
+a grand (A0, C2, C3, C4 and C6, C4 at four velocities): `tools/gen_piano.py` makes the tables.
 
-- the strings are stiff, so each partial sits a little above k times the note, more so up high, and the tuning is
-  stretched as a tuner sets a piano (STRETCH: how much of both; `tools/gen_piano.py` works the tables out)
-- the hammer's felt hardens the faster it comes: a soft note is dark and quiet, a hard one bright (HARD the felt, VEL
-  how much velocity matters); it strikes about an eighth along the string, so the partials near 8, 16 ... are weak
-  (STRIKE moves it)
-- each note falls twice, quickly then the long aftersound (PROMPT how much is quick); the low partials' strings sit a
-  hair apart and beat (UNISON); higher partials fade sooner (BRIGHT: less so); DECAY the whole length
+- the strings: stiff, so the partials sit a little sharp (the bass was over three times too stiff: metallic), and
+  stretched as a tuner sets a piano (STRETCH: how much of both). Each note's partials have their own small differences,
+  and none starts in step with another (in step they were a plucked string's pulses)
+- the hammer: the harder it comes, the less its spectrum falls with frequency, so soft notes are dark and hard ones
+  bright (HARD the felt, VEL how much velocity matters, STRIKE where it hits)
+- the fall: quick at first, then the long aftersound (PROMPT how much slower, DECAY the whole, BRIGHT the upper
+  partials'); the lowest partials' second string beats with them (UNISON)
+- the wood: the blow rings the soundboard's and the case's low modes for a tenth of a second, with the action's short
+  noise (KNOCK)
+- a note's partials come from two places in the stereo field (SPREAD)
 - letting go brings the damper down (DAMP how fast; the bass slower); from F6 up there are none, as on a piano
-- the soundboard sends the deep bass's fundamental out weakly, as a real one does; KNOCK is the hammer's thump and the
-  action; LID softens the highs as it closes, TONE tilts the sound darker or brighter; SPREAD places low notes left
-- a track's notes share 160 partials (in the memory every track has, no more); a note starts only the partials it can
-  be heard with (fewer when soft), faded ones give their place back, and when it's busy the quietest fade out in ~10 ms
-  to make room: 16 notes at once. PARTIALS caps how many a note may take
+- up to 16 notes sharing 160 partials: when many sound, a new note leaves out the ones they would hide
 - presets: GRAND, MELLOW GRAND, BRIGHT GRAND, UPRIGHT, HONKY TONK. `tools/piano_demo.c` plays `tools/piano_score.py`'s
   score through the synth into a WAV (the sound check)
 

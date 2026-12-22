@@ -456,7 +456,7 @@ int synth_piano_partials(int p)
         if (pp->v[j].live)
             for (h = pp->v[j].head; h != PN_NONE && n <= PN_POOL; h = pp->q[h].next) {
                 n++;
-                fading += pp->q[h].rsv;
+                fading += ((pp->q[h].rsv & PN_FADE) != 0);
             }
     for (h = pp->free; h != PN_NONE && fr <= PN_POOL; h = pp->q[h].next)
         fr++;
