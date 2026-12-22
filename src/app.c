@@ -859,7 +859,8 @@ static void play_one(int note, int vel, int down)
 
 /* (21 Dec) chords: a key (a pad in PLAY, a note from MIDI in) plays a chord on the selected track. Its notes go on
  * as notes (recorded, arpeggiated, sent to an External synth), and letting the key go ends the notes it played, even
- * when the chord changed meanwhile. Notes two held chords share sound once, until both let go (ch_ref) */
+ * when the chord changed meanwhile. Notes two held chords share sound once, until both let go (ch_ref); a chord pad
+ * strikes them again (22 Dec, Marius: played legato from pad to pad, every chord attacks whole) */
 const char *const CHORD_NAME[CM_COUNT] = {"OFF", "LEARNED", "SCALE TRIADS", "SCALE SEVENTHS", "MAJOR", "MINOR",
                                           "SEVENTH", "MAJOR 7", "MINOR 7", "SUS 2", "SUS 4", "DIMINISHED",
                                           "AUGMENTED", "POWER (5)", "ADD 9", "MINOR 9"};
@@ -971,7 +972,10 @@ static chord_held_t *chord_on(int root, int pad, const uint8_t *nt, const uint8_
     h->pad = (uint8_t)pad;
     h->n = 0;
     for (i = 0; i < n; i++) {
-        if (ch_ref[nt[i]]++ == 0)
+        int on = ch_ref[nt[i]]++;
+        if (on && pad)
+            play_one(nt[i], 0, 0);
+        if (!on || pad)
             play_one(nt[i], vv[i], 1);
         h->note[h->n++] = nt[i];
     }
@@ -1663,6 +1667,15 @@ static int any_loop(void)
     return 0;
 }
 
+static int recording_take(void)                  /* a first take with something in it */
+{
+    int i;
+    for (i = 0; i < LP_NTRK; i++)
+        if (LP.t[i].state == TS_REC && LP.t[i].nev)
+            return 1;
+    return 0;
+}
+
 /* anything recorded, in any scene */
 static int any_music(void)
 {
@@ -2091,6 +2104,23 @@ static void toggle_page(int pg)
     APP.dirty = 1;
 }
 
+/* what the pads do (PAD BANK, SHIFT + < >), and its card */
+static void pads_mode(int m)
+{
+    if (APP.page == PG_ARP && APP.apage == 2) {   /* (22 Dec) a chord pad's page goes with the chord pads */
+        APP.ch_learn = 0;
+        pad_edit_close();
+    }
+    APP.padmode = (uint8_t)m;
+    APP.hold_trk = -1;
+    APP.hold_mask = APP.hold_used = 0;
+    APP.toast_until = 0;                         /* (22 Dec: large, in the middle, not the small line) */
+    APP.pop_frac = POP_PADS;
+    APP.pop_knob = -1;
+    APP.pop_until = APP.now + 1200u;
+    APP.dirty = 1;
+}
+
 void loupe_button(int id, int down)
 {
     int s = APP.shift, t = APP.sel;
@@ -2142,6 +2172,8 @@ void loupe_button(int id, int down)
             push(OP_STOP, s ? 1 : 0, 0, 0);
         if (s && LP.xport != XP_STOPPED)
             toast("STOP AT THE END OF THE BAR");
+        else if (LP.xport == XP_PLAYING && recording_take())
+            toast("STOPPED: THE TAKE IS KEPT");
         break;
     case BTN_REC:
         if (s) {
@@ -2286,6 +2318,10 @@ void loupe_button(int id, int down)
     case BTN_LEFT:
     case BTN_RIGHT: {
         int d = id == BTN_RIGHT ? 1 : -1;
+        if (s) {                                 /* (22 Dec, Marius) SHIFT + >: straight to the chord pads, < to LOOPS */
+            pads_mode(d > 0 ? PM_CHORDS : PM_LOOPS);
+            break;
+        }
         if (APP.page == PG_SOUND) {
             int n = synth_npages(t);
             APP.sound_page = (uint8_t)((APP.sound_page + n + d) % n);
@@ -2311,19 +2347,8 @@ void loupe_button(int id, int down)
             toggle_page(PG_SONG);
             break;
         }
-        if (APP.page == PG_ARP && APP.apage == 2) {   /* (22 Dec) a chord pad's page goes with the chord pads */
-            APP.ch_learn = 0;
-            pad_edit_close();
-        }
-        APP.padmode = (uint8_t)(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY
-                                : APP.padmode == PM_PLAY ? PM_CHORDS : PM_LOOPS);
-        APP.hold_trk = -1;
-        APP.hold_mask = APP.hold_used = 0;
-        APP.toast_until = 0;                     /* (22 Dec: large, in the middle, not the small line) */
-        APP.pop_frac = POP_PADS;
-        APP.pop_knob = -1;
-        APP.pop_until = APP.now + 1200u;
-        APP.dirty = 1;
+        pads_mode(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY
+                  : APP.padmode == PM_PLAY ? PM_CHORDS : PM_LOOPS);
         break;
     case BTN_FADERBANK:
         if (s) {                                 /* SHIFT + FADER BANK: the CPU page (again: back) */

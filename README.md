@@ -58,9 +58,12 @@ On the SMK-37 the clock follows USB only (its TRS jack is MIDI OUT), and the GLO
 
 Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a bridge ...) and plays one of them.
 
+- **PLAY while a first take records** stops and keeps it, closed on the bar as SEQ REC would (22 Dec; it was dropped).
+  Undo (SCALE) takes it back
 - **recording is seen on every page** (22 Dec): the bar at the top is red while a track records or overdubs and blinks
   red while one waits to start (in the RED theme: white with red words), with SEQ REC's light
-- **PAD BANK** goes LOOPS -> SCENES -> PLAY -> CHORDS (each pad a learned chord: see the chords). Its name shows large
+- **PAD BANK** goes LOOPS -> SCENES -> PLAY -> CHORDS (each pad a learned chord: see the chords); **SHIFT + >** goes
+  straight to CHORDS, **SHIFT + <** back to LOOPS (22 Dec). Its name shows large
   in the middle of the screen. In SCENES the bottom pads are the scenes (the song's white, the ones
   with loops lit, the one coming blinking with the beat), the top pads the tracks (a tap: select / record, as ever)
 - **a scene pad** moves every track to its loop in that scene at the end of the phrase (when the longest loop
@@ -147,7 +150,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
   OCT buttons move them), on the selected track, always equally hard (22 Dec: 70 % as it comes, knob 6 of a pad's page
   sets it for all of them; not the touch, nor how hard a pad is held, which the pads can't give evenly for a chord): chord 1 bottom left, 9 top left. The keys stay as they are, so the
-  pads can play the chords and the keys a melody on the same sound. **SHIFT + a pad** (SHIFT can be tapped first) opens
+  pads can play the chords and the keys a melody on the same sound. A note two pads' chords share is struck
+  again by the second, also when played legato (22 Dec). **SHIFT + a pad** (SHIFT can be tapped first) opens
   its page: play the chord on the keys and let go, or (22 Dec) pick one with the knobs without playing it: 1 the chord
   (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once. Knob 6: how
   hard all the chord pads play.

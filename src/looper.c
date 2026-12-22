@@ -944,8 +944,16 @@ void looper_stop(int at_bar_end)
     }
     for (i = 0; i < LP_NTRK; i++) {
         track_lp_t *t = &LP.t[i];
+        if (t->state == TS_REC && t->nev && LP.xport == XP_PLAYING) {
+            /* (22 Dec) a first take being recorded is kept: closed on the bar, as its button would (it was dropped) */
+            int32_t q = quantum(), prev = floordiv(LP.gtick, q) * q;
+            if (t->close_at == OPEN)
+                t->close_at = LP.gtick - prev <= LATE_GRACE && prev > t->rec_start ? prev : prev + q;
+            t->close_at = lp_clamp(t->close_at, t->rec_start + 1, t->rec_start + LP_MAXLEN);
+            finalize(i);
+        }
         if (t->state == TS_ARMED || t->state == TS_REC) {
-            reset_track(i);                          /* an unfinished first take is dropped */
+            reset_track(i);                          /* a first take with nothing in it, or not begun: dropped */
         } else {
             uint8_t ln[LANE_BYTES];
             close_held(i);

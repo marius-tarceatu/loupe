@@ -6169,6 +6169,72 @@ int main(int argc, char **argv)
             }
             looper_stop(0);
             run_ms(50);
+            {   /* (22 Dec) chords from the pads, recorded, and the take ended with PLAY: kept, closed on the bar ("nothing
+                 * gets recorded"); an empty take, or one not begun, is dropped as before */
+                int pm0 = APP.padmode, k0, bar0 = LP_BAR, x, live, mode0 = synth_param(T, VA_MODE);
+                chord_lrn_t l0 = APP.lchord[0], l1 = APP.lchord[1];
+                static const int8_t C1[3] = {0, 4, 7}, A1[3] = {0, 3, 8};
+                for (x = 0; x < 2; x++) {        /* C E G, then E G C': two of three the same */
+                    APP.lchord[x].n = 3;
+                    APP.lchord[x].base = (uint8_t)(x ? 64 : 60);
+                    APP.lchord[x].boct = APP.oct[T];
+                    for (k0 = 0; k0 < 3; k0++)
+                        APP.lchord[x].iv[k0] = (x ? A1 : C1)[k0];
+                }
+                looper_clear(T);
+                looper_set_quant(T, 0, QG_16, 100);
+                synth_set_param(T, VA_MODE, VM_POLY);   /* (the track's own sound is a bass, one voice) */
+                APP.padmode = PM_CHORDS;
+                APP.page = PG_MAIN;
+                btn(BTN_REC);
+                run_ms(5);
+                run_to_g(20);
+                loupe_pad(8, 90, 1);
+                run_to_g(480);
+                live = synth_voices(T);
+                loupe_pad(9, 90, 1);             /* legato: the second before the first lets go */
+                run_ms(40);
+                loupe_pad(8, 0, 0);
+                run_to_g(900);
+                loupe_pad(9, 0, 0);
+                run_to_g(bar0 + 700);
+                btn(BTN_PLAY);
+                run_ms(30);
+                for (x = k0 = 0; x < LP.t[T].nev; x++)
+                    k0 += LP.t[T].ev[x].kind == EV_NOTEON;
+                printf("   a take ended with PLAY: %d notes, %d ticks, state %d, \"%s\"\n", k0, LP.t[T].len, LP.t[T].state, APP.toast);
+                CHECK(LP.xport == XP_STOPPED && LP.t[T].state == TS_PLAY && k0 == 6 && LP.t[T].len == 2 * bar0
+                      && !strcmp(APP.toast, "STOPPED: THE TAKE IS KEPT"),
+                      "a take ended with PLAY is kept, two bars, both chords whole");
+                CHECK(live == 3 && !notes_cut(T, 0, &notes) && notes == 6,
+                      "... legato, the notes both chords have end and begin again");
+                btn(BTN_PLAY);
+                run_ms(200);
+                CHECK(LP.xport == XP_PLAYING && synth_voices(T) >= 3, "... and it plays");
+                btn(BTN_PLAY);
+                run_ms(30);
+                looper_clear(T);
+                btn(BTN_REC);
+                run_ms(5);
+                run_to_g(500);
+                btn(BTN_PLAY);
+                run_ms(30);
+                CHECK(LP.t[T].state == TS_EMPTY && LP.xport == XP_STOPPED, "a take with nothing in it: dropped");
+                /* SHIFT + >: straight to the chord pads, SHIFT + < back to LOOPS; the arrows alone still pick the track */
+                APP.padmode = PM_LOOPS;
+                shift_btn(BTN_RIGHT);
+                x = APP.padmode == PM_CHORDS && APP.sel == T && APP.pop_frac == POP_PADS;
+                shift_btn(BTN_LEFT);
+                x = x && APP.padmode == PM_LOOPS && APP.sel == T;
+                btn(BTN_RIGHT);
+                x = x && APP.padmode == PM_LOOPS && APP.sel == T + 1;
+                btn(BTN_LEFT);
+                CHECK(x && APP.sel == T, "SHIFT + >: the chord pads, SHIFT + <: the loops");
+                synth_set_param(T, VA_MODE, mode0);
+                APP.padmode = (uint8_t)pm0;
+                APP.lchord[0] = l0;
+                APP.lchord[1] = l1;
+            }
             looper_clear(T);
             synth_set_engine(T, eng0);
             LP.countin = (uint8_t)cin;
