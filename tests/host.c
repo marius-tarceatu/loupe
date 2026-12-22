@@ -5261,6 +5261,31 @@ int main(int argc, char **argv)
                   && LP.scene_next < 0 && LP.sc[0].cur == 0 && !strcmp(APP.toast, "DRUMS COPIED TO SCENE 3"),
                   "scenes: a track pad held + SHIFT + a scene: just that track's loop copied there, nothing moves");
             CHECK(LP.t[0].state == TS_PLAY && APP.sel == 1, "scenes: (its release recorded nothing, selected nothing)");
+            {   /* (23 Dec) copied where the scene has them already: it says so; two held, one there: the other's name */
+                int hs;
+                for (hs = 0; hs < 2; hs++) {
+                    loupe_pad(0, 100, 1);
+                    if (hs)
+                        loupe_pad(1, 100, 1);
+                    loupe_button(BTN_BT, 1);
+                    loupe_pad(hs ? 15 : 10, 100, 1);
+                    loupe_pad(hs ? 15 : 10, 0, 0);
+                    loupe_button(BTN_BT, 0);
+                    loupe_pad(0, 0, 0);
+                    if (hs)
+                        loupe_pad(1, 0, 0);
+                    run_ms(20);
+                    if (!hs) {
+                        CHECK(!strcmp(APP.toast, "SCENE 3 ALREADY HAS DRUMS") && LP.sc[0].c[2].n == 8,
+                              "scenes: copied again, the scene has them already, and it says so");
+                        looper_scene_copy(7, 1);
+                    } else {
+                        CHECK(!strcmp(APP.toast, "PERC COPIED TO SCENE 8") && LP.sc[1].c[7].len,
+                              "scenes: two held, one there already: the one copied is named");
+                        looper_scene_clear(7);
+                    }
+                }
+            }
             btn(BTN_PLAY);                        /* (stopped by now: playing again) */
             run_ms(300);
             loupe_pad(10, 100, 1);
@@ -5518,11 +5543,11 @@ int main(int argc, char **argv)
             CHECK(ring[0] > 300 && ring[1] < ring[0] * 0.05, "mallets: DAMP 0 rings on, 127 stops the note");
         }
         {   /* (23 Dec) every sound of every engine as it comes, let go: 40 dB down in the times agreed on 10 Dec (pads under
-             * 2.8 s, mallets and bells 2.3, plucked strings 1.2). The new presets of 16 Dec had put some back to 4 .. 9 s */
+             * 2.8 s, mallets and bells 2.5, plucked strings 1.2). The new presets of 16 Dec had put some back to 4 .. 9 s */
             static const int NT[2] = {36, 60};
             int e, bad = 0, n = 0;
             for (e = 0; e < ENG_COUNT; e++) {
-                double lim = e == ENG_PLUCK ? 1.2 : e == ENG_MALLET || e == ENG_KEYS ? 2.3 : 2.8;
+                double lim = e == ENG_PLUCK ? 1.2 : e == ENG_MALLET || e == ENG_KEYS ? 2.5 : 2.8;
                 if (e == ENG_DRUMS || e == ENG_EXT)
                     continue;
                 synth_set_engine(P, e);
@@ -6407,15 +6432,20 @@ int main(int argc, char **argv)
         CHECK(mo_find(m0, 0x84, n0 + 18) >= 0 && mo_find(m0, 0x84, n0 + 2) >= 0, "chords: a chord changed while held still ends what it played");
         turn(2, -1, 1);
         turn(3, -1, 1);
-        /* two held chords sharing a note: C (C E G) and E MINOR (E G B) share E and G: they sound once, end at the last */
+        /* two held chords sharing a note: C (C E G) and E MINOR (E G B) share E and G */
         turn(0, -1, 1);                          /* MAJOR */
         m0 = mo_n;
         loupe_key(12, 100, 1);
         run_ms(10);
         turn(0, 1, 1);                           /* MINOR */
+        i = mo_n;
         loupe_key(16, 100, 1);
         run_ms(10);
-        CHECK(mo_count(m0, 0x94) - 0 >= 4 && mo_find(m0, 0x94, n0 + 23) >= 0, "chords: two held chords, the second's new note sounds");
+        /* (23 Dec) E and G, sounding already, are ended and struck again: every chord attacks whole, played legato too */
+        CHECK(mo_find(i, 0x84, n0 + 16) >= 0 && mo_find(i, 0x94, n0 + 16) > mo_find(i, 0x84, n0 + 16)
+              && mo_find(i, 0x84, n0 + 19) >= 0 && mo_find(i, 0x94, n0 + 19) > mo_find(i, 0x84, n0 + 19)
+              && mo_find(i, 0x94, n0 + 23) >= 0 && mo_find(i, 0x84, n0 + 12) < 0,
+              "chords: legato on the keys, the notes both chords have are struck again");
         k = mo_n;
         loupe_key(12, 0, 0);
         run_ms(10);

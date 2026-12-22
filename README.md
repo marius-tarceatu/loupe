@@ -73,7 +73,8 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
   record its part for the chorus while the verse plays (its pad records, as ever), then hold + tap scene 1 to put it
   back until the chorus comes
 - **track pads held + SHIFT + a scene pad**: just those tracks' loops are copied into that scene (each where it has
-  none there); nothing moves, so a scene can start with only the drums (two or more held: they move or copy together)
+  none there); nothing moves, so a scene can start with only the drums (two or more held: they move or copy together).
+  Where the scene has them already, it says so and nothing is copied
 - **SHIFT + an empty scene pad**: the scene starts as a copy of everything playing, and comes at the phrase end;
   **SHIFT + a scene pad held 1 s**: cleared (the scene playing: the song goes back to the scene before it, at once, in
   time). A scene pad launches the moment it's pressed, and holding it alone does nothing more (a resting finger once
@@ -150,8 +151,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
   OCT buttons move them), on the selected track, always equally hard (22 Dec: 70 % as it comes, knob 6 of a pad's page
   sets it for all of them; not the touch, nor how hard a pad is held, which the pads can't give evenly for a chord): chord 1 bottom left, 9 top left. The keys stay as they are, so the
-  pads can play the chords and the keys a melody on the same sound. A note two pads' chords share is struck
-  again by the second, also when played legato (22 Dec). **SHIFT + a pad** (SHIFT can be tapped first) opens
+  pads can play the chords and the keys a melody on the same sound. A note two chords share is struck
+  again by the second, also when played legato (from the keys too, 23 Dec). **SHIFT + a pad** (SHIFT can be tapped first) opens
   its page: play the chord on the keys and let go, or (22 Dec) pick one with the knobs without playing it: 1 the chord
   (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once. Knob 6: how
   hard all the chord pads play.

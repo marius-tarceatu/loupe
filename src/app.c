@@ -859,8 +859,8 @@ static void play_one(int note, int vel, int down)
 
 /* (21 Dec) chords: a key (a pad in PLAY, a note from MIDI in) plays a chord on the selected track. Its notes go on
  * as notes (recorded, arpeggiated, sent to an External synth), and letting the key go ends the notes it played, even
- * when the chord changed meanwhile. Notes two held chords share sound once, until both let go (ch_ref); a chord pad
- * strikes them again (22 Dec, Marius: played legato from pad to pad, every chord attacks whole) */
+ * when the chord changed meanwhile. A note two held chords share is struck again by the second (22 Dec the pads, 23 Dec
+ * the keys too, Marius: played legato, every chord attacks whole) and ends when both let go (ch_ref) */
 const char *const CHORD_NAME[CM_COUNT] = {"OFF", "LEARNED", "SCALE TRIADS", "SCALE SEVENTHS", "MAJOR", "MINOR",
                                           "SEVENTH", "MAJOR 7", "MINOR 7", "SUS 2", "SUS 4", "DIMINISHED",
                                           "AUGMENTED", "POWER (5)", "ADD 9", "MINOR 9"};
@@ -972,11 +972,9 @@ static chord_held_t *chord_on(int root, int pad, const uint8_t *nt, const uint8_
     h->pad = (uint8_t)pad;
     h->n = 0;
     for (i = 0; i < n; i++) {
-        int on = ch_ref[nt[i]]++;
-        if (on && pad)
+        if (ch_ref[nt[i]]++)
             play_one(nt[i], 0, 0);
-        if (!on || pad)
-            play_one(nt[i], vv[i], 1);
+        play_one(nt[i], vv[i], 1);
         h->note[h->n++] = nt[i];
     }
     return h;
@@ -1405,10 +1403,11 @@ static void held_names(char *m, int size, uint8_t mask)
 }
 
 /* a scene pad with track pads held: those tracks alone to that scene (next bar); SHIFT: their loops copied there
- * (each where it has none; nothing moves, so a scene can start with just the drums) */
+ * (each where it has none; nothing moves, so a scene can start with just the drums). (23 Dec) The message names the
+ * tracks copied, or says that the scene has them already */
 static void scene_held(int s)
 {
-    uint8_t m = APP.hold_mask;
+    uint8_t m = APP.hold_mask, has = 0;
     int t, n = 0;
     char b[40];
     APP.hold_used |= m;
@@ -1417,7 +1416,20 @@ static void scene_held(int s)
         APP.shift_used = 1;
         if (!APP.shift_held)
             APP.shift = 0;
+        for (t = 0; t < LP_NTRK; t++)
+            if ((m >> t & 1) && looper_track_scene_used(t, s)) {
+                has |= (uint8_t)(1u << t);
+                n++;
+            }
         push(OP_SCENE_COPY, s, m, 0);
+        if (has == m) {
+            char h[40];
+            scopy(h, " ALREADY HAS ", (int)sizeof h);
+            cat(h, n > 2 ? "THEM ALL" : b, (int)sizeof h);
+            scene_msg("SCENE ", s + 1, h);
+            return;
+        }
+        held_names(b, (int)sizeof b, (uint8_t)(m & ~has));
         cat(b, " COPIED TO SCENE ", (int)sizeof b);
         scene_msg(b, s + 1, "");
         return;
