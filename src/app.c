@@ -248,8 +248,10 @@ static void run(const cmd_t *c)
     case OP_SCENE_CLEAR: looper_scene_clear(c->a); break;
     case OP_SCENE_COPY: looper_scene_copy(c->a, c->b); break; /* a: the scene, b: the tracks (bits) */
     case OP_METER:                               /* (21 Dec) the time signature: a the beats + (the beat: 0 4, 1 8, 2 16)
-                                                  * x 32; b, c the grouping's low and high bytes */
-        looper_set_meter(c->a & 31, 4 << (c->a >> 5), c->b | c->c << 8);
+                                                  * x 32 (+ 128: the loops cleared); b, c the grouping's low and high bytes */
+        if (c->a & 128)                          /* (22 Dec) for a new song: the loops were in another one */
+            looper_new();
+        looper_set_meter(c->a & 31, 4 << (c->a >> 5 & 3), c->b | c->c << 8);
         break;
     case OP_SONG:                                /* (17 Dec) a: 0 on / off (b), 1 the end (b: 1 stop), 2 + n step n's scene
                                                   * (b) and bars (c) */
@@ -674,6 +676,7 @@ static void set_quant(int t, int on, int grid, int str)
 }
 
 static void session_pad(int s);
+static void ask_answer(int yes);
 static void settings_changed(void);
 static void copy_pad(int d);
 
@@ -693,7 +696,6 @@ void loupe_init(void)
     APP.ch_vel = CH_VEL_DEF;
     APP.scale = SC_OFF;
     APP.pop_frac = -1;
-    APP.copy_pending = -1;
     {                                            /* the device's settings (theme, clock, master volume) */
         settings_t st;
         if (settings_load(&st)) {
@@ -724,7 +726,7 @@ void loupe_init(void)
     }
     APP.dirty = 1;
     APP.sel = 0;
-    APP.sess_pending = APP.load_slot = APP.cur_slot = APP.load_setup = -1;
+    APP.load_slot = APP.cur_slot = APP.load_setup = -1;
     APP.hold_trk = -1;
     susp_req = susp_ack = 0;
     APP.start_told = 1;
@@ -1526,6 +1528,12 @@ void loupe_pad(int i, int vel, int down)
                 return;
             }
     }
+    if (APP.ask && APP.ask != ASK_METER) {       /* (22 Dec) a question: the bottom row answers (the pads play on under
+                                                  * the time signature's: a beat played isn't a yes) */
+        if (down && i >= 8)
+            ask_answer(i >= 12);
+        return;
+    }
     if (APP.page == PG_SONG && i >= 8) {         /* (17 Dec) the SONG page: a bottom pad writes its scene as the step
                                                   * in hand (its bars as the step before's), and the next step comes */
         if (down) {
@@ -1655,6 +1663,29 @@ static int any_loop(void)
     return 0;
 }
 
+/* anything recorded, in any scene */
+static int any_music(void)
+{
+    int i, k;
+    if (any_loop())
+        return 1;
+    for (i = 0; i < LP_NTRK; i++)
+        for (k = 0; k < LP_SCENES; k++)
+            if (LP.sc[i].c[k].len)
+                return 1;
+    return 0;
+}
+
+/* (22 Dec) a question on the screen, answered with < (no) or > (yes): see ask_answer */
+static void ask_open(int kind, int arg)
+{
+    APP.ask = (uint8_t)kind;
+    APP.ask_arg = (uint8_t)arg;
+    APP.toast_until = 0;
+    APP.last_knob = 0;
+    APP.dirty = 1;
+}
+
 static void sessions_refresh(void)
 {
     int s;
@@ -1673,51 +1704,77 @@ static void slot_toast(const char *a, int s, const char *b)
     toast(t);
 }
 
-/* (16 Dec) SETUPS: a top pad loads the setup in its row (of this page of eight), as LOAD loads a slot */
-static void setup_pad(int s, int again)
+/* a slot, or a setup or the last jam: loupe_control loads it once the audio is held */
+static void load_go(int slot, int setup)
 {
-    int n = APP.setup_page * 8 + s;
-    char t[40];
-    if (n >= NSETUPS) {
-        toast("NO SETUP THERE");
-    } else if (recording()) {
-        toast("STOP RECORDING FIRST");
-    } else if (any_loop() && !again) {
-        APP.sess_pending = (int8_t)s;
-        scopy(t, "PRESS AGAIN: LOAD ", sizeof t);
-        cat(t, SETUPS[n].name, sizeof t);
-        toast(t);
-    } else if (APP.load_slot < 0 && APP.load_setup < 0) {
-        APP.load_setup = (int8_t)n;              /* loupe_control loads it once the audio is held */
-        susp_req = 1;
-        toast("LOADING...");
-    }
+    if (APP.load_slot >= 0 || APP.load_setup >= 0)
+        return;
+    APP.load_slot = (int8_t)slot;
+    APP.load_setup = (int8_t)setup;
+    susp_req = 1;
+    toast("LOADING...");
 }
 
-/* a top pad on the sessions page: save to, load or delete its slot; overwriting, loading over loops and deleting
- * want a second press within 3 s */
+/* the name a song is saved under, to change on the knobs: its own, else the slot's when it came from there, else
+ * SONG and the slot's number */
+static void sa_name_from(const char *src);
+static void song_name_for(int s)
+{
+    char b[UP_NAME + 1] = "SONG ";
+    b[5] = (char)('1' + s);
+    b[6] = 0;
+    sa_name_from(APP.song[0] ? APP.song : b);
+}
+
+static void save_song(int s)
+{
+    int k, n = 0;
+    char was[UP_NAME + 1];
+    lp_memcpy(was, APP.song, sizeof was);
+    for (k = 0; k < UP_NAME; k++) {
+        APP.song[k] = APP.sa_name[k];
+        if (APP.song[k] != ' ')
+            n = k + 1;
+    }
+    for (k = n; k <= UP_NAME; k++)
+        APP.song[k] = 0;
+    if (session_save(s)) {
+        APP.cur_slot = (int8_t)s;
+        slot_toast("SAVED TO SLOT ", s, "");
+    } else {
+        lp_memcpy(APP.song, was, sizeof was);
+        toast("COULD NOT SAVE");
+    }
+    session_info(s, &APP.slots[s]);
+}
+
+/* a top pad on the sessions page: save to, load or delete its slot, or load a setup. Saving has the name to give;
+ * (22 Dec) what would be lost is asked first, on the whole screen (a second press before) */
 static void session_pad(int s)
 {
     slot_info_t *si = &APP.slots[s];
-    int again = APP.sess_pending == s && (int32_t)(APP.now - APP.sess_until) < 0;
-    APP.sess_pending = -1;
-    switch (APP.sess_mode) {
-    case SM_SETUPS:
-        setup_pad(s, again);
+    int n = APP.setup_page * 8 + s, m = APP.sess_mode;
+    APP.dirty = 1;
+    if (m != SM_DELETE && m != SM_START && recording()) {
+        toast("STOP RECORDING FIRST");
+        return;
+    }
+    switch (m) {
+    case SM_SETUPS:                              /* (16 Dec) the setup in the pad's row (of this page of eight) */
+        if (n >= NSETUPS)
+            toast("NO SETUP THERE");
+        else if (any_music())
+            ask_open(ASK_SETUP, n);
+        else
+            load_go(-1, n);
         break;
     case SM_LAST:                                /* (17 Dec) the last jam: pad 1 brings it back */
-        if (s != 0 || !APP.auto_info.used) {
+        if (s != 0 || !APP.auto_info.used)
             toast(APP.auto_info.used ? "PAD 1 BRINGS IT BACK" : "NO JAM KEPT YET");
-        } else if (recording()) {
-            toast("STOP RECORDING FIRST");
-        } else if (any_loop() && !again) {
-            APP.sess_pending = 0;
-            toast("PRESS AGAIN: BRING BACK THE LAST JAM");
-        } else if (APP.load_slot < 0 && APP.load_setup < 0) {
-            APP.load_slot = LP_AUTO_SLOT;        /* loupe_control loads it once the audio is held */
-            susp_req = 1;
-            toast("LOADING...");
-        }
+        else if (any_music())
+            ask_open(ASK_LAST, 0);
+        else
+            load_go(LP_AUTO_SLOT, -1);
         break;
     case SM_START:                               /* (22 Dec) START-UP: the slot Loupe starts with; again: none (knob 2:
                                                   * where it left off) */
@@ -1733,81 +1790,33 @@ static void session_pad(int s)
         settings_changed();
         break;
     case SM_SAVE:
-        if (recording()) {
-            toast("STOP RECORDING FIRST");
-        } else if (si->used && !again) {
-            APP.sess_pending = (int8_t)s;
-            slot_toast("PRESS AGAIN: OVERWRITE ", s, "");
-        } else if (session_save(s)) {
-            APP.cur_slot = (int8_t)s;
-            slot_toast("SAVED TO SLOT ", s, "");
-        } else {
-            toast("COULD NOT SAVE");
-        }
+        song_name_for(s);
+        ask_open(ASK_SAVE, s);
         break;
     case SM_LOAD:
-        if (!si->used) {
+        if (!si->used)
             slot_toast("SLOT ", s, " IS EMPTY");
-        } else if (any_loop() && !again) {
-            APP.sess_pending = (int8_t)s;
-            slot_toast("PRESS AGAIN: LOAD ", s, "");
-        } else {
-            APP.load_slot = (int8_t)s;           /* loupe_control loads it once the audio is held */
-            susp_req = 1;
-            toast("LOADING...");
-        }
+        else if (any_music())
+            ask_open(ASK_LOAD, s);
+        else
+            load_go(s, -1);
         break;
     default:
-        if (!si->used) {
+        if (!si->used)
             slot_toast("SLOT ", s, " IS EMPTY");
-        } else if (!again) {
-            APP.sess_pending = (int8_t)s;
-            slot_toast("PRESS AGAIN: DELETE ", s, "");
-        } else {
-            session_erase(s);
-            slot_toast("SLOT ", s, " DELETED");
-            if (APP.start_slot == s) {           /* (22 Dec) it was the start-up: none now */
-                APP.start_slot = -1;
-                settings_changed();
-            }
-        }
+        else
+            ask_open(ASK_DELETE, s);
         break;
     }
-    if (APP.sess_pending >= 0)
-        APP.sess_until = APP.now + 3000u;
     session_info(s, si);
-    APP.dirty = 1;
 }
 
 /* ------------------------------------------------------- copy, transpose --- */
-static void copy_pad(int d)
+static void copy_go(int d)
 {
     char b[40], n[4];
-    int again = APP.copy_pending == d;
-    APP.copy_pending = -1;
-    if (d == APP.sel) {
-        APP.copy_on = 0;
-        toast("COPY CANCELLED");
-        return;
-    }
-    if (recording()) {
-        APP.copy_on = 0;
-        toast("STOP RECORDING FIRST");
-        return;
-    }
     fmt_int(n, d + 1);
-    if (looper_has_loop(&LP.t[d]) && !again) {
-        APP.copy_pending = (int8_t)d;
-        APP.copy_until = APP.now + 4000u;
-        scopy(b, "PRESS AGAIN: REPLACE ", sizeof b);
-        cat(b, n, sizeof b);
-        cat(b, " ", sizeof b);
-        cat(b, TRACK_NAME[d], sizeof b);
-        toast(b);
-        return;
-    }
     push(OP_COPY, APP.sel, d, 0);
-    APP.copy_on = 0;
     scopy(b, "COPIED TO ", sizeof b);
     cat(b, n, sizeof b);
     cat(b, " ", sizeof b);
@@ -1816,6 +1825,19 @@ static void copy_pad(int d)
     APP.sel = (uint8_t)d;                        /* the copy, ready to change */
     if (APP.sound_page >= synth_npages(d))
         APP.sound_page = 0;
+}
+
+static void copy_pad(int d)
+{
+    APP.copy_on = 0;
+    if (d == APP.sel)
+        toast("COPY CANCELLED");
+    else if (recording())
+        toast("STOP RECORDING FIRST");
+    else if (looper_has_loop(&LP.t[d]))
+        ask_open(ASK_COPY, d);
+    else
+        copy_go(d);
 }
 
 static void copy_start(void)
@@ -1830,7 +1852,6 @@ static void copy_start(void)
         return;
     }
     APP.copy_on = 1;
-    APP.copy_pending = -1;
     APP.copy_until = APP.now + 6000u;
     APP.page = PG_MAIN;                          /* the tracks in view; the footer asks where to */
     APP.toast_until = 0;
@@ -1868,18 +1889,18 @@ static void transpose(int t, int d, int reset)
 static void settings_changed(void) { APP.settings_at = APP.now | 1u; }
 
 /* ------------------------------------------------------------ the PATCH page --- */
-/* its list for the track's engine (5 Dec): INIT first, the factory presets, then the user bank's of that engine (VA,
- * DX7 keys); a kit or a MIDI channel: its presets in order. An entry >= 0 is a preset, -1 - s the user slot s */
+/* its list for the track's engine (5 Dec): INIT first, the factory presets, then the user bank's of that engine; a kit
+ * or a MIDI channel: its presets in order. An entry >= 0 is a preset, -1 - s the user slot s */
 #define PATCH_MAXLIST 64
 static int patch_list(int t, int16_t *L)
 {
-    int e = synth_engine(t), n = synth_npresets(e), ini = synth_init_preset(e), m = 0, i;
+    int e = synth_engine(t), n = synth_npresets(e), ini = synth_init_preset(e), m = 0, i, own = synth_nparams(e) > 0;
     if (ini >= 0)
         L[m++] = (int16_t)ini;
     for (i = 0; i < n && m < PATCH_MAXLIST; i++)
         if (i != ini)
             L[m++] = (int16_t)i;
-    if (ini >= 0)
+    if (own)                                     /* (22 Dec: every engine's; a kit and a MIDI channel have none) */
         for (i = 0; i < UP_N && m < PATCH_MAXLIST; i++)
             if (UPATCH[i].used && UPATCH[i].eng == e)
                 L[m++] = (int16_t)(-1 - i);
@@ -1934,7 +1955,7 @@ static void saveas_open(int t)
 {
     int e = synth_engine(t), u = synth_user(t), s;
     if (!synth_nparams(e)) {
-        toast("SAVE: VA AND DX7 SOUNDS");
+        toast(e == ENG_EXT ? "NOTHING TO SAVE ON A MIDI TRACK" : "A KIT IS KEPT WITH THE SONG");
         return;
     }
     if (u && UPATCH[u - 1].used && UPATCH[u - 1].eng == e) {
@@ -1959,6 +1980,7 @@ static void saveas_open(int t)
     if (APP.page != PG_SAVEAS)
         APP.sa_back = APP.page;
     APP.page = PG_SAVEAS;
+    APP.sa_at = 0;
     APP.last_knob = 0;
     APP.dirty = 1;
 }
@@ -1973,7 +1995,7 @@ static void saveas_letter(int k, int d)
     APP.sa_name[k] = SA_CHARS[((i + d) % n + n) % n];
 }
 
-static void saveas_commit(int t)
+static void saveas_go(int t)
 {
     upatch_t *u = &UPATCH[APP.sa_slot % UP_N];
     int e = synth_engine(t), k, n = synth_nparams(e);
@@ -2000,6 +2022,58 @@ static void saveas_commit(int t)
     }
     APP.page = PG_PATCH;
     APP.dirty = 1;
+}
+
+static void saveas_commit(int t)                 /* (22 Dec: over another sound, asked first) */
+{
+    if (UPATCH[APP.sa_slot % UP_N].used)
+        ask_open(ASK_PATCH, APP.sa_slot % UP_N);
+    else
+        saveas_go(t);
+}
+
+/* (22 Dec) the answer to the question on the screen */
+static void ask_answer(int yes)
+{
+    int kind = APP.ask, a = APP.ask_arg;
+    APP.ask = ASK_NONE;
+    APP.dirty = 1;
+    if (!yes) {
+        toast(kind == ASK_SAVE ? "NOT SAVED" : kind == ASK_DELETE ? "KEPT" : kind == ASK_METER ? "THE LOOPS STAY" : "CANCELLED");
+        return;
+    }
+    if (kind != ASK_DELETE && kind != ASK_PATCH && recording()) {
+        toast("STOP RECORDING FIRST");
+        return;
+    }
+    switch (kind) {
+    case ASK_SAVE: save_song(a); break;
+    case ASK_LOAD: load_go(a, -1); break;
+    case ASK_SETUP: load_go(-1, a); break;
+    case ASK_LAST: load_go(LP_AUTO_SLOT, -1); break;
+    case ASK_DELETE:
+        session_erase(a);
+        slot_toast("SLOT ", a, " DELETED");
+        if (APP.start_slot == a) {               /* (22 Dec) it was the start-up: none now */
+            APP.start_slot = -1;
+            settings_changed();
+        }
+        if (APP.cur_slot == a)
+            APP.cur_slot = -1;
+        session_info(a, &APP.slots[a]);
+        break;
+    case ASK_PATCH: saveas_go(APP.sel); break;
+    case ASK_COPY: copy_go(a); break;
+    case ASK_METER:
+        push(OP_METER, 128 | APP.mt_num | (APP.mt_den == 16 ? 2 : APP.mt_den == 8 ? 1 : 0) << 5, APP.mt_groups & 255,
+             APP.mt_groups >> 8);
+        APP.song[0] = 0;                         /* (another song from here) */
+        APP.cur_slot = -1;
+        jam_touch = 1;
+        toast("NEW SONG: THE SOUNDS STAY");
+        break;
+    default: break;
+    }
 }
 
 static void toggle_page(int pg)
@@ -2038,6 +2112,16 @@ void loupe_button(int id, int down)
         APP.shift_used = 1;
         if (!APP.shift_held)
             APP.shift = 0;
+    }
+    if (APP.ask) {                               /* (22 Dec) a question: < no, > yes; another page's button: no (the
+                                                  * transport, undo, the octave... work as ever) */
+        if (id == BTN_LEFT || id == BTN_RIGHT) {
+            ask_answer(id == BTN_RIGHT);
+            return;
+        }
+        if (id == BTN_GLOBE || id == BTN_PATCH || id == BTN_PARA || id == BTN_FX || id == BTN_SEQ || id == BTN_ARP
+            || id == BTN_PADBANK || id == BTN_FADERBANK)
+            APP.ask = ASK_NONE;
     }
     switch (id) {
     case BTN_PLAY:
@@ -2128,7 +2212,6 @@ void loupe_button(int id, int down)
     case BTN_GLOBE:
         if (s) {
             toggle_page(PG_SESSION);
-            APP.sess_pending = -1;
             if (APP.page == PG_SESSION)
                 sessions_refresh();
         } else if (APP.page == PG_GLOBAL && APP.gpage < 2) {   /* (17 Dec) GLOBE again: its second page; (21 Dec)
@@ -2207,7 +2290,6 @@ void loupe_button(int id, int down)
             int np = (NSETUPS + 7) / 8;
             if (APP.sess_mode == SM_SETUPS && np > 1) {
                 APP.setup_page = (uint8_t)((APP.setup_page + np + d) % np);
-                APP.sess_pending = -1;
             }
         } else {
             select_track((APP.sel + LP_NTRK + d) % LP_NTRK);
@@ -2372,6 +2454,12 @@ static void knob_turn(int k, int delta, int pick)
         return;
     }
     APP.last_knob = (uint8_t)k;
+    if (APP.ask && APP.ask != ASK_METER) {       /* (22 Dec) a question: the knobs are the song's name, or nothing */
+        if (APP.ask == ASK_SAVE && pick)
+            saveas_letter(k, pick);
+        APP.dirty = 1;
+        return;
+    }
     switch (APP.page) {
     case PG_MAIN:
     case PG_SOUND:
@@ -2489,7 +2577,6 @@ static void knob_turn(int k, int delta, int pick)
     case PG_SESSION:
         if (k == 0 && pick) {
             APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_START);
-            APP.sess_pending = -1;
         } else if (k == 1 && pick && APP.sess_mode == SM_START) {   /* (22 Dec) START-UP, knob 2: where I left off */
             int was = APP.start_slot == START_JAM;
             if (pick > 0 && !was) {
@@ -2536,9 +2623,15 @@ static void knob_turn(int k, int delta, int pick)
     }
     case PG_GLOBAL:
         if (APP.gpage == 2) {                    /* (21 Dec) page 3: the time signature: beats, the beat, grouping */
-            int num = looper_meter_num(), den = looper_meter_den(), g = looper_meter_groups(), d1 = pick > 0 ? 1 : -1;
+            int wait = APP.ask == ASK_METER, d1 = pick > 0 ? 1 : -1;
+            int num = wait ? APP.mt_num : looper_meter_num(), den = wait ? APP.mt_den : looper_meter_den();
+            int g = wait ? APP.mt_groups : looper_meter_groups();
             if (!pick)
                 break;
+            if (recording()) {
+                toast("STOP RECORDING FIRST");
+                break;
+            }
             if (k == 0) {
                 num = lp_clamp(num + d1, 1, LP_MAXNUM);
                 g = 0;                           /* (the usual grouping for it) */
@@ -2558,15 +2651,20 @@ static void knob_turn(int k, int delta, int pick)
             }
             if (g == 0)
                 g = looper_default_groups(num, den);
-            if (num != looper_meter_num() || den != looper_meter_den() || g != looper_meter_groups()) {
-                int i, any = 0;
-                push(OP_METER, num | (den == 16 ? 2 : den == 8 ? 1 : 0) << 5, g & 255, g >> 8);
-                for (i = 0; i < LP_NTRK; i++)
-                    any |= looper_has_loop(&LP.t[i]);
-                if (any && k != 2)
-                    toast("THE LOOPS KEEP THEIR LENGTH");
-                jam_touch = 1;
+            APP.ask = ASK_NONE;
+            if (num == looper_meter_num() && den == looper_meter_den() && g == looper_meter_groups())
+                break;                           /* (back where it was) */
+            if (any_music() && num * (16 / den) != looper_meter_num() * (16 / looper_meter_den())) {
+                /* (22 Dec) bars of another length: the loops recorded don't fit them. Shown as it is turned; > starts
+                 * a new song in it, < keeps the loops and their time signature */
+                APP.mt_num = (uint8_t)num;
+                APP.mt_den = (uint8_t)den;
+                APP.mt_groups = (uint16_t)g;
+                APP.ask = ASK_METER;
+                break;
             }
+            push(OP_METER, num | (den == 16 ? 2 : den == 8 ? 1 : 0) << 5, g & 255, g >> 8);
+            jam_touch = 1;
             break;
         }
         if (APP.gpage) {                         /* (17 Dec) page 2: velocity, the pedal, the scale */
@@ -2652,10 +2750,13 @@ static void knob_turn(int k, int delta, int pick)
                 cat(b, full[e], sizeof b);
                 toast(b);
             }
+        } else if (k == 2 && pick > 0) {         /* (22 Dec) knob 3 right: SAVE AS (as SHIFT + PATCH) */
+            saveas_open(t);
+            APP.sa_at = APP.now;
         }
         break;
     case PG_SAVEAS:                              /* a letter a knob */
-        if (pick)
+        if (pick && (k != 2 || !APP.sa_at || APP.now - APP.sa_at > 700u))   /* (not the turn of knob 3 that opened it) */
             saveas_letter(k, pick);              /* (a choice: no speed-up, letters are few) */
         break;
     default:
@@ -2870,6 +2971,8 @@ void loupe_control(uint32_t now)
         APP.shift = 0;                           /* a tapped SHIFT ran out */
         APP.dirty = 1;
     }
+    if ((APP.load_slot >= 0 || APP.load_setup >= 0) && susp_ack)
+        APP.ask = ASK_NONE;                      /* (asked for from the computer meanwhile) */
     if (APP.load_slot >= 0 && susp_ack) {        /* the audio is held: load */
         int s = APP.load_slot, ok;
         q_tail = q_head;                         /* what was queued was for the old session */
@@ -2915,6 +3018,9 @@ void loupe_control(uint32_t now)
             for (i = 0; i < LP_NTRK; i++)        /* (a setup made on a keyboard: its user patches are that keyboard's) */
                 synth_set_user(i, 0);
             APP.cur_slot = -1;                   /* (saved nowhere yet: SAVE asks for a slot) */
+            for (i = 0; i < UP_NAME && su->name[i]; i++)   /* (its name, as far as it fits) */
+                APP.song[i] = su->name[i];
+            APP.song[i] = 0;
             APP.page = PG_MAIN;
             if (APP.start_slot == START_JAM) {   /* (22 Dec: where it left off, kept at the next rest) */
                 jam_touch = 1;
@@ -2929,13 +3035,10 @@ void loupe_control(uint32_t now)
         }
         APP.dirty = 1;
     }
-    if (APP.sess_pending >= 0 && (int32_t)(now - APP.sess_until) >= 0) {
-        APP.sess_pending = -1;
-        APP.dirty = 1;
-    }
+    if (APP.ask == ASK_METER && (APP.page != PG_GLOBAL || APP.gpage != 2))   /* (its page left) */
+        APP.ask = ASK_NONE;
     if (APP.copy_on && (int32_t)(now - APP.copy_until) >= 0) {
         APP.copy_on = 0;
-        APP.copy_pending = -1;
         APP.dirty = 1;
     }
     if (APP.settings_at && now - APP.settings_at > 1500u && !recording() && LP.xport == XP_STOPPED) {
@@ -3060,11 +3163,11 @@ uint32_t loupe_pad_rgb(int i)
     const track_lp_t *t;
     if (i < 0 || i >= LP_NPADS)
         return 0;
-    if (APP.page == PG_SESSION) {                /* the slots: full ones lit, the one waiting for its press white */
+    if (APP.ask && APP.ask != ASK_METER)         /* (22 Dec) a question: the left four of the bottom row no, the right yes */
+        return i < 8 ? 0 : i < 12 ? 0xE01818 : 0x18C040;
+    if (APP.page == PG_SESSION) {                /* the slots: full ones lit */
         if (i >= 8)
             return 0;
-        if (APP.sess_pending == i)
-            return blink(150) ? 0xFFFFFF : 0x404040;
         if (APP.sess_mode == SM_LAST)            /* (17 Dec) the last jam: pad 1 */
             return i == 0 && APP.auto_info.used ? 0x30E070 : 0;
         if (APP.sess_mode == SM_START)           /* (22 Dec) the start-up: it bright, the other full ones dim */
@@ -3081,8 +3184,6 @@ uint32_t loupe_pad_rgb(int i)
             return 0;
         if (i == APP.sel)
             return 0xFFFFFF;
-        if (APP.copy_pending == i)
-            return blink(150) ? 0xFF8A1E : 0x301808;
         return blink(500) ? TRACK_RGB[i] : scale_rgb(TRACK_RGB[i], 40);
     }
     if (APP.page == PG_SONG && i >= 8) {         /* (17 Dec) the SONG page: the step playing's scene white, the
@@ -3174,6 +3275,8 @@ int loupe_led(int b)
     case BTN_FADERBANK: return APP.fbank;
     case BTN_OCTDN: return oct_led(0);
     case BTN_OCTUP: return oct_led(1);
+    case BTN_LEFT:
+    case BTN_RIGHT: return APP.ask != ASK_NONE;
     default: return 0;
     }
 }

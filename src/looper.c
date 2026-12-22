@@ -2099,3 +2099,20 @@ void looper_load_clip_event(int i, int s, int k, int tick, int kind, int d1, int
     e->dead = 0;
     e->cyc = 0;
 }
+
+/* (22 Dec) a new song in place: stopped, every loop in every scene gone, scene 1, no song steps. The sounds, levels,
+ * tempo and the time signature stay */
+void looper_new(void)
+{
+    int i;
+    looper_stop(0);
+    for (i = 0; i < LP_NTRK; i++)
+        looper_clear(i);
+    looper_load_scenes(0);
+    for (i = 0; i < LP_SONG_STEPS; i++) {
+        LP.song.sc[i] = LP_SONG_NONE;
+        LP.song.bars[i] = 4;
+    }
+    LP.song.on = LP.song.end_stop = 0;
+    LP.song.step = -1;
+}

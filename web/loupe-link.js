@@ -88,7 +88,10 @@ export class LoupeLink {
     let o = 8;
     for (let i = 0; i < n; i++, o += 4) slots.push({ used: !!r[o], loops: r[o + 1], bpm: get7(r, o + 2, 2) / 10 });
     const bankPatches = r[o], curSlot = r[o + 1] - 1;
-    const name = String.fromCharCode(...r.slice(o + 2));
+    let z = r.indexOf(0, o + 2);                 // (then, since 22 Dec, a 0 and each slot's song name, 8 characters)
+    if (z < 0) z = r.length;
+    const name = String.fromCharCode(...r.slice(o + 2, z));
+    slots.forEach((s, i) => { s.name = String.fromCharCode(...r.slice(z + 1 + i * 8, z + 9 + i * 8)).trimEnd(); });
     return { version: r[5], slots, bankArea: r[7], bankPatches, curSlot, name };
   }
   // an area's bytes (null: empty); progress(done, total)
@@ -139,7 +142,9 @@ export function sessionSummary(b) {
   if (!b || b.length < 24 || String.fromCharCode(b[0], b[1], b[2], b[3]) !== 'LOUP') return null;
   if (rd32(b, b.length - 4) !== fnv(b.subarray(0, b.length - 4))) return null;
   const v = b[4], out = { version: v, bpm: (b[7] | b[8] << 8) / 10, tracks: [] };
-  let o = 16 + (v >= 2 ? 16 : 0);
+  const named = b[15] & 128 ? 8 : 0;             // (22 Dec: the song's name, after the header)
+  out.name = named ? String.fromCharCode(...b.slice(16, 24)).trimEnd() : '';
+  let o = 16 + named + (v >= 2 ? 16 : 0);
   for (let i = 0; i < b[5]; i++) {
     if (o + 12 > b.length) return null;
     const eng = b[o], len = b[o + 9] | b[o + 10] << 8;

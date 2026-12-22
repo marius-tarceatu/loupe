@@ -34,6 +34,10 @@ try {
     'library: the slots as saved (123.5 and 90 BPM, slot 5 empty)');
   check(info.bankPatches === 2, 'library: two user patches');
 
+  check(info.slots[2].name === 'WALTZ 2' && info.slots[0].name === '', "library: the songs' names");
+  const named = L.sessionSummary(await link.read(2));
+  check(named && named.name === 'WALTZ 2' && named.bpm === 90 && named.tracks.length === 8, 'library: a named song reads as one');
+
   let seen = 0;
   const song = await link.read(0, (d) => { seen = d; });
   const sum = L.sessionSummary(song);

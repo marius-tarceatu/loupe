@@ -92,7 +92,7 @@ Ready-made starting points for live looping a song: the sounds on the 8 tracks, 
 and arpeggiator set up for it, and nothing recorded, so every part is yours to play.
 
 - **SHIFT + GLOBE**, knob 1 to **SETUPS**: the list, with each setup's tempo and key. A top pad loads that setup (over
-  loops: press it again). It takes the place of the song in memory; the 8 saved slots stay as they are (SAVE keeps
+  loops: asked first). It takes the place of the song in memory; the 8 saved slots stay as they are (SAVE keeps
   the setup, or what you made with it, in one of them). The screen then says the key to play in
 - the first eight: TAKE ON ME (169 BPM, A major), WHAT IS LOVE (124, G minor), RHYTHM IS A DANCER (124, A minor),
   ANOTHER NIGHT (126, G major), SMALLTOWN BOY (134, C minor), COCO JAMBO (100, C# minor), L'AMOUR TOUJOURS (135,
@@ -155,8 +155,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   (while it waits), SHIFT + ARP or PAD BANK closes it. Learned pads are lit (the last one played brighter), empty ones
   dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
-- **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (a track that
-  has a loop wants a second press)
+- **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (onto a track that
+  has a loop: asked first)
 - **octave** (OCT- / OCT+): each track keeps its own, saved with the song. A bass sound starts an octave down
   wherever it is (the BASS track from power-up); picking a bass patch takes the track down one, another sound brings
   it back, and what you set on top stays. The buttons show it: lit one octave away, blinking with the beat at two,
@@ -177,11 +177,17 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   mixolydian, harmonic minor, pentatonic, minor pentatonic, blues; a note outside it plays the nearest one inside,
   half way between two the lower; not on a kit). Velocity and the pedal are the keyboard's settings; the scale is
   the song's, saved with it
+- **sounds saved by name** (SAVE AS): on the PATCH page turn knob 3 right (or SHIFT + PATCH anywhere): a letter a knob,
+  < > the slot (32 of them), PATCH saves (over another sound: asked first), PARA goes back. They are listed under USER
+  after the engine's own. Every engine's (22 Dec; the VA's and the DX7's before); a kit is kept with the song
 - **GLOBE a third time: the time signature** (again closes it): knob 1 **BEATS IN A BAR** (1 to 16), knob 2 **THE
   BEAT** (1/4, 1/8, 1/16), knob 3 **GROUPING**: every beat, or the bar split into groups of 2 and 3 in any order (7/8:
   2+2+3, 2+3+2, 3+2+2; 9/16: 2+2+2+3 ... 3+3+3; 16 beats can split 37 ways). Changing the beats or the beat picks
   the usual grouping (x/4 every beat; x/8 and x/16 threes then twos, 7 as 2+2+3). Under the knobs the bar: a block
   a beat, a group's first taller, the bar's first tallest, the beat playing lit. The song keeps it
+- **a song is in one time signature** (22 Dec): with loops recorded, turning to bars of another length asks first: >
+  starts a new song in it (every loop in every scene goes, the sounds, chords and tempo stay), < keeps the loops and
+  their time signature. Bars as long (3/4 and 6/8) change at once, and so does the grouping
 - **time signatures** (21 Dec): bars, the count-in, loops closing on a bar, the song's bars and the scenes' phrase
   ends follow it. The tempo stays in quarter notes (as MIDI clock and every DAW); in x/8 a beat is an eighth, in x/16
   a sixteenth. The metronome clicks every beat, the bar's first high; grouped, each group's first clicks and the
@@ -212,13 +218,16 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **the last jam** (17 Dec): kept by itself whenever the loops are stopped, nothing records or sounds and nothing
   was touched for 3 seconds (writing the flash silences the sound a moment, so never while the loops play), so a
   crash or a pulled cable loses at most what was played since the last stop. SHIFT + GLOBE, knob 1 to **LAST JAM**,
-  pad 1 brings it back (over loops: press it again); after power-up the screen says when one is kept. It has the
+  pad 1 brings it back (over loops: asked first); after power-up the screen says when one is kept. It has the
   16 KiB left after the patch bank (most jams; a bigger one is told once: save it to a slot)
 - **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE (or SETUPS, see
-  [Song setups](#song-setups), LAST JAM, or START-UP); overwriting, loading over
-  loops and deleting want a second press. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
+  [Song setups](#song-setups), LAST JAM, or START-UP); SAVE asks for the song's name (22 Dec: a letter a knob, 8 of them;
+  SONG and the slot's number to start with), and the list shows it. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
   tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the
   browser; on the keyboard they go to flash
+- **are you sure?** (22 Dec): anything that would replace or delete a song, a setup over loops, a saved sound or a
+  track's loop (copy track) is asked first, over the whole screen: **< no, > yes**, or the bottom pads, lit red (no)
+  and green (yes). Another page's button is a no, and the pad that asked is no answer. Loops in the other scenes count
 - **start-up** (22 Dec): SHIFT + GLOBE, knob 1 to **START-UP**, a slot's pad: Loupe starts with that slot from then
   on, as if loaded: your own layout (the sounds on the tracks, levels, effects, tempo, quantize...), and loops too if
   the slot has them. Save the layout to a slot first (SAVE), then pick it here; saving over that slot changes what

@@ -9,6 +9,7 @@
  * Format (little-endian), version 2:
  *   header (16): "LOUP", version, tracks (8), loops (tracks with a loop), bpm10 (2), close_q, countin, met_on,
  *                met_level, master, clock_src, flags (17 Dec: 2, a song block follows the scenes; 0 before)
+ *   the name (22 Dec; 8, spaces after; header flag 128, written when the song has one; older firmware can't read it)
  *   effects (16, v2): size, tone, delay time, feedback, comp, bypass, note repeat on, its rate, the sidechain's
  *                source + 1 (0: before 10 Dec) and release, the chorus / flanger's type + 1 (0: before), rate,
  *                depth, feedback, the scale the keys keep to + 1 and its root (17 Dec; 0 x 2 before: none)
@@ -169,10 +170,15 @@ int session_save(int slot)
     w_u8(APP.met_level);
     w_u8(synth_fx(FXG_MASTER));
     w_u8(LP.clock_src);
-    w_u8((song ? 2 : 0) | (chords ? 16 : 0) | (looper_meter_is_44() ? 0 : 64));   /* (17 Dec) the flags: a song
+    w_u8((song ? 2 : 0) | (chords ? 16 : 0) | (looper_meter_is_44() ? 0 : 64) | (APP.song[0] ? 128 : 0));   /* (17 Dec) the flags: a song
                                                   * block; (21 Dec) the chords (16; 4 was build 74's, a learned chord a
                                                   * track; 8 build 75's, 8 of them); the time signature (64; 32 was
-                                                  * build 77's, one of 12) */
+                                                  * build 77's, one of 12); (22 Dec) its name (128) */
+    if (APP.song[0])
+        for (i = 0, k = 1; i < UP_NAME; i++) {
+            k = k && APP.song[i];
+            w_u8(k ? APP.song[i] : ' ');
+        }
     w_u8(synth_fx(FXG_SIZE));
     w_u8(synth_fx(FXG_TONE));
     w_u8(synth_fx(FXG_TIME));
@@ -337,6 +343,19 @@ static void ld_chord(chord_lrn_t *l, const uint8_t *b, int pitched)
         l->iv[k] = (uint8_t)(k < l->n && b[1 + k] < 96 ? b[1 + k] : 0);
 }
 
+/* a name as kept (8, spaces after) into out (9): no spaces after, "" when blank */
+static void name_from(char *out, const uint8_t *b)
+{
+    int k, n = 0;
+    for (k = 0; k < UP_NAME; k++) {
+        out[k] = (char)(b[k] > ' ' && b[k] < 127 ? b[k] : ' ');
+        if (out[k] != ' ')
+            n = k + 1;
+    }
+    for (k = n; k <= UP_NAME; k++)
+        out[k] = 0;
+}
+
 static int parse(int slot, int apply)
 {
     uint8_t h[16], fx[16];
@@ -349,6 +368,14 @@ static int parse(int slot, int apply)
     v = ok ? h[4] : 0;
     if (ok && apply)
         looper_load_scenes(0);                   /* (no kept clips: the tracks' loops load into empty arrays) */
+    if (ok && apply)
+        APP.song[0] = 0;
+    if (ok && (h[15] & 128)) {
+        uint8_t nm[UP_NAME];
+        ok = r_get(nm, UP_NAME);
+        if (ok && apply)
+            name_from(APP.song, nm);
+    }
     if (ok && v >= 2)
         ok = r_get(fx, 16);
     if (ok && apply) {
@@ -616,7 +643,7 @@ int session_load(int slot)
  * keeps (the loop's and its kept clips') and its clips, the scenes and the hash */
 int session_size_bound(void)
 {
-    int i, s, n = 16 + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX) + 4;   /* (+ the song,
+    int i, s, n = 16 + UP_NAME + 16 + 2 + 4 + 2 + 2 * LP_SONG_STEPS + LP_NTRK * 4 + CH_SLOTS * (3 + 2 * CH_MAX) + 4;   /* (+ the song,
                                                                                          * the chords) */
     for (i = 0; i < LP_NTRK; i++) {
         n += 12 + SP_COUNT + 1 + 16 * 8 + 16 + 8 + 2 + 2;
@@ -633,6 +660,7 @@ void session_info(int slot, slot_info_t *out)
     out->used = 0;
     out->loops = 0;
     out->bpm10 = 0;
+    out->name[0] = 0;
     if (!loupe_store_open(slot, 0))
         return;
     s_begin();
@@ -640,6 +668,11 @@ void session_info(int slot, slot_info_t *out)
         out->used = 1;
         out->loops = h[6];
         out->bpm10 = (uint16_t)(h[7] | h[8] << 8);
+        if (h[15] & 128) {
+            uint8_t nm[UP_NAME];
+            if (r_get(nm, UP_NAME))
+                name_from(out->name, nm);
+        }
     }
     loupe_store_close(0);
 }
@@ -664,7 +697,7 @@ int upatch_load(void)
             ok = 0;
             break;
         }
-        u->used = (uint8_t)(r[0] && (r[1] == ENG_VA || r[1] == ENG_KEYS));
+        u->used = (uint8_t)(r[0] && synth_nparams(r[1]) > 0);
         u->eng = r[1];
         u->base = r[2];
         for (k = 0; k < UP_NAME; k++)

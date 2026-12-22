@@ -223,6 +223,7 @@ int looper_scene_used(int s);                    /* any track has */
 int looper_scenes_in_use(void);                  /* anything beyond scene 1 (a kept clip, a scene, a change) */
 
 /* loading a session (the audio held): a track's loop from scratch, its events one by one (pass 1, no history) */
+void looper_new(void);                         /* (22 Dec) every loop, scene and song step gone; the sounds stay */
 void looper_load_begin(int trk, int len);       /* len 0: an empty track */
 void looper_load_event(int trk, int tick, int kind, int d1, int d2);
 void looper_load_end(int trk);                  /* after its quantize settings are set */

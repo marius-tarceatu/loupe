@@ -197,6 +197,16 @@ void remote_frame(const uint8_t *p, int n, void (*send)(const uint8_t *msg, int 
         o[w++] = (uint8_t)(APP.cur_slot + 1);
         for (i = 0; NAME[i]; i++)
             o[w++] = (uint8_t)NAME[i];
+        o[w++] = 0;                              /* (22 Dec) then each slot's song name, 8, spaces after */
+        for (i = 0; i < LP_SLOTS; i++) {
+            slot_info_t si;
+            int k, on = 1;
+            session_info(i, &si);
+            for (k = 0; k < UP_NAME; k++) {
+                on = on && si.name[k];
+                o[w++] = (uint8_t)(on ? si.name[k] & 127 : ' ');
+            }
+        }
         break;
     }
     case RM_READ: {

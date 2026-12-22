@@ -38,6 +38,9 @@ typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SL
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
 int app_chord_vel(void);         /* the chord pads' velocity, 1..127 */
+/* (22 Dec) the questions before something is lost or replaced: < no, > yes (or the bottom pads: the left four no, the
+ * right four yes). ASK_SAVE has the song's name on the knobs; ASK_METER is asked on the time signature's own page */
+enum { ASK_NONE, ASK_SAVE, ASK_LOAD, ASK_DELETE, ASK_SETUP, ASK_LAST, ASK_PATCH, ASK_COPY, ASK_METER };
 void app_pad_edit_test(int t, int open);   /* (host tests) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
@@ -91,8 +94,11 @@ typedef struct {
     int8_t sa_slot;              /* SAVE AS: the user slot (0..UP_N-1), */
     uint8_t sa_back;             /* the page to go back to, */
     char sa_name[UP_NAME + 1];   /* the name, a letter a knob */
-    int8_t sess_pending;         /* the slot waiting for its second press (-1 none), until sess_until */
-    uint32_t sess_until;
+    uint32_t sa_at;              /* when knob 3 opened it (0: the buttons did) */
+    uint8_t ask, ask_arg;        /* (22 Dec) a question on the screen (ASK_*), and what about (a slot, a track) */
+    uint8_t mt_num, mt_den;      /* ASK_METER: the time signature being picked */
+    uint16_t mt_groups;
+    char song[UP_NAME + 1];      /* the song's name ("" none), kept with it */
     int8_t load_slot;            /* the slot to load once the audio is held (-1 none) */
     int8_t load_setup;           /* (16 Dec) the setup to load once the audio is held (-1 none) */
     uint8_t setup_page;          /* the sessions page's SETUPS: which eight (< >) */
@@ -130,7 +136,6 @@ typedef struct {
     uint8_t auto_big, auto_told, was_playing;   /* the jam too big to keep (told once); the last jam told of at
                                                  * power-up; the transport was running (stop_at) */
     uint8_t copy_on;             /* copy track: waiting for the destination's pad (until copy_until) */
-    int8_t copy_pending;         /* the destination waiting for its second press (it has a loop), -1 none */
     uint32_t copy_until;
     uint32_t settings_at;        /* the device settings changed: saved once they rest (0 none) */
     uint8_t load;                /* the audio's CPU share (%) the platform measured, 0 unknown */

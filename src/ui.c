@@ -106,15 +106,20 @@ static int slen(const char *t)
     return n;
 }
 
-static void meter_text(char *out)
+static void meter_cat(char *out, int num, int den)
 {
     char d[4];
-    out[0] = 0;
-    fmt_int(d, looper_meter_num());
+    fmt_int(d, num);
     scat(out, d);
     scat(out, "/");
-    fmt_int(d, looper_meter_den());
+    fmt_int(d, den);
     scat(out, d);
+}
+
+static void meter_text(char *out)
+{
+    out[0] = 0;
+    meter_cat(out, looper_meter_num(), looper_meter_den());
 }
 
 static void groups_text(char *out, int num, int g)
@@ -1147,6 +1152,7 @@ static void ext_meaning(const pdesc_t *d, char *out)   /* ("CC 74 CUTOFF": "CUTO
 }
 
 static void gl_slider(int y, int frac, int centred, int on, int dim);
+static void ask_boxes(int y, int h);
 
 static void ext_sound_page(int t, int n)
 {
@@ -1315,8 +1321,9 @@ static void global_page2(void)
 static void global_page3(void)
 {
     static const char *const dens[3] = {"1/4", "1/8", "1/16"};
-    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i, num = looper_meter_num(), den = looper_meter_den();
-    int g = looper_meter_groups(), ng = 0, bar = 0, beat = 0, playing = looper_bar_beat(&bar, &beat);
+    int k = APP.last_knob < 8 ? APP.last_knob : 0, y, on, i, wait = APP.ask == ASK_METER;
+    int num = wait ? APP.mt_num : looper_meter_num(), den = wait ? APP.mt_den : looper_meter_den();
+    int g = wait ? APP.mt_groups : looper_meter_groups(), ng = 0, bar = 0, beat = 0, playing = looper_bar_beat(&bar, &beat);
     int x, w, gap_in = 2, gap_g = 12, top, base;
     char b[48], d[8];
     gl_y0 = 25;
@@ -1339,7 +1346,19 @@ static void global_page3(void)
         ng += g >> i & 1;
     y = GL_Y0 + 3 * GL_ROW;
     b[0] = 0;
-    meter_text(b);
+    meter_cat(b, num, den);
+    if (wait) {                                  /* (22 Dec) the loops are in another one: a new song in this one? */
+        scat(b, "?");
+        gfx_text(10, y + 4, &FONT_L, b, C_ACC);
+        b[0] = 0;
+        scat(b, "THE LOOPS ARE IN ");
+        meter_cat(b, looper_meter_num(), looper_meter_den());
+        gfx_text_r(232, y + 6, &FONT_S, b, C_INK);
+        gfx_text_r(232, y + 24, &FONT_S, "YES CLEARS THEM ALL", C_REC_SOFT);
+        gfx_text_r(232, y + 42, &FONT_S, "AND KEEPS THE SOUNDS", C_SOFT);
+        ask_boxes(182, 48);
+        return;
+    }
     gfx_text(10, y + 6, &FONT_L, b, C_INK);
     if (g == (1 << num) - 1)
         gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT CLICKS", C_SOFT);
@@ -1573,25 +1592,17 @@ static void patch_page(void)
         }
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
-    gfx_text(6, FOOT_Y + 2, &FONT_S, "K1 BROWSE  K2 ENGINE", C_MUTED);
-    if (e == ENG_VA || e == ENG_KEYS)
-        gfx_text_r(234, FOOT_Y + 2, &FONT_S, "SHIFT+PATCH SAVE", C_MUTED);
+    gfx_text(6, FOOT_Y + 2, &FONT_S, "KNOB 1 SOUND  2 ENGINE", C_MUTED);
+    if (synth_nparams(e))                        /* (22 Dec: every engine's; knob 3, or SHIFT + PATCH) */
+        gfx_text_r(234, FOOT_Y + 2, &FONT_S, "3 SAVE AS...", C_ACC);
 }
 
-/* SAVE AS (SHIFT + PATCH, 5 Dec): a letter a knob, < > the user slot, PATCH saves, PARA goes back */
-static void saveas_page(void)
+/* a name on the knobs (SAVE AS, and (22 Dec) a song's): its eight letters, y 46 .. 118, then the letters around the
+ * one in hand */
+static void name_letters(void)
 {
     static const char CH[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
-    int t = APP.sel, e = synth_engine(t), s = APP.sa_slot % UP_N, k = APP.last_knob & 7, i, ci, n = (int)sizeof CH - 1;
-    char r[12] = "USER ", line[40];
-    r[5] = (char)('0' + (s + 1) / 10);
-    r[6] = (char)('0' + (s + 1) % 10);
-    r[7] = 0;
-    header_bar("SAVE AS", r);
-    line[0] = 0;
-    scat(line, e == ENG_KEYS ? "DX7 - FROM " : "VA - FROM ");
-    scat(line, synth_preset_name(e, synth_preset(t)));
-    gfx_text(8, 24, &FONT_S, line, C_SOFT);
+    int k = APP.last_knob & 7, i, ci, n = (int)sizeof CH - 1;
     for (i = 0; i < UP_NAME; i++) {              /* the eight letters, a knob each */
         int x = 1 + i * 30, act = i == k;
         char c[2] = {APP.sa_name[i], 0}, kn[2] = {(char)('1' + i), 0};
@@ -1621,6 +1632,144 @@ static void saveas_page(void)
             gfx_text_c(cx, 129, &FONT_M, c, i > -3 && i < 3 ? C_SOFT : C_DIM);
         }
     }
+}
+
+/* (22 Dec) the answers: < no, > yes, as the buttons and the lit pads have them */
+static void ask_boxes(int y, int h)
+{
+    gfx_round(6, y, 111, h, 6, RGB(120, 26, 26));
+    gfx_text_c(61, y + h / 2 - 11, &FONT_M, "<  NO", C_INK);
+    gfx_round(123, y, 111, h, 6, RGB(24, 118, 52));
+    gfx_text_c(178, y + h / 2 - 11, &FONT_M, "YES  >", C_INK);
+}
+
+static void song_line(char *b, const slot_info_t *si)   /* "169 BPM, 5 LOOPS" */
+{
+    char n[8];
+    fmt_int(n, (si->bpm10 + 5) / 10);
+    scat(b, n);
+    scat(b, " BPM, ");
+    fmt_int(n, si->loops);
+    scat(b, n);
+    scat(b, si->loops == 1 ? " LOOP" : " LOOPS");
+}
+
+static void song_name(char *b, const slot_info_t *si, int s)   /* its name, or SONG 3 */
+{
+    char n[4];
+    if (si->name[0]) {
+        scat(b, si->name);
+        return;
+    }
+    scat(b, "SONG ");
+    fmt_int(n, s + 1);
+    scat(b, n);
+}
+
+/* (22 Dec) a question before something is lost or replaced, over the whole screen (the time signature's: its page) */
+static void ask_page(void)
+{
+    int a = APP.ask_arg, w;
+    const slot_info_t *si = &APP.slots[a % LP_SLOTS];
+    char verb[24], what[32], l1[40], l2[48], n[4];
+    verb[0] = what[0] = l1[0] = l2[0] = 0;
+    if (APP.ask == ASK_SAVE) {
+        scat(what, "SLOT ");
+        fmt_int(n, a + 1);
+        scat(what, n);
+        header_bar("SAVE THE SONG", what);
+        gfx_text(8, 24, &FONT_S, "ITS NAME, A LETTER A KNOB:", C_SOFT);
+        name_letters();
+        if (si->used) {
+            scat(l1, "REPLACES ");
+            song_name(l1, si, a);
+            scat(l1, " (");
+            song_line(l1, si);
+            scat(l1, ")");
+            fit_text(l1, 226);
+        } else {
+            scat(l1, "AN EMPTY SLOT");
+        }
+        gfx_text(8, 160, &FONT_S, l1, si->used ? C_REC_SOFT : C_SOFT);
+        ask_boxes(184, 48);
+        return;
+    }
+    switch (APP.ask) {
+    case ASK_LOAD:
+        scat(verb, "LOAD");
+        song_name(what, si, a);
+        song_line(l1, si);
+        scat(l2, "IT REPLACES THE LOOPS YOU HAVE NOW");
+        break;
+    case ASK_SETUP:
+        scat(verb, "LOAD THE SETUP");
+        scat(what, a < NSETUPS ? SETUPS[a].name : "");
+        scat(l2, "IT REPLACES THE LOOPS YOU HAVE NOW");
+        break;
+    case ASK_LAST:
+        scat(verb, "BRING BACK");
+        scat(what, "THE LAST JAM");
+        song_line(l1, &APP.auto_info);
+        scat(l2, "IT REPLACES THE LOOPS YOU HAVE NOW");
+        break;
+    case ASK_DELETE:
+        scat(verb, "DELETE");
+        song_name(what, si, a);
+        song_line(l1, si);
+        scat(l2, APP.start_slot == a ? "LOUPE STARTS WITH IT NOW" : "IT CAN'T BE BROUGHT BACK");
+        break;
+    case ASK_PATCH:
+        scat(verb, "REPLACE THE SOUND");
+        scat(what, UPATCH[a % UP_N].name);
+        scat(l1, "WITH ");
+        scat(l1, APP.sa_name);
+        scat(l2, "IT CAN'T BE BROUGHT BACK");
+        break;
+    default:                                     /* ASK_COPY */
+        scat(verb, "REPLACE THE LOOP ON");
+        fmt_int(n, a % LP_NTRK + 1);
+        scat(what, n);
+        scat(what, " ");
+        scat(what, TRACK_NAME[a % LP_NTRK]);
+        scat(l1, "WITH A COPY OF ");
+        fmt_int(n, APP.sel + 1);
+        scat(l1, n);
+        scat(l1, " ");
+        scat(l1, TRACK_NAME[APP.sel]);
+        scat(l2, "IT CAN'T BE BROUGHT BACK");
+        break;
+    }
+    for (w = 0; what[w]; w++)                    /* (a patch's name: no spaces after) */
+        ;
+    while (w > 0 && what[w - 1] == ' ')
+        what[--w] = 0;
+    scat(what, "?");
+    header_bar("ARE YOU SURE?", "");
+    gfx_text_c(SCR_W / 2, 36, &FONT_M, verb, C_SOFT);
+    if (gfx_text_w(&FONT_L, what) <= 228)
+        gfx_text_c(SCR_W / 2, 60, &FONT_L, what, C_ACC);
+    else
+        gfx_text_c(SCR_W / 2, 68, &FONT_M, what, C_ACC);
+    gfx_text_c(SCR_W / 2, 106, &FONT_S, l1, C_INK);
+    gfx_text_c(SCR_W / 2, 126, &FONT_S, l2, C_REC_SOFT);
+    ask_boxes(160, 60);
+}
+
+/* SAVE AS (SHIFT + PATCH, 5 Dec): a letter a knob, < > the user slot, PATCH saves, PARA goes back */
+static void saveas_page(void)
+{
+    int t = APP.sel, e = synth_engine(t), s = APP.sa_slot % UP_N, i;
+    char r[12] = "USER ", line[40];
+    r[5] = (char)('0' + (s + 1) / 10);
+    r[6] = (char)('0' + (s + 1) % 10);
+    r[7] = 0;
+    header_bar("SAVE AS", r);
+    line[0] = 0;
+    scat(line, e == ENG_KEYS ? "DX7" : synth_engine_name(e));
+    scat(line, " - FROM ");
+    scat(line, synth_preset_name(e, synth_preset(t)));
+    gfx_text(8, 24, &FONT_S, line, C_SOFT);
+    name_letters();
     line[0] = 0;
     if (UPATCH[s].used) {
         char nm[UP_NAME + 1];
@@ -2013,11 +2162,9 @@ static void setups_rows(void)
     }
     header_bar("SESSIONS", b);
     for (s = 0; s < 8; s++) {
-        int k = APP.setup_page * 8 + s, y = ROW_Y0 + s * ROW_H, pend = APP.sess_pending == s;
+        int k = APP.setup_page * 8 + s, y = ROW_Y0 + s * ROW_H;
         if (k >= NSETUPS)
             break;
-        if (pend)
-            gfx_round(2, y, SCR_W - 4, ROW_H - 2, 4, C_SEL);
         fmt_int(n, s + 1);
         gfx_text(10, y + 3, &FONT_M, n, C_ACC);
         b[0] = 0;
@@ -2030,14 +2177,10 @@ static void setups_rows(void)
                 b[--e] = 0;
         }
         gfx_text(32, y + 3, &FONT_M, b, C_INK);
-        if (pend) {
-            gfx_text_r(232, y + 5, &FONT_S, "LOAD?", C_ACC);
-        } else {
-            fmt_int(b, (SETUPS[k].bpm10 + 5) / 10);   /* (123.9 shows as 124) */
-            scat(b, " BPM  ");
-            scat(b, SETUPS[k].key_short);
-            gfx_text_r(232, y + 5, &FONT_S, b, C_SOFT);
-        }
+        fmt_int(b, (SETUPS[k].bpm10 + 5) / 10);  /* (123.9 shows as 124) */
+        scat(b, " BPM  ");
+        scat(b, SETUPS[k].key_short);
+        gfx_text_r(232, y + 5, &FONT_S, b, C_SOFT);
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
@@ -2100,11 +2243,9 @@ static void song_page(void)
 static void last_jam_rows(void)
 {
     const slot_info_t *si = &APP.auto_info;
-    int y = ROW_Y0, pend = APP.sess_pending == 0;
+    int y = ROW_Y0;
     char b[32], n[8];
     header_bar("SESSIONS", "LAST JAM");
-    if (pend)
-        gfx_round(2, y, SCR_W - 4, ROW_H - 2, 4, C_SEL);
     gfx_text(10, y + 3, &FONT_M, "1", si->used ? C_ACC : C_DIM);
     if (si->used) {
         fmt_int(b, si->bpm10 / 10);
@@ -2116,8 +2257,6 @@ static void last_jam_rows(void)
     } else {
         gfx_text(32, y + 3, &FONT_M, "NOTHING KEPT YET", C_DIM);
     }
-    if (pend)
-        gfx_text_r(232, y + 5, &FONT_S, "LOAD?", C_ACC);
     gfx_text(10, ROW_Y0 + ROW_H + 10, &FONT_S, "KEPT BY ITSELF WHEN THE LOOPS STOP", C_SOFT);
     gfx_text(10, ROW_Y0 + ROW_H + 30, &FONT_S, "AND NOTHING PLAYS FOR 3 SECONDS.", C_SOFT);
     gfx_text(10, ROW_Y0 + ROW_H + 50, &FONT_S, "SAVE IT TO A SLOT TO KEEP IT FOR GOOD.", C_SOFT);
@@ -2143,18 +2282,16 @@ static void startup_rows(void)
         int y = y0 + s * rh, on = s == APP.start_slot;
         fmt_int(n, s + 1);
         gfx_text(10, y, &FONT_M, n, si->used && !left ? C_ACC : C_DIM);
-        if (si->used) {
-            fmt_int(b, si->bpm10 / 10);
-            scat(b, " BPM   ");
-            fmt_int(n, si->loops);
-            scat(b, n);
-            scat(b, si->loops == 1 ? " LOOP" : " LOOPS");
-            gfx_text(32, y, &FONT_M, b, left ? C_DIM : C_INK);
-        } else {
+        b[0] = 0;
+        if (!si->used) {
             gfx_text(32, y, &FONT_M, "EMPTY", C_DIM);
+            continue;
         }
-        if (on)
-            gfx_text_r(232, y + 2, &FONT_S, "AT START-UP", C_ACC);
+        song_name(b, si, s);
+        gfx_text(32, y, &FONT_M, b, left ? C_DIM : C_INK);
+        b[0] = 0;
+        song_line(b, si);
+        gfx_text_r(232, y + 2, &FONT_S, on ? "AT START-UP" : b, on ? C_ACC : left ? C_DIM : C_SOFT);
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
@@ -2183,30 +2320,25 @@ static void session_page(void)
     header_bar("SESSIONS", mode[APP.sess_mode]);
     for (s = 0; s < LP_SLOTS; s++) {
         const slot_info_t *si = &APP.slots[s];
-        int y = ROW_Y0 + s * ROW_H, pend = APP.sess_pending == s, x;
-        if (pend)
-            gfx_round(2, y, SCR_W - 4, ROW_H - 2, 4, C_SEL);
+        int y = ROW_Y0 + s * ROW_H, cur = s == APP.cur_slot;
         fmt_int(n, s + 1);
         gfx_text(10, y + 3, &FONT_M, n, si->used ? C_ACC : C_DIM);
-        if (si->used) {
-            fmt_int(b, si->bpm10 / 10);
-            scat(b, " BPM   ");
-            fmt_int(n, si->loops);
-            scat(b, n);
-            scat(b, si->loops == 1 ? " LOOP" : " LOOPS");
-            x = gfx_text(32, y + 3, &FONT_M, b, C_INK);
-        } else {
-            x = gfx_text(32, y + 3, &FONT_M, "EMPTY", C_DIM);
+        if (!si->used) {
+            gfx_text(32, y + 3, &FONT_M, "EMPTY", C_DIM);
+            continue;
         }
-        (void)x;
-        if (pend)
-            gfx_text_r(232, y + 5, &FONT_S, APP.sess_mode == SM_SAVE ? "OVERWRITE?" : APP.sess_mode == SM_LOAD ? "LOAD?" : "DELETE?", C_ACC);
-        else if (s == APP.start_slot && APP.sess_mode == SM_START)   /* (22 Dec) */
-            gfx_text_r(232, y + 5, &FONT_S, "AT START-UP", C_ACC);
-        else if (s == APP.cur_slot)
-            gfx_text_r(232, y + 5, &FONT_S, "THIS ONE", C_SOFT);
-        else if (s == APP.start_slot)
-            gfx_text_r(232, y + 5, &FONT_S, "START-UP", C_SOFT);
+        if (cur)                                 /* the song in hand: a mark, its name in the accent */
+            gfx_fill(2, y + 2, 3, ROW_H - 6, C_ACC);
+        b[0] = 0;                                /* (22 Dec) its name, then the tempo and the loops */
+        song_name(b, si, s);
+        gfx_text(32, y + 3, &FONT_M, b, cur ? C_ACC : si->name[0] ? C_INK : C_SOFT);
+        b[0] = 0;
+        if (s == APP.start_slot)
+            scat(b, "START-UP  ");
+        else {
+            song_line(b, si);
+        }
+        gfx_text_r(232, y + 5, &FONT_S, b, s == APP.start_slot ? C_ACC : C_SOFT);
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
     gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
@@ -3157,8 +3289,16 @@ void ui_draw(void)
         splash_draw(sp_ms);
         return;
     }
-    if (APP.page != PG_MAIN)
+    if (APP.page != PG_MAIN || APP.ask)
         rl_ok = 0;
+    if (APP.ask && APP.ask != ASK_METER) {       /* (22 Dec) a question: over any page */
+        ask_page();
+        if (APP.pop_until)
+            popup();
+        if (APP.toast_until)
+            toast_box();
+        return;
+    }
     switch (APP.page) {
     case PG_SOUND: sound_page(); break;
     case PG_LOOP: loop_page(); break;

@@ -121,7 +121,7 @@ async function refresh() {
 }
 
 // ---- songs ----
-function slotText(s) { return s.used ? s.bpm.toFixed(1).replace(/\.0$/, '') + ' BPM · ' + s.loops + (s.loops === 1 ? ' loop' : ' loops') : 'Empty'; }
+function slotText(s) { return s.used ? (s.name ? s.name + ' · ' : '') + s.bpm.toFixed(1).replace(/\.0$/, '') + ' BPM · ' + s.loops + (s.loops === 1 ? ' loop' : ' loops') : 'Empty'; }
 function button(text, fn) {
   const b = document.createElement('button');
   b.className = 'chip';
@@ -153,7 +153,7 @@ function saveSong(i) {
     const b = await link.read(i, bar);
     if (!b) return 'Slot ' + (i + 1) + ' is empty.';
     const s = L.sessionSummary(b);
-    download(b, 'Loupe song ' + (i + 1) + ' - ' + (s ? s.bpm + ' BPM - ' : '') + today() + '.loupe');
+    download(b, 'Loupe song ' + (s && s.name ? s.name : i + 1) + ' - ' + (s ? s.bpm + ' BPM - ' : '') + today() + '.loupe');
     return 'Slot ' + (i + 1) + ' saved (' + b.length + ' bytes).';
   });
 }

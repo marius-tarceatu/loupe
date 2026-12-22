@@ -9,6 +9,7 @@ typedef struct {
     uint8_t used;                /* the slot holds a session Loupe can read */
     uint8_t loops;               /* tracks with a loop */
     uint16_t bpm10;
+    char name[9];                /* (22 Dec) the song's name, "" none (older files) */
 } slot_info_t;
 
 int session_save(int slot);                     /* 1 saved */

@@ -397,7 +397,10 @@ int synth_engine(int p) { return part[p].eng; }
 int synth_preset(int p) { return part[p].preset; }
 int synth_user(int p) { return part[p].user; }
 void synth_set_user(int p, int u) { part[p].user = (uint8_t)u; }
-int synth_nparams(int eng) { return eng == ENG_VA ? VA_COUNT : eng == ENG_KEYS ? KY_COUNT : 0; }
+int synth_nparams(int eng)                       /* (22 Dec: every engine with knobs of its own, was the VA and the DX7) */
+{
+    return eng == ENG_VA ? VA_COUNT : eng == ENG_KEYS ? KY_COUNT : eng >= ENG_X0 && eng < ENG_COUNT ? XP_COUNT : 0;
+}
 
 /* INIT (5 Dec): the last preset of the VA's and the DX7 keys' tables (the sessions' preset numbers unchanged), listed
  * first on the PATCH page; -1 for a kit or a MIDI channel */

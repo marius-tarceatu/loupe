@@ -767,7 +767,9 @@ static int remote_sim(void)
     looper_set_tempo(1235);
     session_save(0);
     looper_set_tempo(900);
+    snprintf(APP.song, sizeof APP.song, "WALTZ 2");   /* (22 Dec) a song with a name */
     session_save(2);
+    APP.song[0] = 0;
     printf("READY\n");
     fflush(stdout);
     while (fgets(line, sizeof line, stdin)) {
@@ -2933,13 +2935,33 @@ int main(int argc, char **argv)
         CHECK(APP.page == PG_SESSION && APP.sess_mode == SM_SAVE && !APP.slots[2].used, "SHIFT + GLOBE: the sessions page");
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         run_ms(10);
+        CHECK(APP.ask == ASK_SAVE && APP.ask_arg == 2 && !strcmp(APP.sa_name, "SONG 3  ") && !APP.slots[2].used,
+              "pad 3: save to slot 3, its name to give (SONG 3)");
+        turn(0, 1, 1);                           /* S -> T */
+        CHECK(!strcmp(APP.sa_name, "TONG 3  "), "a knob a letter");
+        shot("104_ask_save");
+        btn(BTN_RIGHT);                          /* > yes */
+        run_ms(10);
         printf("   saved: %d bytes, toast %s\n", store_len[2], APP.toast);
+        CHECK(!strcmp(APP.slots[2].name, "TONG 3") && !strcmp(APP.song, "TONG 3") && !APP.ask, "saved under its name");
         CHECK(APP.slots[2].used && APP.slots[2].bpm10 == bpm && !strcmp(APP.toast, "SAVED TO SLOT 3"), "pad 3 saves to slot 3");
         shot("32_sessions_saved");
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        CHECK(APP.sess_pending == 2, "a full slot wants a second press to overwrite");
+        CHECK(APP.ask == ASK_SAVE && !strcmp(APP.sa_name, "TONG 3  "), "a full slot: asked, with the song's name");
+        k = store_len[2];
+        store_len[2] = 7;                        /* (to see whether it is written) */
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        CHECK(APP.sess_pending < 0 && !strcmp(APP.toast, "SAVED TO SLOT 3"), "the second press overwrites");
+        CHECK(APP.ask == ASK_SAVE && store_len[2] == 7, "the same pad again is no answer");
+        btn(BTN_LEFT);
+        CHECK(!APP.ask && store_len[2] == 7 && !strcmp(APP.toast, "NOT SAVED"), "< no: nothing written");
+        store_len[2] = k;
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(loupe_pad_rgb(9) == 0xE01818 && loupe_pad_rgb(14) == 0x18C040 && !loupe_pad_rgb(2), "the pads: red no, green yes");
+        loupe_pad(9, 100, 1); loupe_pad(9, 100, 0);
+        CHECK(!APP.ask && !strcmp(APP.toast, "NOT SAVED"), "a red pad: no");
+        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        loupe_pad(14, 100, 1); loupe_pad(14, 100, 0);
+        CHECK(!APP.ask && !strcmp(APP.toast, "SAVED TO SLOT 3") && store_len[2] == k, "a green pad: saved over it");
         loupe_button(BTN_BT, 1); globe_press(); loupe_button(BTN_BT, 0);
         /* change everything */
         for (i = 0; i < LP_NTRK; i++) {
@@ -2976,6 +2998,7 @@ int main(int argc, char **argv)
         }
         CHECK(same, "the session comes back whole: loops, sounds, levels, mutes, swing, tempo");
         CHECK(looper_undo_peek() < 0, "a loaded session starts without undo history");
+        CHECK(!strcmp(APP.song, "TONG 3") && (store_data[2][15] & 128), "its name comes back with it");
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(500);
         CHECK(LP.xport == XP_PLAYING, "and it plays");
@@ -2985,8 +3008,9 @@ int main(int argc, char **argv)
         store_data[2][store_len[2] / 2] ^= 0x5A;
         loupe_button(BTN_BT, 1); globe_press(); loupe_button(BTN_BT, 0);
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        CHECK(APP.sess_pending == 2 && APP.load_slot < 0, "loading over loops wants a second press");
-        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(APP.ask == ASK_LOAD && APP.load_slot < 0, "loading over loops: asked");
+        shot("105_ask_load");
+        btn(BTN_RIGHT);
         run_ms(30);
         printf("   damaged slot: %s\n", APP.toast);
         CHECK(!strcmp(APP.toast, "SLOT 3 CAN'T BE READ") && LP.bpm10 == bpm && looper_has_loop(&LP.t[0]),
@@ -3014,8 +3038,9 @@ int main(int argc, char **argv)
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         run_ms(10);
         shot("33_sessions_delete");
-        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
-        CHECK(!APP.slots[2].used && store_len[2] == 0, "DELETE, pad 3 twice: the slot is empty");
+        CHECK(APP.ask == ASK_DELETE && APP.slots[2].used, "DELETE, pad 3: asked");
+        btn(BTN_RIGHT);
+        CHECK(!APP.slots[2].used && store_len[2] == 0, "DELETE, > yes: the slot is empty");
         loupe_button(BTN_BT, 1); globe_press(); loupe_button(BTN_BT, 0);
         CHECK(APP.page == PG_MAIN, "SHIFT + GLOBE again closes it");
     }
@@ -3579,8 +3604,13 @@ int main(int argc, char **argv)
         shot("43_copy");
         CHECK(loupe_pad_rgb(6) == 0xFFFFFF, "copy: the source pad white");
         loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
-        CHECK(APP.copy_on && APP.copy_pending == 7 && strstr(APP.toast, "AGAIN"), "copy onto a loop: press again");
+        CHECK(APP.ask == ASK_COPY && APP.ask_arg == 7 && APP.sel == 6, "copy onto a loop: asked");
+        shot("106_ask_copy");
+        btn(BTN_LEFT);
+        CHECK(!APP.ask && APP.sel == 6 && !APP.copy_on, "copy: < no");
+        shift_btn(BTN_PARA);
         loupe_pad(7, 100, 1); loupe_pad(7, 100, 0);
+        btn(BTN_RIGHT);
         run_ms(20);
         CHECK(!APP.copy_on && APP.sel == 7, "copied: the copy selected");
         CHECK(synth_engine(7) == synth_engine(6) && synth_preset(7) == synth_preset(6) && LP.t[7].len == LP.t[6].len
@@ -3741,6 +3771,7 @@ int main(int argc, char **argv)
         arp_set(4, AS_ON, 1);
         arp_repeat(1, AR_8);
         n6 = looper_visible_count(&LP.t[6]);
+        APP.song[0] = 0;                         /* (no name: the older format, byte for byte) */
         ok = session_save(5);
         synth_set_param(4, FX_REV, 0);
         synth_set_param(4, FX_PAN, 64);
@@ -3950,6 +3981,61 @@ int main(int argc, char **argv)
         shift_btn(BTN_PATCH);
         run_ms(10);
         CHECK(APP.page != PG_SAVEAS, "SAVE AS: not for a kit");
+        {   /* (22 Dec) every other engine's sounds too, by name; over another one asked first */
+            int e, sel0 = APP.sel, e0 = synth_engine(4), ok = 1;
+            APP.sel = 4;
+            for (e = ENG_X0; e < ENG_COUNT; e++) {
+                int slot, v;
+                synth_set_engine(4, e);
+                synth_load_preset(4, 1);
+                synth_set_param(4, 15, 33);
+                APP.page = PG_PATCH;
+                turn(2, 1, 1);                   /* knob 3 right: SAVE AS */
+                ok &= APP.page == PG_SAVEAS;
+                slot = APP.sa_slot;
+                run_ms(600);
+                turn(0, 1, 1);
+                btn(BTN_PATCH);
+                run_ms(10);
+                ok &= !APP.ask && UPATCH[slot].used && UPATCH[slot].eng == e && UPATCH[slot].p[15] == 33 && synth_user(4) == slot + 1;
+                m = app_patch_list(4, L, &at);
+                ok &= L[m - 1] == -1 - slot && at == m - 1;
+                synth_load_preset(4, 0);
+                synth_set_user(4, 0);
+                run_ms(20);
+                v = synth_param(4, 15);
+                APP.page = PG_PATCH;
+                turn(0, 1, 40);                  /* knob 1 to the end: it comes back */
+                run_ms(20);
+                ok &= synth_param(4, 15) == 33 && synth_user(4) == slot + 1;
+                if (!ok) {
+                    printf("   engine %s: slot %d, %d (was %d)\n", synth_engine_name(e), slot, synth_param(4, 15), v);
+                    break;
+                }
+            }
+            CHECK(ok, "SAVE AS: the organ, mallets, plucked, strings, wavetable and piano too, listed and loaded back");
+            lp_memset(UPATCH, 0, sizeof UPATCH);
+            CHECK(upatch_load() && UPATCH[1].used && UPATCH[1].eng == ENG_X0, "... and read back from the flash");
+            shot("108_patch_list_piano");
+            shift_btn(BTN_PATCH);                /* on a saved sound: its own slot, so over it */
+            run_ms(10);
+            m = APP.sa_slot;
+            synth_set_param(4, 15, 99);
+            btn(BTN_PATCH);
+            CHECK(APP.ask == ASK_PATCH && APP.ask_arg == m && UPATCH[m].p[15] == 33, "SAVE AS over a sound: asked");
+            shot("109_ask_patch");
+            btn(BTN_LEFT);
+            CHECK(!APP.ask && APP.page == PG_SAVEAS && UPATCH[m].p[15] == 33, "< no: still on SAVE AS, the sound kept");
+            btn(BTN_PATCH);
+            btn(BTN_RIGHT);
+            CHECK(!APP.ask && APP.page == PG_PATCH && UPATCH[m].p[15] == 99, "> yes: replaced");
+            for (k = 1; k < UP_N; k++)
+                UPATCH[k].used = 0;
+            upatch_save();
+            synth_set_engine(4, e0);
+            synth_load_preset(4, 0);
+            APP.sel = (uint8_t)sel0;
+        }
         APP.page = PG_MAIN;
     }
 
@@ -5883,14 +5969,15 @@ int main(int argc, char **argv)
         APP.sess_mode = SM_SETUPS;
         loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
         run_ms(60);
-        CHECK(nl > 0 && APP.sess_pending == 2 && LP.bpm10 != SETUPS[2].bpm10 && strstr(APP.toast, "PRESS AGAIN"),
-              "setups: over loops, the first press asks");
-        loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+        CHECK(nl > 0 && APP.ask == ASK_SETUP && APP.ask_arg == 2 && LP.bpm10 != SETUPS[2].bpm10, "setups: over loops, asked");
+        shot("107_ask_setup");
+        btn(BTN_RIGHT);
         run_ms(60);
         nl = 0;
         for (t = 0; t < LP_NTRK; t++)
             nl += looper_has_loop(&LP.t[t]);
-        CHECK(LP.bpm10 == SETUPS[2].bpm10 && nl == 0, "setups: the second press loads it");
+        CHECK(LP.bpm10 == SETUPS[2].bpm10 && nl == 0, "setups: > yes loads it");
+        CHECK(!strncmp(APP.song, SETUPS[2].name, UP_NAME), "setups: the song has the setup's name to save under");
         {   /* a damaged setup: refused whole, nothing changed */
             static uint8_t bad[4096];
             int b0 = LP.bpm10;
@@ -6989,9 +7076,7 @@ int main(int argc, char **argv)
         if (LP.xport != XP_STOPPED)
             btn(BTN_PLAY);
         run_ms(50);
-        for (i = 0; i < LP_NTRK; i++)
-            looper_clear(i);
-        LP.song.on = 0;
+        looper_new();
         run_ms(20);
         APP.page = PG_MAIN;
         btn(BTN_GLOBE);
@@ -7032,6 +7117,56 @@ int main(int argc, char **argv)
         shot("93_main_3_4");
         btn(BTN_PLAY);
         run_ms(20);
+        /* (22 Dec) the loops and the time signature go together (Marius: "a 4/4 recorded song shouldn't work in 7/8"):
+         * bars of another length ask for a new song; bars as long (3/4, 6/8) don't */
+        APP.page = PG_GLOBAL;
+        APP.gpage = 2;
+        snprintf(APP.song, sizeof APP.song, "WALTZ");
+        turn(1, 1, 1);                           /* 3/8 */
+        CHECK(APP.ask == ASK_METER && APP.mt_num == 3 && APP.mt_den == 8 && looper_meter_num() == 3 && looper_meter_den() == 4,
+              "meter: over loops, 3/8 is only asked for");
+        turn(0, 1, 3);                           /* 6/8: as long as 3/4 */
+        CHECK(!APP.ask && looper_meter_num() == 6 && looper_meter_den() == 8 && looper_has_loop(&LP.t[2]),
+              "meter: 3/4 to 6/8, the bar as long: the loops go on in it");
+        turn(0, 1, 1);
+        CHECK(APP.ask == ASK_METER && APP.mt_num == 7 && looper_meter_num() == 6, "meter: 7/8: asked");
+        turn(2, 1, 1);
+        CHECK(APP.ask == ASK_METER && APP.mt_groups == 0x25 && looper_meter_groups() != 0x25, "meter: ... its grouping picked meanwhile");
+        APP.dirty = 1;
+        run_ms(20);
+        shot("110_ask_meter");
+        APP.padmode = PM_PLAY;                   /* (a pad played is no answer here) */
+        loupe_pad(14, 100, 1); loupe_pad(14, 100, 0);
+        run_ms(20);
+        CHECK(APP.ask == ASK_METER && looper_has_loop(&LP.t[2]), "meter: a pad played doesn't answer");
+        APP.padmode = PM_LOOPS;
+        btn(BTN_LEFT);
+        run_ms(20);
+        CHECK(!APP.ask && looper_meter_num() == 6 && looper_has_loop(&LP.t[2]) && LP.t[2].len == 6 * LP_PPQN
+              && !strcmp(APP.song, "WALTZ"), "meter: < no: the loops and their time signature stay");
+        turn(0, 1, 1);
+        btn(BTN_GLOBE);                          /* the page left: no */
+        run_ms(20);
+        CHECK(!APP.ask && looper_meter_num() == 6 && looper_has_loop(&LP.t[2]), "meter: its page left: no");
+        APP.page = PG_GLOBAL;
+        APP.gpage = 2;
+        looper_scene(1, 1);                      /* (a loop in another scene goes too) */
+        run_ms(20);
+        turn(0, 1, 1);
+        btn(BTN_PLAY);
+        run_ms(200);
+        i = synth_engine(2);
+        btn(BTN_RIGHT);
+        run_ms(20);
+        for (n = 0, ok = 1; n < LP_SCENES; n++)
+            ok &= !looper_scene_used(n);
+        CHECK(!APP.ask && looper_meter_num() == 7 && looper_meter_den() == 8 && looper_meter_groups() == 0x15 && ok
+              && LP.xport == XP_STOPPED && LP.scene == 0 && synth_engine(2) == i && !APP.song[0],
+              "meter: > yes: a new song in 7/8, every scene's loops gone, the sounds kept");
+        turn(0, -1, 1);
+        turn(0, 1, 1);
+        CHECK(!APP.ask && looper_meter_num() == 7, "meter: with no loops, nothing to ask");
+        looper_set_meter(3, 4, 0);
         /* 7/8: 7 beats, the beat an eighth; its usual grouping 2 + 2 + 3; knob 3: 2 + 3 + 2, 3 + 2 + 2, every beat */
         CHECK(meter_knob(0, looper_meter_num, 7) && meter_knob(1, looper_meter_den, 8), "meter: knobs 1 and 2 to 7/8");
         CHECK(LP_BEAT == LP_PPQN / 2 && LP_BAR == 7 * LP_PPQN / 2 && looper_meter_groups() == 0x15,
@@ -7116,8 +7251,8 @@ int main(int argc, char **argv)
         CHECK(looper_meter_groups() == 0x2A5, "meter: 11/8 with its own grouping");
         CHECK(session_save(6), "meter: a song in 11/8 saved");
         looper_set_meter(4, 4, 0);
-        CHECK(session_load(6) && looper_meter_num() == 11 && looper_meter_den() == 8 && looper_meter_groups() == 0x2A5
-              && LP.t[2].len == 2 * 3 * LP_PPQN, "meter: loaded in 11/8, its grouping and its loop as they were");
+        CHECK(session_load(6) && looper_meter_num() == 11 && looper_meter_den() == 8 && looper_meter_groups() == 0x2A5,
+              "meter: loaded in 11/8, its grouping as it was");
         looper_set_meter(4, 4, 0);
         CHECK(session_save(6) && session_load(6) && looper_meter_is_44(), "meter: a 4/4 song stays 4/4");
         for (i = 0; i < LP_NTRK; i++)
@@ -7144,9 +7279,7 @@ int main(int argc, char **argv)
         turn(0, -1, 6);
         CHECK(APP.sess_mode == SM_SAVE, "start-up: knob 1 to SAVE");
         loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
-        if (APP.sess_pending == 4) {
-            loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
-        }
+        btn(BTN_RIGHT);
         CHECK(APP.slots[4].used && APP.cur_slot == 4, "start-up: the layout saved in slot 5");
         turn(0, 1, 6);
         CHECK(APP.sess_mode == SM_START, "start-up: knob 1 to START-UP (the last)");
@@ -7190,7 +7323,12 @@ int main(int argc, char **argv)
         turn(0, 1, 2);
         CHECK(APP.sess_mode == SM_DELETE && APP.start_slot == 4, "start-up: slot 5 again, DELETE");
         loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        CHECK(APP.ask == ASK_DELETE && APP.slots[4].used, "delete: asked");
+        shot("111_ask_delete");
+        btn(BTN_LEFT);
+        CHECK(!APP.ask && APP.slots[4].used && APP.start_slot == 4 && !strcmp(APP.toast, "KEPT"), "delete: < no, kept");
         loupe_pad(4, 100, 1); loupe_pad(4, 100, 0);
+        btn(BTN_RIGHT);
         CHECK(!APP.slots[4].used && APP.start_slot == -1, "start-up: slot 5 deleted, none to start with");
         APP.page = PG_MAIN;
         run_ms(2000);
@@ -7255,7 +7393,7 @@ int main(int argc, char **argv)
         turn(0, 1, 1);
         CHECK(APP.sess_mode == SM_LOAD, "left off: LOAD");
         loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);
-        loupe_pad(6, 100, 1); loupe_pad(6, 100, 0);   /* (over loops: twice) */
+        btn(BTN_RIGHT);                          /* (over loops: asked) */
         run_ms(100);
         CHECK(looper_has_loop(&LP.t[2]) && APP.cur_slot == 6 && synth_engine(0) == e_def, "left off: slot 7 loaded");
         run_ms(4500);
