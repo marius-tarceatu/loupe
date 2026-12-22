@@ -72,14 +72,14 @@ for (const k of Object.keys(REL)) writeFileSync(join(rdl, `loupe-smk37-${k}-0.9-
 writeFileSync(join(rdl, 'SHA256SUMS'), '');
 execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), rdl, site2, '9876543210fedcba', '2026-12-13T12:00:00Z',
   '--tag', 'v0.9-beta'], { stdio: 'inherit' });
-execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), dl, site2, 'abcdef0123456789', '2026-12-14T09:00:00Z',
-  '--dir', 'dev'], { stdio: 'inherit' });
+execFileSync('node', [join(ROOT, 'tools/site_packages.mjs'), dl, site2, 'abcdef0123456789', '2026-12-14T09:07:00Z',
+  '--build', '89', '--dir', 'dev'], { stdio: 'inherit' });
 {
   const r = JSON.parse(readFileSync(join(site2, 'firmware/packages.json'), 'utf8'));
   const d = JSON.parse(readFileSync(join(site2, 'firmware/dev/packages.json'), 'utf8'));
   check(r.version === '0.9 beta' && r.tag === 'v0.9-beta' && r.packages[0].file === 'loupe-smk37-elite-0.9-beta.fwsc'
     && r.packages.every((p) => /_809$/.test(p.product)) && existsSync(join(site2, 'firmware/loupe-smk37-mke-0.9-beta.fwsc'))
-    && d.version === 'DEV' && !d.tag && d.packages[0].file === 'loupe-smk37-elite.fwsc'
+    && d.version === 'DEV' && !d.tag && d.build === '89' && !r.build && d.packages[0].file === 'loupe-smk37-elite.fwsc'
     && existsSync(join(site2, 'firmware/dev/loupe-smk37-elite.fwsc')),
     `site_packages: a release (${r.version}, ${r.tag}) in firmware/, the development build in firmware/dev/`);
   const bad = join(tmp, 'bad');
@@ -271,7 +271,7 @@ try {
   const build = await text('#build');
   const tags = await page.$$eval('#models .tag', (t) => t.map((x) => x.textContent));
   check(/Development build/.test(build) && /abcdef0/.test(build) && /abcdef0/.test(await text('#src-commit'))
-    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: not tried yet,MKE-P37: not tried yet',
+    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: works (reported by users),MKE-P37: not tried yet',
     `page: the build and the models it has (${build}; ${tags.join(', ')})`);
 
   await plug({});
@@ -341,8 +341,8 @@ try {
   await plug({ identity: 'SMK-37 Pro_016', name: 'SMK-37 Pro', expect: img('pro'), loader: 'ota-SMK-37 Pro_800',
     back: 'SMK-37 Pro_800', backName: 'Loupe SMK-37' });
   s = await run('#connect');
-  check(s.pkg === 'loupe-smk37-pro.fwsc (not tried on this model yet)' && /not tried on one yet/.test(s.note) && s.can,
-    `an SMK-37 Pro: its own package, said untried (${s.note})`);
+  check(s.pkg === 'loupe-smk37-pro.fwsc' && !/not tried/.test(s.note) && s.can,   // (21 Dec: users report it works)
+    `an SMK-37 Pro: its own package (${s.note})`);
   s = await run('#install');
   check(/^Done/.test(s.status) && s.bad === 0 && s.identity === 'SMK-37 Pro_800', 'an SMK-37 Pro gets the Pro package');
 
@@ -415,6 +415,10 @@ try {
     await page.evaluate(() => localStorage.removeItem('loupe-install-channel'));
     await page.reload();
     await page.waitForFunction(() => document.getElementById('build').textContent.length > 0);
+    check(await page.$eval('#channel-row', (e) => e.classList.contains('hidden'))
+      && /^Loupe 0\.9 beta/.test(await text('#build')), 'release site: the release alone, without ?dev');
+    await page.goto(url + '?dev');                 // (20 Dec: the development build only with ?dev)
+    await page.waitForFunction(() => document.getElementById('build').textContent.length > 0);
     const v = await page.evaluate(() => {
       const sel = document.getElementById('channel'), b = document.getElementById('build');
       return { shown: !document.getElementById('channel-row').classList.contains('hidden'), value: sel.value,
@@ -423,7 +427,7 @@ try {
         tags: document.querySelectorAll('#models .tag').length };
     });
     check(v.shown && v.value === 'release' && /^Loupe 0\.9 beta \(the release\)$/.test(v.opts[0])
-      && /^Development build, .*2026 \(newer, for testing\)$/.test(v.opts[1]) && /^released /.test(v.build)
+      && /^Development build 89, .*2026, \d\d:07( [AP]M)? \(newer, for testing\)$/.test(v.opts[1]) && /^released /.test(v.build)
       && /releases\/tag\/v0\.9-beta$/.test(v.link) && /9876543/.test(v.src) && v.tags === 3,
       `release site: the release chosen, the development build offered (${v.opts.join(' | ')}; ${v.build})`);
     await plug({ identity: 'SMK-37 Elite_016', name: 'SMK-37 Elite', expect: Array.from(logicalImage(REL.elite)),

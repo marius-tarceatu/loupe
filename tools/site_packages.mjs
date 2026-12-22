@@ -5,24 +5,25 @@
 // packages need (GPL-3.0; Apache-2.0 for the JieLi SDK files they carry).
 //
 //   node tools/site_packages.mjs <the build's packages folder> <site folder> <commit> [date] [--dir D] [--tag vX.Y]
+//        [--build N]
 //
 // Into <site>/firmware/, or <site>/firmware/D/ with --dir (the pages workflow: the newest release in firmware/, the
 // newest build of main in firmware/dev/). A development build's packages are loupe-smk37-<model>.fwsc (identity _800,
 // version "DEV"); a release's are loupe-smk37-<model>-X.Y[-beta].fwsc (identity _8XY, version "X.Y beta"), and --tag
-// names its GitHub release.
+// names its GitHub release; --build is a development build's number, for the Install page's list.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { productOf } from '../web/fm1pkg.js';
 
 const args = process.argv.slice(2), opt = {};
-for (const k of ['--dir', '--tag']) {
+for (const k of ['--dir', '--tag', '--build']) {
   const i = args.indexOf(k);
   if (i >= 0) { opt[k.slice(2)] = args[i + 1]; args.splice(i, 2); }
 }
 const [src, site, commit = '', date = new Date().toISOString()] = args;
 if (!src || !site) {
-  console.error('usage: node tools/site_packages.mjs <packages folder> <site folder> <commit> [date] [--dir D] [--tag vX.Y]');
+  console.error('usage: node tools/site_packages.mjs <packages folder> <site folder> <commit> [date] [--dir D] [--tag vX.Y] [--build N]');
   process.exit(2);
 }
 // the models in the order the page lists them; tested: Loupe has run on one (the others are built, not tried yet)
@@ -64,6 +65,6 @@ const name = release ? release.replace('-', ' ') : 'DEV';
 const here = new URL('..', import.meta.url).pathname;
 copyFileSync(join(here, 'LICENSE'), join(out, 'LICENSE'));
 copyFileSync(join(here, 'LICENSES/Apache-2.0.txt'), join(out, 'Apache-2.0.txt'));
-const manifest = { version: name, ...(opt.tag ? { tag: opt.tag } : {}), commit, date, packages };
+const manifest = { version: name, ...(opt.tag ? { tag: opt.tag } : {}), ...(opt.build ? { build: opt.build } : {}), commit, date, packages };
 writeFileSync(join(out, 'packages.json'), JSON.stringify(manifest, null, 2) + '\n');
 console.log(`${join('firmware', opt.dir || '')}/: Loupe ${name} (${commit.slice(0, 7)}), ${packages.map((p) => p.product).join(', ')}`);

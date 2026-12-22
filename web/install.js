@@ -111,7 +111,10 @@ async function getJSON(url) {
   return r.json();
 }
 const dayOf = (m) => m.date ? new Date(m.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-const nameOf = (m) => m.version === 'DEV' ? 'Development build' : `Loupe ${m.version}`;
+// (22 Dec) a development build also with its number and the time it was made, the viewer's own: there can be several a day
+const timeOf = (m) => m.date ? new Date(m.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
+const whenOf = (m) => m.date && m.version === 'DEV' ? `${dayOf(m)}, ${timeOf(m)}` : dayOf(m);
+const nameOf = (m) => m.version === 'DEV' ? 'Development build' + (m.build ? ` ${m.build}` : '') : `Loupe ${m.version}`;
 
 async function loadManifest() {
   let main, dev = null;
@@ -131,7 +134,7 @@ async function loadManifest() {
     for (const c of channels) {
       const o = document.createElement('option');
       o.value = c.key;
-      o.textContent = c.key === 'dev' ? `Development build, ${dayOf(c.manifest)} (newer, for testing)`
+      o.textContent = c.key === 'dev' ? `${nameOf(c.manifest)}, ${whenOf(c.manifest)} (newer, for testing)`
         : `${nameOf(c.manifest)} (the release)`;
       sel.append(o);
     }
@@ -161,7 +164,7 @@ function use(key) {
   const c = channels.find((x) => x.key === key) || channels[0];
   manifest = c.manifest;
   entries = manifest.packages.map((p) => ({ ...p, pkg: c.base + p.file }));
-  const when = dayOf(manifest);
+  const when = whenOf(manifest);
   const c7 = manifest.commit ? manifest.commit.slice(0, 7) : '';
   $('build').textContent = channels.length > 1 ? (manifest.tag ? `released ${when}` : `commit ${c7}`)
     : nameOf(manifest) + (when ? `, ${when}` : '') + (c7 ? ` (${c7})` : '');

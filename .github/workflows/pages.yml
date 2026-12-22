@@ -48,6 +48,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
         with:
           ref: ${{ steps.run.outputs.sha }}
+          fetch-depth: 0                     # (the development build's number and time: the newest commit that changed it)
       - name: Tools (clang, wasm-ld)
         run: |
           which wasm-ld || { sudo apt-get update && sudo apt-get install -y lld; }
@@ -61,6 +62,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "${{ steps.run.outputs.run }}" -R "$GITHUB_REPOSITORY" -n packages -D "$RUNNER_TEMP/packages"
+          # the development build's number ("... (build 89)") and when it was built, from the newest commit that changed the
+          # firmware: a change to the site alone doesn't look like a new build
+          FW=$(git log -1 --format=%H -- src firmware third_party build.sh tools/build_fw.py)
+          NUM=$(git show -s --format=%s "$FW" | sed -nE 's/.*\(build ([0-9]+)\).*/\1/p')
+          MADE=$(gh run list -R "$GITHUB_REPOSITORY" -w build -b main -e push -s success -L 50 --json headSha,updatedAt \
+            -q "[.[] | select(.headSha == \"$FW\")][0].updatedAt // \"\"" || true)
+          [ -n "$MADE" ] || MADE=$(git show -s --format=%cI "$FW")
+          echo "Development build ${NUM:-?}, $MADE, commit $FW"
           read -r TAG WHEN < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" \
             -q '[.[] | select(.draft | not)][0] | "\(.tag_name // "") \(.published_at // "")"')
           if [ -n "$TAG" ]; then
@@ -68,10 +77,10 @@ jobs:
             REL=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
             node tools/site_packages.mjs "$RUNNER_TEMP/release" build/web "$REL" "$WHEN" --tag "$TAG"
             node tools/site_packages.mjs "$RUNNER_TEMP/packages" build/web "${{ steps.run.outputs.sha }}" \
-              "$(git show -s --format=%cI HEAD)" --dir dev
+              "$MADE" --build "$NUM" --dir dev
           else
             node tools/site_packages.mjs "$RUNNER_TEMP/packages" build/web "${{ steps.run.outputs.sha }}" \
-              "$(git show -s --format=%cI HEAD)"
+              "$MADE" --build "$NUM"
           fi
           ls -lR build/web/firmware
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa   # v3.0.1
