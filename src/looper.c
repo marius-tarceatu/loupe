@@ -396,7 +396,10 @@ static void start_overdub(int i)
         need_pass(i);
 }
 
-/* quantize: recompute every event's etick from its played tick, then sort by etick (stable) */
+/* quantize: recompute every event's etick from its played tick, then sort by etick (stable). (22 Dec) A note's end moves
+ * with its start, but never past the next start of the same note: a note struck again under the sustain pedal ends just
+ * as the next begins, and an end that moved further than that start cut the new note off as it began */
+#define Q_OFS 960                /* (eticks before the wrap, kept above 0: a note-off can move back over the loop's start) */
 static void rebuild(track_lp_t *t)
 {
     int16_t last[128];
@@ -427,8 +430,21 @@ static void rebuild(track_lp_t *t)
         } else if (e->kind == EV_NOTEOFF) {
             d = last[e->d1 & 127];
         }
-        e->etick = (uint16_t)modp(e->tick + d, t->len);
+        e->etick = (uint16_t)(e->tick + d + Q_OFS);
     }
+    lp_memset(last, 0xFF, sizeof last);             /* the next start of each note, from the end back (round the loop) */
+    for (i = n; i-- > 0;)
+        if (t->ev[ridx[i]].kind == EV_NOTEON)
+            last[t->ev[ridx[i]].d1 & 127] = (int16_t)(uint16_t)(t->ev[ridx[i]].etick + t->len);
+    for (i = n; i-- > 0;) {
+        lev_t *e = &t->ev[ridx[i]];
+        if (e->kind == EV_NOTEON)
+            last[e->d1 & 127] = (int16_t)e->etick;
+        else if (e->kind == EV_NOTEOFF && e->etick > (uint16_t)last[e->d1 & 127])
+            e->etick = (uint16_t)last[e->d1 & 127];
+    }
+    for (i = 0; i < n; i++)
+        t->ev[i].etick = (uint16_t)modp((int32_t)t->ev[i].etick - Q_OFS, t->len);
     for (i = 1; i < n; i++) {                       /* by etick, stable */
         lev_t v = t->ev[i];
         j = i;
@@ -474,6 +490,9 @@ static void finalize(int i)
 }
 
 /* ------------------------------------------------------------- recording --- */
+/* how far apart quantize and swing can move two events (at most a beat; half a short loop) */
+static int32_t near_ticks(const track_lp_t *t) { return t->len / 2 < LP_PPQN ? t->len / 2 : LP_PPQN; }
+
 static void rec_event(int i, int32_t p, int kind, int d1, int d2)
 {
     track_lp_t *t = &LP.t[i];
@@ -510,10 +529,51 @@ static void rec_event(int i, int32_t p, int kind, int d1, int d2)
         e.cyc = (uint8_t)(diff < -(int32_t)t->len / 2 ? t->wraps + 1 : t->wraps);
     }
     at = upper_bound(t, e.etick);
+    if (kind == EV_NOTEOFF) {                        /* (as in rebuild: not past the next start of the same note, an
+                                                      * older pass's) */
+        uint16_t c, j = at;
+        for (c = 0; c < t->nev; c++) {
+            const lev_t *o;
+            j = (uint16_t)(j ? j - 1 : t->nev - 1);
+            o = &t->ev[j];
+            if (modp((int32_t)e.etick - o->etick, t->len) >= near_ticks(t))
+                break;
+            if (o->kind == EV_NOTEON && o->d1 == e.d1 && o->born != e.born && vis(t, o)
+                && modp((int32_t)o->tick - p, t->len) < near_ticks(t)) {
+                e.etick = o->etick;
+                at = j;
+            }
+        }
+    }
     for (k = t->nev; k > at; k--)
         t->ev[k] = t->ev[k - 1];
     t->ev[at] = e;
     t->nev++;
+    if (kind == EV_NOTEON) {                         /* (and the end of the same note before it, moved past it: back) */
+        uint16_t c, j = at;
+        for (c = 1; c < t->nev; c++) {
+            lev_t o;
+            int32_t d;
+            j = (uint16_t)(j + 1 < t->nev ? j + 1 : 0);
+            o = t->ev[j];
+            d = modp((int32_t)o.etick - e.etick, t->len);
+            if (d >= near_ticks(t))
+                break;
+            if (!d || o.kind != EV_NOTEOFF || o.d1 != e.d1 || !vis(t, &o)
+                || modp(p - (int32_t)o.tick, t->len) >= near_ticks(t))
+                continue;
+            o.etick = e.etick;
+            o.cyc = e.cyc;
+            for (k = j; k + 1 < t->nev; k++)          /* out of its place, in just before the new start */
+                t->ev[k] = t->ev[k + 1];
+            if (j < at)
+                at--;
+            for (k = (uint16_t)(t->nev - 1); k > at; k--)
+                t->ev[k] = t->ev[k - 1];
+            t->ev[at++] = o;
+            j = at;                                  /* (the new start's place now) */
+        }
+    }
     cursor_dirty[i] = 1;
 }
 

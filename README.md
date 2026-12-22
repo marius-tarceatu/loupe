@@ -241,6 +241,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 
 ## Quantize and knob recording (step 5)
 
+- a note's end moves with its start, but never past the same note's next start (22 Dec: with the sustain pedal, where a
+  repeated note ends as it begins again, up to half of those were cut as they began)
 - the loop page (SEQ): quantize on / off, grid, strength, overdub or replace, swing (any track), loop length
   (turn right: double, left: halve; undoable) and knob moves (turn left: clear them, keeping the notes; undoable)
 - knob moves, pitch bend, mod wheel and pressure are recorded like automation: in an overdub a new move replaces the
@@ -419,6 +421,8 @@ a grand (A0, C2, C3, C4 and C6, C4 at four velocities): `tools/gen_piano.py` mak
   noise (KNOCK)
 - a note's partials come from two places in the stereo field (SPREAD)
 - letting go brings the damper down (DAMP how fast; the bass slower); from F6 up there are none, as on a piano
+- (22 Dec) the treble's upper partials fall faster than first drawn (C6 was ~10 dB too bright above 2 kHz), the strike
+  rises a little slower, and GRAND's felt is softer than the grand measured (HARD 50; 64 matches it)
 - up to 16 notes sharing 160 partials: when many sound, a new note leaves out the ones they would hide
 - a chord starts with every note's loudest partials and the thump, the rest join within a few ms: all at once took the
   time of ~20 blocks and crackled (22 Dec)

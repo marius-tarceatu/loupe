@@ -57,7 +57,7 @@ static const ppage_t PAGES_PIANO[2] = {
 
 /*                               HARD STRK DEC DAMP UNIS BRIT KNCK VEL  STRT PRMT SPRD PART TONE LID TUNE VOL */
 static const xpreset_t PIANO_PRESETS[] = {
-    {"GRAND",         {64, 64, 64, 74, 30, 64, 50, 110,      64, 127, 64, 127, 64, 127, 24, 100}},
+    {"GRAND",         {50, 64, 64, 74, 30, 64, 50, 110,      64, 127, 64, 127, 64, 127, 24, 100}},
     {"MELLOW GRAND",  {36, 70, 70, 70, 28, 54, 44, 104,      64, 127, 64, 127, 58, 116, 24, 112}},
     {"BRIGHT GRAND",  {92, 54, 60, 78, 32, 78, 50, 112,      66, 118, 70, 127, 72, 127, 24, 92}},
     {"UPRIGHT",       {66, 58, 44, 66, 56, 52, 84, 108,      92, 100, 40, 110, 56, 108, 24, 100}},
@@ -433,7 +433,7 @@ static void piano_note(int p, int note, int vel, int on)
     ni = lp_clamp(note, PN_LO, PN_HI) - PN_LO;
     vel = lp_clamp(vel, 1, 127);
     v->att = 0;
-    v->atts = (int16_t)(32767 * 726 / (1500 + (127 - vel) * 4000 / 127));
+    v->atts = (int16_t)(32767 * 726 / (4000 + (127 - vel) * 5000 / 127));
     vg = vel_gain(vel, m[PN_VEL]);
     /* the hammer: how many dB (x 16) its spectrum falls a kHz: 32 e^(-v / 74), v the velocity (HARD: the felt) */
     h_q = 80 + (vel - 80) * m[PN_VEL] / 110;

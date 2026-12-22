@@ -89,6 +89,49 @@ static void run_frames(long n)
 
 static void run_ms(int ms) { run_frames((long)ms * LP_SR / 1000); }
 
+/* (22 Dec) quantize against repeated notes: on track t, the notes whose sound ends far too early (their end, moved
+ * with their start, came after the same note's next start, and cut that one). A note's end is the next event of its
+ * pitch; it may lose at most two moves of the grid (g ticks) */
+static int notes_cut(int t, int g, int *notes)
+{
+    const track_lp_t *k = &LP.t[t];
+    int i, j, cut = 0;
+    *notes = 0;
+#define VIS(e) ((e)->born <= k->cur_pass && (!(e)->dead || (e)->dead > k->cur_pass))
+    for (i = 0; i < k->nev; i++) {
+        const lev_t *e = &k->ev[i], *o = 0;
+        int raw = k->len, q;
+        if (e->kind != EV_NOTEON || !VIS(e))
+            continue;
+        (*notes)++;
+        for (j = 1; j < k->nev && !o; j++) {
+            const lev_t *f = &k->ev[(i + j) % k->nev];
+            if (f->d1 == e->d1 && VIS(f) && (f->kind == EV_NOTEOFF || f->kind == EV_NOTEON))
+                o = f;
+        }
+        for (j = 0; j < k->nev; j++) {           /* as played: the end after it, of its own pass */
+            const lev_t *f = &k->ev[j];
+            int d = (f->tick - e->tick + k->len) % k->len;
+            if (f->d1 == e->d1 && f->kind == EV_NOTEOFF && f->born == e->born && d > 0 && d < raw)
+                raw = d;
+        }
+        q = o ? (o->etick - e->etick + k->len) % k->len : 0;
+        if (!o || o->kind != EV_NOTEOFF || q + 2 * g < raw)
+            cut++;
+    }
+#undef VIS
+    return cut;
+}
+
+static void midi3(int a, int b, int c)
+{
+    uint8_t m[3];
+    m[0] = (uint8_t)a; m[1] = (uint8_t)b; m[2] = (uint8_t)c;
+    loupe_midi_in(m, 3);
+}
+
+static void run_to_g(int32_t g) { while (LP.gtick < g && LP.xport != XP_STOPPED) run_frames(128); }
+
 /* the engines measured dry: the effects bypassed (their fade and tails done) */
 static void fx_dry(int on)
 {
@@ -5954,6 +5997,95 @@ int main(int argc, char **argv)
             CHECK(!APP.pedal_on && !APP.pedal && mo_find(m0, 0x84, n0 + 16) >= 0, "SUSTAIN PEDAL off: the pedal does nothing");
             loupe_pedal(0);
             APP.pedal_on = 1;
+        }
+        {   /* (22 Dec) quantize with the pedal: a note struck again while it holds ends and begins at the same moment;
+             * quantize moved that end by the first strike's distance to the grid and the start by its own, so half of
+             * the time the new note was cut as it began (Marius: "even more plucked" with quantize) */
+            static const uint8_t GR[4] = {QG_16, QG_8, QG_8T, QG_32};
+            int T = 5, sel0 = APP.sel, cin = LP.countin, c, r, n, cut, notes, eng0 = synth_engine(5);
+            uint32_t rnd = 12345;
+            loupe_pedal(0);
+            looper_stop(0);
+            run_ms(50);
+            LP.countin = 0;
+            APP.sel = T;
+            synth_set_engine(T, ENG_VA);
+            for (c = 0; c < 4; c++) {
+                int32_t base;
+                looper_clear(T);
+                looper_set_swing(T, c == 3 ? 90 : 0);
+                looper_set_quant(T, 1, GR[c], 100);
+                looper_rec_button(T);
+                run_ms(20);
+                base = LP.t[T].rec_start;
+                for (r = 0; r < 3; r++) {        /* a first take, then two cycles over it, each its own notes */
+                    int32_t at = base + r * 3840;
+                    midi3(0xB0, 64, 127);
+                    for (n = 0; n < 40; n++) {
+                        rnd = rnd * 1103515245u + 12345u;
+                        run_to_g(at + n * 90 + (int32_t)(rnd >> 16 & 63u));
+                        midi3(0x90, 48 + r * 4 + (int)(rnd >> 24) % 3, 90);
+                        run_frames(1024);
+                        midi3(0x80, 48 + r * 4 + (int)(rnd >> 24) % 3, 0);
+                        if (n % 9 == 8) {        /* the pedal changed */
+                            midi3(0xB0, 64, 0);
+                            run_frames(512);
+                            midi3(0xB0, 64, 127);
+                        }
+                        if (n == 39 && r == 0) {
+                            looper_rec_button(T);            /* closes at the bar */
+                        }
+                    }
+                    midi3(0xB0, 64, 0);
+                    run_to_g(at + 3840 + 4);
+                    if (r == 0) {
+                        cut = notes_cut(T, QG_TICKS[GR[c]], &notes);
+                        printf("   quantize %s: %d notes, %d cut\n", QG_NAME[GR[c]], notes, cut);
+                        CHECK(LP.t[T].len == 3840 && notes == 40 && !cut, "quantize, a take with the pedal: no repeated note cut short");
+                        looper_rec_button(T);                /* over it */
+                    }
+                }
+                looper_rec_button(T);
+                run_ms(20);
+                cut = notes_cut(T, QG_TICKS[GR[c]], &notes);
+                CHECK(notes == 120 && !cut, "quantize, notes recorded over it with the pedal: none cut short");
+                looper_set_quant(T, 1, QG_8, 100);
+                n = notes_cut(T, 240, &notes);
+                looper_set_quant(T, 0, QG_8, 100);
+                looper_set_swing(T, 0);
+                cut = notes_cut(T, 0, &notes);
+                CHECK(!n && !cut, "quantize to 1/8, then off: none cut, off is as played");
+                looper_stop(0);
+                run_ms(50);
+            }
+            /* over an older note: one that ends just before it, moved later, still ends by its start */
+            looper_clear(T);
+            looper_set_quant(T, 1, QG_16, 100);
+            looper_rec_button(T);
+            run_ms(5);
+            {
+                int32_t b = LP.t[T].rec_start;
+                run_to_g(b + 1210);
+                midi3(0x90, 60, 90);                         /* plays at 1200 */
+                run_to_g(b + 1600);
+                midi3(0x80, 60, 0);
+                looper_rec_button(T);
+                run_to_g(b + 1920 + 10);
+                looper_rec_button(T);
+                run_to_g(b + 1920 + 1025);
+                midi3(0x90, 60, 90);                         /* plays at 1080: 50 later */
+                run_to_g(b + 1920 + 1180);
+                midi3(0x80, 60, 0);
+                run_ms(20);
+                cut = notes_cut(T, 40, &notes);
+                CHECK(notes == 2 && !cut, "quantize, a note recorded just before an older one: that one not cut");
+            }
+            looper_stop(0);
+            run_ms(50);
+            looper_clear(T);
+            synth_set_engine(T, eng0);
+            LP.countin = (uint8_t)cin;
+            APP.sel = (uint8_t)sel0;
         }
         /* the scale: C MAJOR plays C for C#; D MAJOR plays B for C (between B and C#: the lower) */
         APP.scale = SC_MAJOR;
