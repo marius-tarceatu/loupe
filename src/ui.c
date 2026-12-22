@@ -1347,16 +1347,15 @@ static void global_page3(void)
     y = GL_Y0 + 3 * GL_ROW;
     b[0] = 0;
     meter_cat(b, num, den);
-    if (wait) {                                  /* (22 Dec) the loops are in another one: a new song in this one? */
-        scat(b, "?");
-        gfx_text(10, y + 4, &FONT_L, b, C_ACC);
+    if (wait) {                                  /* (22 Dec) the song is in another one: it goes, or this doesn't */
+        gfx_text(10, y + 2, &FONT_L, b, C_ACC);
         b[0] = 0;
-        scat(b, "THE LOOPS ARE IN ");
+        scat(b, "YOUR SONG IS IN ");
         meter_cat(b, looper_meter_num(), looper_meter_den());
-        gfx_text_r(232, y + 6, &FONT_S, b, C_INK);
-        gfx_text_r(232, y + 24, &FONT_S, "YES CLEARS THEM ALL", C_REC_SOFT);
-        gfx_text_r(232, y + 42, &FONT_S, "AND KEEPS THE SOUNDS", C_SOFT);
-        ask_boxes(182, 48);
+        gfx_text_r(232, y + 4, &FONT_S, b, C_INK);
+        gfx_text_r(232, y + 21, &FONT_S, "TRACKS AND SOUNDS STAY", C_SOFT);
+        gfx_text_c(SCR_W / 2, y + 43, &FONT_M, "DELETE THE SONG?", C_REC_SOFT);
+        ask_boxes(186, 48);
         return;
     }
     gfx_text(10, y + 6, &FONT_L, b, C_INK);

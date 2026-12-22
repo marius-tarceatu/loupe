@@ -2039,7 +2039,7 @@ static void ask_answer(int yes)
     APP.ask = ASK_NONE;
     APP.dirty = 1;
     if (!yes) {
-        toast(kind == ASK_SAVE ? "NOT SAVED" : kind == ASK_DELETE ? "KEPT" : kind == ASK_METER ? "THE LOOPS STAY" : "CANCELLED");
+        toast(kind == ASK_SAVE ? "NOT SAVED" : kind == ASK_DELETE ? "KEPT" : kind == ASK_METER ? "THE SONG STAYS" : "CANCELLED");
         return;
     }
     if (kind != ASK_DELETE && kind != ASK_PATCH && recording()) {
@@ -2070,7 +2070,16 @@ static void ask_answer(int yes)
         APP.song[0] = 0;                         /* (another song from here) */
         APP.cur_slot = -1;
         jam_touch = 1;
-        toast("NEW SONG: THE SOUNDS STAY");
+        {
+            char m[40], d[4];
+            scopy(m, "SONG DELETED: NOW IN ", sizeof m);
+            fmt_int(d, APP.mt_num);
+            cat(m, d, sizeof m);
+            cat(m, "/", sizeof m);
+            fmt_int(d, APP.mt_den);
+            cat(m, d, sizeof m);
+            toast(m);
+        }
         break;
     default: break;
     }
@@ -2654,9 +2663,9 @@ static void knob_turn(int k, int delta, int pick)
             APP.ask = ASK_NONE;
             if (num == looper_meter_num() && den == looper_meter_den() && g == looper_meter_groups())
                 break;                           /* (back where it was) */
-            if (any_music() && num * (16 / den) != looper_meter_num() * (16 / looper_meter_den())) {
-                /* (22 Dec) bars of another length: the loops recorded don't fit them. Shown as it is turned; > starts
-                 * a new song in it, < keeps the loops and their time signature */
+            if (any_music() && (num != looper_meter_num() || den != looper_meter_den())) {
+                /* (22 Dec) another time signature is another song (Marius): shown as it is turned; > deletes the song
+                 * and starts one in it on the same tracks, < keeps it. (The grouping alone changes at once) */
                 APP.mt_num = (uint8_t)num;
                 APP.mt_den = (uint8_t)den;
                 APP.mt_groups = (uint16_t)g;

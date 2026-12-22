@@ -7125,11 +7125,19 @@ int main(int argc, char **argv)
         turn(1, 1, 1);                           /* 3/8 */
         CHECK(APP.ask == ASK_METER && APP.mt_num == 3 && APP.mt_den == 8 && looper_meter_num() == 3 && looper_meter_den() == 4,
               "meter: over loops, 3/8 is only asked for");
-        turn(0, 1, 3);                           /* 6/8: as long as 3/4 */
-        CHECK(!APP.ask && looper_meter_num() == 6 && looper_meter_den() == 8 && looper_has_loop(&LP.t[2]),
-              "meter: 3/4 to 6/8, the bar as long: the loops go on in it");
+        turn(0, 1, 3);                           /* 6/8: as long as 3/4, another one all the same */
+        CHECK(APP.ask == ASK_METER && APP.mt_num == 6 && looper_meter_num() == 3, "meter: 6/8 over 3/4: asked too");
+        APP.dirty = 1;
+        turn(0, -1, 3);
+        turn(1, -1, 1);
+        CHECK(!APP.ask && looper_meter_num() == 3 && looper_meter_den() == 4, "meter: turned back to 3/4: nothing asked");
+        turn(2, 1, 1);                           /* 3 as one group of three */
+        CHECK(!APP.ask && looper_meter_groups() == 1 && looper_has_loop(&LP.t[2]), "meter: the grouping alone changes at once");
+        turn(2, -1, 1);
+        turn(1, 1, 1);
+        turn(0, 1, 3);
         turn(0, 1, 1);
-        CHECK(APP.ask == ASK_METER && APP.mt_num == 7 && looper_meter_num() == 6, "meter: 7/8: asked");
+        CHECK(APP.ask == ASK_METER && APP.mt_num == 7 && looper_meter_num() == 3, "meter: 7/8: asked");
         turn(2, 1, 1);
         CHECK(APP.ask == ASK_METER && APP.mt_groups == 0x25 && looper_meter_groups() != 0x25, "meter: ... its grouping picked meanwhile");
         APP.dirty = 1;
@@ -7142,17 +7150,18 @@ int main(int argc, char **argv)
         APP.padmode = PM_LOOPS;
         btn(BTN_LEFT);
         run_ms(20);
-        CHECK(!APP.ask && looper_meter_num() == 6 && looper_has_loop(&LP.t[2]) && LP.t[2].len == 6 * LP_PPQN
+        CHECK(!APP.ask && looper_meter_num() == 3 && looper_has_loop(&LP.t[2]) && LP.t[2].len == 6 * LP_PPQN
               && !strcmp(APP.song, "WALTZ"), "meter: < no: the loops and their time signature stay");
         turn(0, 1, 1);
         btn(BTN_GLOBE);                          /* the page left: no */
         run_ms(20);
-        CHECK(!APP.ask && looper_meter_num() == 6 && looper_has_loop(&LP.t[2]), "meter: its page left: no");
+        CHECK(!APP.ask && looper_meter_num() == 3 && looper_has_loop(&LP.t[2]), "meter: its page left: no");
         APP.page = PG_GLOBAL;
         APP.gpage = 2;
         looper_scene(1, 1);                      /* (a loop in another scene goes too) */
         run_ms(20);
-        turn(0, 1, 1);
+        turn(1, 1, 1);
+        turn(0, 1, 4);
         btn(BTN_PLAY);
         run_ms(200);
         i = synth_engine(2);
@@ -7163,6 +7172,7 @@ int main(int argc, char **argv)
         CHECK(!APP.ask && looper_meter_num() == 7 && looper_meter_den() == 8 && looper_meter_groups() == 0x15 && ok
               && LP.xport == XP_STOPPED && LP.scene == 0 && synth_engine(2) == i && !APP.song[0],
               "meter: > yes: a new song in 7/8, every scene's loops gone, the sounds kept");
+        CHECK(!strcmp(APP.toast, "SONG DELETED: NOW IN 7/8"), "meter: ... and says so");
         turn(0, -1, 1);
         turn(0, 1, 1);
         CHECK(!APP.ask && looper_meter_num() == 7, "meter: with no loops, nothing to ask");
