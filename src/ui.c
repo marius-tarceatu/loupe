@@ -1811,51 +1811,68 @@ static void chord_page(void)
     }
 }
 
+/* a rate row: the six rates, pills 24 wide ("1/16T" is 22) */
+static void arp_rates(int y, int cur, int on)
+{
+    int i, x = 232 - AR_COUNT * 24 - (AR_COUNT - 1);
+    for (i = 0; i < AR_COUNT; i++, x += 25) {
+        int lit = i == cur;
+        gfx_round(x, y + GL_MID - 9, 24, 18, 3, lit ? GL_LIT(on) : C_LANE);
+        gfx_text_c(x + 12, y + GL_MID - 8, &FONT_S, ARP_RATE_NAME[i], lit ? (on ? C_ACC_INK : C_BG) : C_SOFT);
+    }
+}
+
+/* the ARP page (SHIFT + ARP), (22 Dec) in the GLOBE page's style: eight rows, one a knob; its second page, the chords */
 static void arp_page(void)
 {
-    static const char *const LBL[8] = {"ARP", "MODE", "RATE", "OCT", "GATE", "LTCH", "REPT", "R.RT"};
-    static const char *const NAME[8] = {"ARPEGGIATOR", "ARP MODE", "ARP RATE", "ARP OCTAVES", "ARP GATE",
-                                        "ARP LATCH", "NOTE REPEAT (DRUM TRACKS)", "NOTE REPEAT RATE"};
-    int t = APP.sel, i, k = APP.last_knob & 7;
+    static const char *const octs[4] = {"1", "2", "3", "4"};
+    int t = APP.sel, k = APP.last_knob < 8 ? APP.last_knob : 0, y, on;
     const arp_set_t *as = &ARP.s[t];
-    cell_t c[8];
-    char title[24], num[4], big[20];
+    char title[24], b[8];
     if (APP.apage) {
         chord_page();
         return;
     }
-    for (i = 0; i < 8; i++) {
-        c[i].label = LBL[i];
-        c[i].value[0] = 0;
-        c[i].frac = -1;
-    }
-    scat(c[0].value, as->on ? "ON" : "OFF");
-    scat(c[1].value, ARP_MODE_NAME[as->mode]);
-    scat(c[2].value, ARP_RATE_NAME[as->rate]);
-    fmt_int(c[3].value, as->oct);
-    c[3].frac = (as->oct - 1) * 256 / 3;
-    fmt_int(c[4].value, as->gate);
-    scat(c[4].value, "%");
-    c[4].frac = as->gate * 256 / 100;
-    scat(c[5].value, as->latch ? "ON" : "OFF");
-    scat(c[6].value, ARP.rep_on ? "ON" : "OFF");
-    scat(c[7].value, ARP_RATE_NAME[ARP.rep_rate]);
+    gl_y0 = 23;
+    gl_rh = 27;
+    gl_n = 8;
     title[0] = 0;
-    fmt_int(num, t + 1);
-    scat(title, num);
+    fmt_int(b, t + 1);
+    scat(title, b);
     scat(title, " ");
     scat(title, TRACK_NAME[t]);
     scat(title, " - ARP");
-    big[0] = 0;
-    if (k == 1)
-        scat(big, as->mode == AM_UPDN ? "UP AND DOWN" : as->mode == AM_PLAYED ? "AS PLAYED" : ARP_MODE_NAME[as->mode]);
-    else if (k == 3) {
-        fmt_int(big, as->oct);
-        scat(big, as->oct > 1 ? " OCTAVES" : " OCTAVE");
-    } else
-        scat(big, c[k].value);
-    knob_page(title, as->on ? "ON" : "OFF", c, NAME[k], big, c[k].frac, k < 6 ? "ARP: ON / OFF" : "NOTE REPEAT",
-              k < 6 ? "SHIFT+ARP: CHORDS" : "SHIFT: RATE", 0, 0);
+    header_bar(title, "1/2");
+
+    y = gl_row(0, 0, "ARPEGGIATOR", k == 0);
+    gl_switch(y, as->on, k == 0);
+
+    on = k == 1;
+    y = gl_row(1, 1, "MODE", on);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, as->mode == AM_UPDN ? "UP AND DOWN" : as->mode == AM_PLAYED ? "AS PLAYED"
+               : ARP_MODE_NAME[as->mode], on ? C_ACC : C_INK);
+
+    y = gl_row(2, 2, "RATE", k == 2);
+    arp_rates(y, as->rate, k == 2);
+
+    y = gl_row(3, 3, "OCTAVES", k == 3);
+    gl_choice(y, octs, 4, as->oct - 1, k == 3);
+
+    on = k == 4;
+    y = gl_row(4, 4, "GATE", on);
+    fmt_int(b, as->gate);
+    scat(b, "%");
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_slider(y, as->gate * 256 / 100, 0, on, 0);
+
+    y = gl_row(5, 5, "LATCH", k == 5);
+    gl_switch(y, as->latch, k == 5);
+
+    y = gl_row(6, 6, "NOTE REPEAT (DRUMS)", k == 6);
+    gl_switch(y, ARP.rep_on, k == 6);
+
+    y = gl_row(7, 7, "REPEAT", k == 7);
+    arp_rates(y, ARP.rep_rate, k == 7);
 }
 
 /* ----------------------------------------------------------------- draw --- */
