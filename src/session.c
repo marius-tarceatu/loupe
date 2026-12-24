@@ -17,7 +17,7 @@
  *                replace, len (2), the user patch it came from (1 + its slot, 0 none; 0 before 5 Dec); its 32 parameters; the drum sound edited and the 16 x 8 drum sound
  *                parameters; (v2) reverb send, delay send, transpose + 64, arp on, mode, rate, octaves, gate, latch,
  *                the octave on the keys (signed), 1 (the octave is kept: 0 before 5 Dec), the pan, 1 (the pan is
- *                kept: 0 before 10 Dec), the sidechain duck, the chorus / flanger send, 0; (v4, v5) its own
+ *                kept: 0 before 10 Dec; 24 Dec: 1 + its MIDI OUT channel, 1 off), the sidechain duck, the chorus / flanger send, 0; (v4, v5) its own
  *                effects (8: FX_LOW .. FX_CMP);
  *                the events, each tick (2), kind, d1, d2 (the loop each track plays)
  *   scenes (v3, v5; 6 Dec: written when anything is beyond scene 1): the song's scene, 0; then each track: the scene it
@@ -228,7 +228,7 @@ int session_save(int slot)
             w_u8((uint8_t)APP.oct[i]);           /* (5 Dec: the track's octave on the keys, and a 1 saying it's there) */
             w_u8(1);
             w_u8(synth_param(i, FX_PAN));        /* (10 Dec: the pan, and a 1 saying it's there; before: the middle) */
-            w_u8(1);
+            w_u8(1 + synth_param(i, FX_MOUT));   /* (24 Dec: and MIDI OUT, 0 off; before, and older firmware: a 1) */
             w_u8(synth_param(i, FX_DUCK));       /* (10 Dec: the sidechain's duck; before: 0, none) */
             w_u8(synth_param(i, FX_MOD));        /* (10 Dec: the chorus / flanger send; before: 0) */
             w_u8(synth_param(i, FX_VEL) + 1);    /* (17 Dec: 1 + the track's velocity; before: 0, all of it) */
@@ -446,6 +446,7 @@ static int parse(int slot, int apply)
             if (th[0] != ENG_DRUMS)
                 synth_set_param(i, FX_DLY, tx[1]);    /* (a kit's is its SP_E6, loaded above) */
             synth_set_param(i, FX_PAN, tx[12] ? tx[11] : 64);
+            synth_set_param(i, FX_MOUT, tx[12] ? tx[12] - 1 : 0);
             synth_set_param(i, FX_DUCK, tx[13]);
             synth_set_param(i, FX_MOD, tx[14]);
             synth_set_param(i, FX_VEL, tx[15] ? tx[15] - 1 : 127);

@@ -228,6 +228,9 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   crash or a pulled cable loses at most what was played since the last stop. SHIFT + GLOBE, knob 1 to **LAST JAM**,
   pad 1 brings it back (over loops: asked first); after power-up the screen says when one is kept. It has the
   16 KiB left after the patch bank (most jams; a bigger one is told once: save it to a slot)
+- **MIDI OUT** (24 Dec; PATCH, knob 4: OFF or channel 1-16) on any other track: it plays its own sound and sends its
+  notes, bend and mod wheel too, live and from the loop, over USB and the TRS jack (a Loupe sound and one in a DAW or
+  a synth, layered). Its knobs and fader aren't sent. Kept with the song; older firmware loads such a song without it
 - **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE (or SETUPS, see
   [Song setups](#song-setups), LAST JAM, or START-UP); SAVE asks for the song's name (22 Dec: a letter a knob, 8 of them;
   SONG and the slot's number to start with), and the list shows it. A session is everything: the loops, sounds, levels, mutes, quantize, swing,

@@ -1569,8 +1569,8 @@ static void patch_page(void)
                 cur = nd;
             D[nd++] = L[i];
         }
-        first = lp_clamp(cur - 4, 0, nd > 9 ? nd - 9 : 0);
-        for (row = 0; row < 9 && first + row < nd; row++) {
+        first = lp_clamp(cur - 4, 0, nd > 8 ? nd - 8 : 0);
+        for (row = 0; row < 8 && first + row < nd; row++) {   /* (24 Dec: 8 rows; MIDI OUT under them) */
             int v = D[first + row], y = 24 + row * 21, sel = first + row == cur;
             if (v == -1000) {                    /* the USER line */
                 gfx_text(10, y + 3, &FONT_S, "USER", C_ACC);
@@ -1600,6 +1600,20 @@ static void patch_page(void)
                 u[3] = 0;
                 gfx_text_r(230, y + 2, &FONT_S, u, C_ACC_DIM);
             }
+        }
+    }
+    {   /* (24 Dec) knob 4: the track's notes and wheels sent as MIDI too, while it plays its own sound */
+        int v = synth_param(t, FX_MOUT), on = APP.last_knob == 3, y = 195;
+        if (on)
+            gfx_fill(0, y, SCR_W, FOOT_Y - y, C_SEL);
+        gfx_fill(0, y - 1, SCR_W, 1, C_LINE);
+        gfx_text(10, y + 4, &FONT_S, "4  MIDI OUT", on ? C_ACC : C_INK);
+        num[0] = 0;
+        fmt_int(num, v);
+        {
+            char c[16] = "CHANNEL ";
+            scat(c, num);
+            gfx_text_r(230, y + 4, &FONT_S, v ? c : "OFF", v ? C_ACC : C_MUTED);
         }
     }
     gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);

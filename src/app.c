@@ -176,8 +176,8 @@ static void run(const cmd_t *c)
         }
         if (synth_engine(t) == ENG_EXT && c->b >= 8 && c->b < 16)
             break;                           /* an External knob's CC number: set, not recorded */
-        if (c->b == FX_VEL)
-            break;                           /* (17 Dec) the track's velocity: set, not recorded */
+        if (c->b == FX_VEL || c->b == FX_MOUT)
+            break;                           /* (17 Dec) the track's velocity, (24 Dec) its MIDI OUT: set, not recorded */
         looper_param(t, c->b, synth_param(t, c->b), old);
         break;
     }
@@ -2831,6 +2831,8 @@ static void knob_turn(int k, int delta, int pick)
         } else if (k == 2 && pick > 0) {         /* (22 Dec) knob 3 right: SAVE AS (as SHIFT + PATCH) */
             saveas_open(t);
             APP.sa_at = APP.now;
+        } else if (k == 3 && synth_engine(t) != ENG_EXT) {   /* (24 Dec) knob 4: MIDI OUT, off or a channel */
+            push(OP_PARAM, t, FX_MOUT, lp_clamp(synth_param(t, FX_MOUT) + pick, 0, 16));
         }
         break;
     case PG_SAVEAS:                              /* a letter a knob */

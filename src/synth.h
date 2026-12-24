@@ -206,8 +206,11 @@ enum { FX_REV = 32, FX_DLY = 33,                      /* the sends' ids (a drum 
        FX_DRV, FX_CMP,                                /* saturation, a one-knob compressor (0 off) */
        FX_LAST = FX_CMP,
        FX_MOD = 44,                                   /* the send into the chorus / flanger (modfx.inc) */
-       FX_VEL = 45 };                                 /* (17 Dec) how much the track follows velocity: 127 as played,
+       FX_VEL = 45,                                   /* (17 Dec) how much the track follows velocity: 127 as played,
                                                        * 0 every note at 100 (set, not recorded) */
+       FX_MOUT = 46 };                                /* (24 Dec) MIDI OUT: the track plays its sound and sends its notes,
+                                                       * bend and mod wheel too: 0 off, 1 .. 16 the channel (set, not
+                                                       * recorded; an External track has its own channel) */
 enum { FXG_SIZE, FXG_TONE, FXG_TIME, FXG_FDBK, FXG_COMP, FXG_MASTER, FXG_BYPASS,
        FXG_SCSRC,                                     /* the sidechain's source: 0 the kick (a kit's first sound), */
                                                       /* 1..8 a track (any of its notes) */

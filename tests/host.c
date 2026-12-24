@@ -7699,6 +7699,119 @@ int main(int argc, char **argv)
         CHECK(!looper_has_loop(&LP.t[2]) && APP.start_slot == -1, "left off: power-up as it came");
         (void)i;
     }
+    {   /* (24 Dec) MIDI OUT (PATCH, knob 4): a track with a sound of its own sends its notes and wheels too */
+        int T = 5, sel0 = APP.sel, page0 = APP.page, n0, m0, k, on, off, e0 = synth_engine(5), p0 = synth_preset(5);
+        long f0;
+        if (LP.xport != XP_STOPPED)
+            btn(BTN_PLAY);
+        run_ms(100);
+        looper_clear(T);
+        APP.sel = (uint8_t)T;
+        synth_set_engine(T, ENG_KEYS);
+        CHECK(synth_param(T, FX_MOUT) == 0, "MIDI OUT: off to start with");
+        n0 = LP_KEY_LOW + 12 + 12 * APP.oct[T];
+        m0 = mo_n;
+        loupe_key(12, 100, 1); run_ms(60); loupe_key(12, 0, 0); run_ms(60);
+        CHECK(mo_find(m0, 0x90, -1) < 0 || mo_find(m0, 0x90, n0) < 0, "MIDI OUT off: nothing sent");
+        btn(BTN_PATCH);
+        run_ms(1500);
+        shot("patch_midi_off");
+        for (k = 0; k < 6; k++) {
+            loupe_encoder(3, 1);
+            run_ms(10);
+        }
+        shot("patch_midi_out");
+        CHECK(synth_param(T, FX_MOUT) == 6 && synth_engine(T) == ENG_KEYS, "MIDI OUT: PATCH, knob 4: channel 6, the sound as it was");
+        m0 = mo_n;
+        f0 = frame_pos;
+        loupe_key(12, 100, 1); run_ms(120);
+        on = mo_find(m0, 0x95, n0);
+        CHECK(on >= 0 && mo_log[on + 2] == 100 && rms_in(f0, frame_pos, 0) > 100,
+              "MIDI OUT: a key plays the track's sound and goes out, with its velocity");
+        loupe_wheel(0, 12000); loupe_wheel(1, 90); run_ms(20);
+        loupe_key(12, 0, 0); run_ms(20);
+        CHECK(mo_find(m0, 0x85, n0) > on && mo_find(m0, 0xE5, 12000 & 127) >= 0 && mo_find(m0, 0xB5, 1) >= 0,
+              "MIDI OUT: ... its end, the bend and the mod wheel too");
+        loupe_wheel(0, 8192); loupe_wheel(1, 0); run_ms(20);
+        m0 = mo_n;
+        loupe_encoder(0, 1); run_ms(20);         /* another sound; a knob */
+        synth_set_param(T, KY_VOL, 40);
+        CHECK(synth_param(T, FX_MOUT) == 6 && mo_find(m0, 0xB5, -1) < 0, "MIDI OUT: kept with another sound; the knobs aren't sent");
+        m0 = mo_n;
+        loupe_key(12, 100, 1); run_ms(30);
+        loupe_encoder(3, 1); run_ms(20);         /* another channel, a key held: ended on the old one */
+        off = mo_find(m0, 0x85, n0);
+        loupe_key(12, 0, 0); run_ms(20);
+        CHECK(off >= 0 && mo_find(m0, 0x86, n0) < 0 && synth_param(T, FX_MOUT) == 7, "MIDI OUT: another channel, a key held: no note left on");
+        m0 = mo_n;
+        loupe_key(12, 100, 1); run_ms(30);
+        synth_set_engine(T, ENG_ORGAN);
+        run_ms(20);
+        off = mo_find(m0, 0x86, n0);
+        loupe_key(12, 0, 0); run_ms(20);
+        CHECK(off >= 0 && synth_param(T, FX_MOUT) == 7, "MIDI OUT: another engine, a key held: no note left on, still sending");
+        /* External: its own channel, and knob 4 does nothing; back again */
+        synth_set_engine(T, ENG_EXT);
+        synth_load_preset(T, 2);
+        loupe_encoder(3, 1); run_ms(20);
+        m0 = mo_n;
+        loupe_key(12, 100, 1); run_ms(30); loupe_key(12, 0, 0); run_ms(20);
+        for (k = m0, on = 0; k + 2 < mo_n; k++)
+            on += (mo_log[k] & 0xF0) == 0x90 && mo_log[k + 1] == n0;
+        CHECK(on == 1 && mo_find(m0, 0x92, n0) >= 0 && synth_param(T, FX_MOUT) == 7, "MIDI OUT: an External track sends once, on its own channel");
+        /* its loop, a chord a key and the arp send too, every note ended; stopped with a key down: nothing left on */
+        synth_set_engine(T, ENG_KEYS);
+        APP.page = PG_MAIN;
+        LP.countin = LP.met_on = 0;
+        m0 = mo_n;
+        btn(BTN_REC); run_ms(20);
+        for (k = 0; k < 3; k++) {
+            loupe_key(12 + 2 * k, 100, 1); run_ms(150); loupe_key(12 + 2 * k, 0, 0); run_ms(100);
+        }
+        btn(BTN_REC); run_ms(1500);
+        m0 = mo_n;
+        run_ms(4000);
+        for (k = m0, on = off = 0; k + 2 < mo_n; k++) {
+            on += mo_log[k] == 0x96;
+            off += mo_log[k] == 0x86;
+        }
+        printf("   MIDI OUT: the loop, 4 s: %d on, %d off\n", on, off);
+        CHECK(on >= 5 && on - off >= 0 && on - off <= 1, "MIDI OUT: the track's loop goes out too");
+        btn(BTN_PLAY); run_ms(50);
+        m0 = mo_n;
+        APP.chord[T].mode = CM_MAJ;
+        loupe_key(12, 100, 1); run_ms(30);
+        CHECK(mo_find(m0, 0x96, n0) >= 0 && mo_find(m0, 0x96, n0 + 4) >= 0 && mo_find(m0, 0x96, n0 + 7) >= 0,
+              "MIDI OUT: a chord a key goes out whole");
+        synth_all_off(T); run_ms(20);
+        CHECK(mo_find(m0, 0x86, n0) >= 0 && mo_find(m0, 0x86, n0 + 4) >= 0 && mo_find(m0, 0x86, n0 + 7) >= 0,
+              "MIDI OUT: all notes off ends them outside as well");
+        loupe_key(12, 0, 0);
+        APP.chord[T].mode = CM_OFF;
+        run_ms(50);
+        /* saved with the song */
+        synth_set_engine(T, ENG_KEYS);
+        on = session_save(7);
+        synth_set_param(T, FX_MOUT, 0);
+        off = session_load(7);
+        CHECK(on && off && synth_param(T, FX_MOUT) == 7 && !synth_param(T - 1, FX_MOUT), "MIDI OUT: saved with the song, a track its own");
+        session_erase(7);
+        /* copied with the track, and off again */
+        synth_copy(T, 6);
+        CHECK(synth_param(6, FX_MOUT) == 7, "MIDI OUT: copied with the track's sound");
+        synth_set_param(6, FX_MOUT, 0);
+        APP.page = PG_PATCH;
+        for (k = 0; k < 9; k++) {
+            loupe_encoder(3, -1);
+            run_ms(10);
+        }
+        CHECK(synth_param(T, FX_MOUT) == 0, "MIDI OUT: knob 4 left: off");
+        synth_set_engine(T, e0);
+        synth_load_preset(T, p0);
+        APP.sel = (uint8_t)sel0;
+        APP.page = (uint8_t)page0;
+        run_ms(50);
+    }
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

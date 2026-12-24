@@ -70,6 +70,7 @@ typedef struct {
     uint8_t ins[8];              /* FX_LOW .. FX_CMP: its own effects (trackfx.inc) */
     uint8_t ins_on;              /* any of them away from neutral */
     uint8_t vamt;                /* FX_VEL: how much it follows velocity, 127 all .. 0 every note at 100 (17 Dec) */
+    uint8_t mout;                /* FX_MOUT: its notes and wheels sent as well, 0 off, 1 .. 16 the channel (24 Dec) */
     int32_t glast;               /* its gain into the mix at the last block's end (each block ramps from it) */
     uint8_t qeng;                /* the engine the quiet count is for */
     uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
@@ -289,6 +290,9 @@ static uint8_t ext_held[NPART][16];    /* the notes it has sent a note-on for, a
 
 static int ext_ch(int p) { return part[p].preset & 15; }
 
+/* (24 Dec) the channel a track sends on, or -1: an External track's own, another's MIDI OUT (its sound plays too) */
+static int out_ch(int p) { return part[p].eng == ENG_EXT ? ext_ch(p) : (int)part[p].mout - 1; }
+
 /* knob k's CC (6 Dec): the number set on the CC NUMBERS page (parameters 8-15; 0, as in songs from before: the
  * standard one), so an instrument with its own CC map (an FM-1's firmware ...) gets what it listens to */
 static int ext_cc(int p, int k)
@@ -362,10 +366,10 @@ static const ppage_t *ext_page(int p, int n)
 
 static void ext_off(int p)
 {
-    int n;
-    for (n = 0; n < 128; n++)
+    int n, ch = out_ch(p);
+    for (n = 0; n < 128 && ch >= 0; n++)
         if (ext_held[p][n >> 3] & (1u << (n & 7)))
-            midi_send(0x80 | ext_ch(p), n, 0);
+            midi_send(0x80 | ch, n, 0);
     lp_memset(ext_held[p], 0, sizeof ext_held[p]);
 }
 
@@ -433,6 +437,8 @@ int synth_param(int p, int id)
         return part[p].msend;
     if (id == FX_VEL)
         return part[p].vamt;
+    if (id == FX_MOUT)
+        return part[p].mout;
     if (id >= FX_LOW && id <= FX_LAST)
         return part[p].ins[id - FX_LOW];
     if (id >= SP_SLOT0)
@@ -525,20 +531,18 @@ int synth_edit_slot(int p) { return dpart[p].edit; }
 
 void synth_all_off(int p)
 {
+    ext_off(p);                                      /* (what it sends, if it does) */
     if (part[p].eng == ENG_VA)
         va_all_off(p);
     else if (part[p].eng == ENG_KEYS)
         keys_all_off(p);
-    else if (part[p].eng == ENG_EXT)
-        ext_off(p);
     else if (part[p].eng >= ENG_X0)
         XE(part[p].eng)->all_off(p);
 }
 
 void synth_set_engine(int p, int eng)
 {
-    if (part[p].eng == ENG_EXT)
-        ext_off(p);                                  /* nothing left sounding outside */
+    ext_off(p);                                      /* nothing left sounding outside */
     part[p].eng = (uint8_t)lp_clamp(eng, 0, ENG_COUNT - 1);
     eng_reset(p);
     synth_load_preset(p, 0);
@@ -612,6 +616,7 @@ void synth_copy(int s, int d)
     part[d].duck = part[s].duck;
     part[d].msend = part[s].msend;
     part[d].vamt = part[s].vamt;
+    part[d].mout = part[s].mout;
     lp_memcpy(part[d].ins, part[s].ins, sizeof part[d].ins);
     part[d].ins_on = part[s].ins_on;
     part[d].level = part[s].level;
@@ -637,6 +642,13 @@ void synth_set_param(int p, int id, int v)
     }
     if (id == FX_VEL) {
         part[p].vamt = (uint8_t)lp_clamp(v, 0, 127);
+        return;
+    }
+    if (id == FX_MOUT) {
+        v = lp_clamp(v, 0, 16);
+        if (v != part[p].mout && part[p].eng != ENG_EXT)
+            ext_off(p);                              /* what sounds on the old channel stops */
+        part[p].mout = (uint8_t)v;
         return;
     }
     if (id >= FX_LOW && id <= FX_LAST) {
@@ -702,8 +714,8 @@ void synth_bend(int p, int v14)
 {
     v14 = lp_clamp(v14, 0, 16383);
     part[p].bend16 = ((v14 - 8192) * 32) / 8192;     /* +-2 semitones */
-    if (part[p].eng == ENG_EXT)
-        midi_send(0xE0 | ext_ch(p), v14 & 127, v14 >> 7);
+    if (out_ch(p) >= 0)
+        midi_send(0xE0 | out_ch(p), v14 & 127, v14 >> 7);
 }
 void synth_press(int p, int v)
 {
@@ -751,17 +763,18 @@ void synth_note(int p, int note, int vel, int on)
     if (on && vel > 0 && (fxg[FXG_SCSRC] ? fxg[FXG_SCSRC] == p + 1
                           : part[p].eng == ENG_DRUMS && ((note - 36) % NSLOT + NSLOT) % NSLOT == 0 && !synth_kit_hand(p)))
         sc_trig = 1;                                 /* the sidechain: its source played (the kick: a kit's first sound) */
-    if (part[p].eng == ENG_EXT) {
-        note &= 127;
+    if (out_ch(p) >= 0) {                            /* (24 Dec: MIDI OUT on a track with a sound of its own as well) */
+        int n = note & 127;
         if (on) {
-            midi_send(0x90 | ext_ch(p), note, lp_clamp(vel, 1, 127));
-            ext_held[p][note >> 3] |= (uint8_t)(1u << (note & 7));
-        } else if (ext_held[p][note >> 3] & (1u << (note & 7))) {
-            midi_send(0x80 | ext_ch(p), note, 0);
-            ext_held[p][note >> 3] &= (uint8_t)~(1u << (note & 7));
+            midi_send(0x90 | out_ch(p), n, lp_clamp(vel, 1, 127));
+            ext_held[p][n >> 3] |= (uint8_t)(1u << (n & 7));
+        } else if (ext_held[p][n >> 3] & (1u << (n & 7))) {
+            midi_send(0x80 | out_ch(p), n, 0);
+            ext_held[p][n >> 3] &= (uint8_t)~(1u << (n & 7));
         }
-        return;
     }
+    if (part[p].eng == ENG_EXT)
+        return;                                      /* (its sound is elsewhere) */
     if (part[p].eng == ENG_DRUMS) {
         if (on)
             drum_hit(p, ((note - 36) % NSLOT + NSLOT) % NSLOT, vel);
@@ -778,8 +791,8 @@ void synth_note(int p, int note, int vel, int on)
 void synth_mod(int p, int v)
 {
     part[p].mod = lp_clamp(v, 0, 127);
-    if (part[p].eng == ENG_EXT)
-        midi_send(0xB0 | ext_ch(p), 1, part[p].mod);
+    if (out_ch(p) >= 0)
+        midi_send(0xB0 | out_ch(p), 1, part[p].mod);
 }
 void out_mod(int trk_i, int value) { synth_mod(trk_i, value); }
 
