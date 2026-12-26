@@ -271,7 +271,7 @@ try {
   const build = await text('#build');
   const tags = await page.$$eval('#models .tag', (t) => t.map((x) => x.textContent));
   check(/Development build/.test(build) && /abcdef0/.test(build) && /abcdef0/.test(await text('#src-commit'))
-    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: works (reported by users),MKE-P37: not tried yet,Donner Starrykey-37: reported working',
+    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: working,MKE-P37: not tried yet,Donner Starrykey-37: reported working',
     `page: the build and the models it has (${build}; ${tags.join(', ')})`);
 
   await plug({});
