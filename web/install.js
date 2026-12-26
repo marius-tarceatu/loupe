@@ -152,7 +152,7 @@ async function loadManifest() {
   for (const p of entries) {
     const t = document.createElement('span');
     t.className = 'tag' + (p.tested ? ' on' : '');
-    t.textContent = p.model + (p.reported ? ': working' : p.tested ? ': tried' : ': not tried yet');
+    t.textContent = p.model + (p.reported || p.tested ? ': working' : ': not tried yet');
     t.title = p.reported ? 'Users report Loupe running on this model' : p.tested ? 'Loupe runs on this model'
       : 'Built for it, but not tried on one yet: back up its flash first';
     $('models').append(t);
