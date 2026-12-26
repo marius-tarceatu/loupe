@@ -109,7 +109,7 @@ enum {
     OP_NOTE, OP_PARAM, OP_BEND, OP_PRESS, OP_MOD, OP_REC, OP_PLAY, OP_STOP, OP_UNDO, OP_REDO, OP_CLEAR, OP_MUTE,
     OP_QUANT, OP_TEMPO, OP_LEVEL, OP_ENGINE, OP_PRESET, OP_MET, OP_CLOSEQ, OP_COUNTIN, OP_MODE, OP_FX, OP_CLICK,
     OP_ENDREC, OP_LENGTH, OP_CLEARAUTO, OP_SWING, OP_RT, OP_CLKSRC, OP_ARP, OP_REPEAT, OP_TRANS, OP_COPY,
-    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR, OP_SCENE_COPY, OP_SONG, OP_METER
+    OP_UPATCH, OP_SCENE, OP_SCENE_CANCEL, OP_TSCENE, OP_SCENE_CLEAR, OP_SCENE_COPY, OP_SONG, OP_METER, OP_STEP
 };
 typedef struct { uint8_t op, a, b, c; } cmd_t;
 #define QN 512u
@@ -262,6 +262,7 @@ static void run(const cmd_t *c)
         else
             looper_song_set(c->a - 2, c->b, c->c);
         break;
+    case OP_STEP: looper_step(t & 7, c->a >> 3, c->b, c->c); break;   /* (26 Dec) a: the track + what (ST_*) x 8 */
     case OP_COPY: {                          /* a: from, b: to */
         int d = c->b;
         arp_stop(d);
@@ -296,7 +297,7 @@ void app_audio_block(void)
     while (t != h) {
         uint8_t o = q[t].op;
         if (o != OP_NOTE && o != OP_PRESS && o != OP_BEND && o != OP_MOD && o != OP_PLAY && o != OP_MET && o != OP_CLICK
-            && o != OP_RT)
+            && o != OP_RT && !(o == OP_STEP && ((q[t].a >> 3) <= ST_ARM || q[t].a >> 3 == ST_PREVIEW)))
             jam_touch = 1;
         run(&q[t]);
         t = (t + 1u) & (QN - 1u);
@@ -345,6 +346,10 @@ void loupe_scan_ticks(uint32_t ticks)
 }
 
 static void toast(const char *s);
+static void steps_none(void);
+static void steps_put(int note, int vel);
+static void steps_up(int note);
+static void steps_pad(int i, int down);
 
 void loupe_set_rails(uint32_t mv, uint32_t mv_found)
 {
@@ -662,9 +667,13 @@ static void select_track(int t)
         if (cur->state == TS_ARMED || cur->state == TS_REC || (cur->state == TS_PLAY && cur->od))
             push(OP_ENDREC, APP.sel, 0, 0);
     }
-    if (t != APP.sel)
+    if (t != APP.sel) {
         APP.sel_at = APP.now | 1u;
-    APP.sel = (uint8_t)t;
+        APP.sel = (uint8_t)t;
+        APP.st_view = 0;
+        if (APP.page == PG_STEPS)
+            steps_none();
+    }
     if (APP.sound_page >= synth_npages(APP.sel))
         APP.sound_page = 0;
     APP.dirty = 1;
@@ -728,6 +737,8 @@ void loupe_init(void)
     APP.sel = 0;
     APP.load_slot = APP.cur_slot = APP.load_setup = -1;
     APP.hold_trk = -1;
+    APP.st_arm = -1;
+    APP.st_bars = 1;
     susp_req = susp_ack = 0;
     APP.start_told = 1;
     if (APP.start_slot == START_JAM) {           /* (22 Dec) where it left off: the last jam, if one is kept */
@@ -841,12 +852,15 @@ static void play_one(int note, int vel, int down)
         push(OP_NOTE, sus_note[note] - 1, note, 0);
         sus_note[note] = 0;
     }
+    if (!down)
+        steps_up(note);
     if (!down && APP.pedal && synth_engine(key_track[note]) != ENG_DRUMS) {
         sus_note[note] = (uint8_t)(key_track[note] + 1);
         return;
     }
     if (down) {
         key_track[note] = APP.sel;
+        steps_put(note, lp_clamp(vel, 1, 127));
         push(OP_NOTE, APP.sel, note, lp_clamp(vel, 1, 127));
         if (synth_engine(APP.sel) == ENG_DRUMS) {
             synth_set_edit_slot(APP.sel, (note - 36) & 15);   /* the SOUND page follows the drum played */
@@ -1561,6 +1575,7 @@ static void mute_pad(int i)
 
 void loupe_pad(int i, int vel, int down)
 {
+    static uint16_t st_pads;                     /* the pads pressed as steps */
     if (i < 0 || i >= LP_NPADS || splash_input(SPL_PAD, i, down))
         return;
     APP.input_at = APP.now;
@@ -1609,6 +1624,11 @@ void loupe_pad(int i, int vel, int down)
             copy_pad(i);
         return;
     }
+    if (down ? APP.page == PG_STEPS : st_pads >> i & 1) {   /* (26 Dec) the steps (a pad pressed before: its own release) */
+        st_pads = (uint16_t)(down ? st_pads | 1u << i : st_pads & ~(1u << i));
+        steps_pad(i, down);
+        return;
+    }
     if (APP.padmode == PM_SCENES) {
         scene_pad(i, down);
         return;
@@ -1650,7 +1670,7 @@ int loupe_pad_min(void)
 static uint8_t press_trk;                        /* the track + 1 with pressure on it, 0 none */
 void loupe_pad_pressure(int i, int v)
 {
-    int t = APP.padmode == PM_PLAY && v > 0 ? APP.sel + 1 : 0;
+    int t = APP.padmode == PM_PLAY && APP.page != PG_STEPS && v > 0 ? APP.sel + 1 : 0;   /* (a step's pad: none) */
     (void)i;
     if (press_trk && press_trk != t)
         push(OP_PRESS, press_trk - 1, 0, 0);
@@ -2138,6 +2158,175 @@ static void ask_answer(int yes)
     }
 }
 
+/* ----------------------------------------------------------------- steps --- */
+/* (26 Dec, Marius) the STEPS page (SEQ twice): the loop's notes on its 1/16 steps, a pad a step. A kit: a tap puts the
+ * sound chosen (its key, or knob 2) there or takes it away. Another sound: a tap chooses the step (what is on it in
+ * hand), what is played next goes there until its keys are let go; the step tapped again: its notes away */
+static int st_steps(void)                        /* the loop's steps (an empty track: of the one to come) */
+{
+    const track_lp_t *tr = &LP.t[APP.sel];
+    int32_t len = looper_has_loop(tr) ? tr->len : lp_clamp(APP.st_bars * LP_BAR, LP_BAR, LP_MAXLEN);
+    return len >= LP_STEP ? (int)(len / LP_STEP) : 1;
+}
+
+int app_st_views(int *bar, int *part)
+{
+    int bs = LP_BAR / LP_STEP, parts = (bs + 15) / 16, all = st_steps(), n = all / bs * parts + (all % bs + 15) / 16;
+    if (APP.st_view >= n)
+        APP.st_view = (uint8_t)(n - 1);
+    if (bar)
+        *bar = APP.st_view / parts;
+    if (part)
+        *part = parts > 1 ? APP.st_view % parts : -1;
+    return n;
+}
+
+int app_st_range(int *from)
+{
+    int bs = LP_BAR / LP_STEP, bar, part, n;
+    app_st_views(&bar, &part);
+    part = part < 0 ? 0 : part;
+    *from = bar * bs + part * 16;
+    n = bs - part * 16;
+    n = n > st_steps() - *from ? st_steps() - *from : n;
+    return lp_clamp(n, 0, 16);
+}
+
+int app_st_hand(void)
+{
+    int h;
+    for (h = 0; h < LP_HAND.n && LP_HAND.trk == APP.sel; h++)
+        if (looper_hand_ev(h) >= 0)
+            return 1;
+    return 0;
+}
+
+static void st_op(int what, int b, int c) { push(OP_STEP, APP.sel | what << 3, b, c); }
+
+static void steps_none(void)                     /* no step chosen, no note in hand */
+{
+    int from;
+    APP.st_arm = -1;
+    lp_memset(APP.st_held, 0, sizeof APP.st_held);
+    app_st_range(&from);
+    st_op(ST_BARS, APP.st_bars, 0);
+    st_op(ST_FROM, from, 0);
+}
+
+static void steps_hear(uint32_t ms)              /* what is in hand, while the loops are stopped */
+{
+    if (LP.xport != XP_STOPPED)
+        return;
+    st_op(ST_PREVIEW, 1, 0);
+    APP.st_snd = (APP.now + ms) | 1u;
+}
+
+static int steps_recording(void)                 /* a first take: no loop to edit yet */
+{
+    const track_lp_t *tr = &LP.t[APP.sel];
+    if (tr->state != TS_ARMED && tr->state != TS_REC)
+        return 0;
+    toast("CLOSE THE LOOP FIRST: SEQ REC");
+    return 1;
+}
+
+static int steps_note(void)                      /* a kit: the sound chosen; else any note */
+{
+    return synth_engine(APP.sel) == ENG_DRUMS ? 36 + synth_edit_slot(APP.sel) : 128;
+}
+
+static void steps_pad(int i, int down)
+{
+    int t = APP.sel, from, n = app_st_range(&from), s = from + i, lit, kit = synth_engine(t) == ENG_DRUMS;
+    if (!down) {
+        if (APP.st_snd)
+            APP.st_snd = APP.now | 1u;
+        return;
+    }
+    if (i >= n || steps_recording())
+        return;
+    lit = looper_step_mask(t, from, steps_note()) >> i & 1;
+    if (!lit && !looper_step_free(t, s)) {
+        char m[40];
+        scopy(m, "QUANTIZE IS ", sizeof m);
+        cat(m, QG_NAME[LP.t[t].q_grid], sizeof m);
+        cat(m, ": NO STEP HERE", sizeof m);
+        toast(m);
+        return;
+    }
+    if (kit) {
+        st_op(ST_TAP, s, steps_note());
+        steps_hear(4000);
+    } else if (APP.st_arm == s) {
+        if (lit)
+            st_op(ST_WIPE, s, 0);
+        steps_none();
+    } else {
+        lp_memset(APP.st_held, 0, sizeof APP.st_held);
+        st_op(ST_ARM, s, 0);
+        APP.st_arm = (int16_t)s;
+        steps_hear(4000);
+    }
+    APP.dirty = 1;
+}
+
+/* a note played: into the step chosen, until every key that went there is up */
+static void steps_put(int note, int vel)
+{
+    if (APP.page != PG_STEPS || APP.st_arm < 0 || synth_engine(APP.sel) == ENG_DRUMS)
+        return;
+    st_op(ST_PUT, note, vel);
+    APP.st_held[(note & 127) >> 3] |= (uint8_t)(1u << (note & 7));
+}
+
+static void steps_up(int note)
+{
+    uint8_t *b = &APP.st_held[(note & 127) >> 3], m = (uint8_t)(1u << (note & 7));
+    int i;
+    if (!(*b & m))
+        return;
+    *b &= (uint8_t)~m;
+    for (i = 0; i < 16; i++)
+        if (APP.st_held[i])
+            return;
+    APP.st_arm = -1;
+    APP.dirty = 1;
+}
+
+static void steps_open(void)
+{
+    APP.page = PG_STEPS;
+    APP.dirty = 1;
+    steps_none();
+}
+
+/* the page's upkeep: the note in hand in view, what is heard ended */
+static void steps_control(uint32_t now)
+{
+    if (APP.st_snd && (int32_t)(now - APP.st_snd) >= 0) {
+        APP.st_snd = 0;
+        st_op(ST_PREVIEW, 0, 0);
+    }
+    if (APP.page != PG_STEPS) {
+        APP.st_arm = -1;
+        return;
+    }
+    if (LP_HAND.full) {
+        LP_HAND.full = 0;
+        toast("NO ROOM FOR MORE NOTES");
+    }
+    if (LP_HAND.seq != APP.st_seq) {
+        const track_lp_t *tr = &LP.t[APP.sel];
+        int bs = LP_BAR / LP_STEP, k = LP_HAND.trk == APP.sel && LP_HAND.n ? looper_hand_ev(0) : -1;
+        APP.st_seq = LP_HAND.seq;
+        if (k >= 0) {
+            int s = looper_step_of(tr, tr->ev[k].etick);
+            APP.st_view = (uint8_t)(s / bs * ((bs + 15) / 16) + s % bs / 16);
+        }
+        APP.dirty = 1;
+    }
+}
+
 static void toggle_page(int pg)
 {
     APP.page = (uint8_t)(APP.page == pg ? PG_MAIN : pg);
@@ -2147,6 +2336,8 @@ static void toggle_page(int pg)
 /* what the pads do (PAD BANK, SHIFT + < >), and its card */
 static void pads_mode(int m)
 {
+    if (APP.page == PG_STEPS)                    /* (26 Dec: its pads are the steps: closed) */
+        APP.page = PG_MAIN;
     if (APP.page == PG_ARP && APP.apage == 2) {   /* (22 Dec) a chord pad's page goes with the chord pads */
         APP.ch_learn = 0;
         pad_edit_close();
@@ -2248,6 +2439,10 @@ void loupe_button(int id, int down)
         if (s) {
             push(OP_CLEAR, t, 0, 0);
             toast("TRACK CLEARED");
+        } else if (APP.page == PG_LOOP) {        /* (26 Dec) again: the steps; and again: back */
+            steps_open();
+        } else if (APP.page == PG_STEPS) {
+            toggle_page(PG_STEPS);
         } else {
             toggle_page(PG_LOOP);
         }
@@ -2387,6 +2582,10 @@ void loupe_button(int id, int down)
             toggle_page(PG_SONG);
             break;
         }
+        if (APP.page == PG_STEPS) {              /* (26 Dec) the pads as they were */
+            pads_mode(APP.padmode);
+            break;
+        }
         pads_mode(APP.padmode == PM_LOOPS ? PM_SCENES : APP.padmode == PM_SCENES ? PM_PLAY
                   : APP.padmode == PM_PLAY ? PM_CHORDS : PM_LOOPS);
         break;
@@ -2505,6 +2704,43 @@ static int notch(int k, int delta)
 }
 
 /* pick: the choices to move (a list, a switch); delta: the steps, for a setting */
+static void steps_knob(int k, int delta, int pick)
+{
+    static const uint8_t WHAT[5] = {ST_PICK, ST_PITCH, ST_MOVE, ST_LEN, ST_VEL};
+    int t = APP.sel, kit = synth_engine(t) == ENG_DRUMS, has = looper_has_loop(&LP.t[t]), d = pick > 0 ? 1 : -1;
+    if ((k != 4 && !pick) || k == 5 || (k == 3 && kit) || steps_recording())   /* (a kit's hits have no length) */
+        return;
+    APP.dirty = 1;
+    if (k == 1 && kit) {                         /* the sound the pads put */
+        synth_set_edit_slot(t, lp_clamp(synth_edit_slot(t) + d, 0, 15));
+        steps_none();
+    } else if (k == 6) {                         /* the loop's length: as the LOOP page's; empty: of the one to come */
+        if (has) {
+            loop_length(t, pick);
+        } else {
+            APP.st_bars = (uint8_t)lp_clamp(d > 0 ? 2 * APP.st_bars : APP.st_bars / 2, 1, LP_MAXLEN / LP_BAR);
+            steps_none();
+        }
+    } else if (k == 7) {
+        APP.st_view = (uint8_t)lp_clamp(APP.st_view + d, 0, app_st_views(0, 0) - 1);
+        steps_none();
+    } else if (!has) {
+        toast("NO NOTES YET");
+    } else if (k == 0) {
+        APP.st_arm = -1;
+        st_op(ST_PICK, 128 + d, steps_note());
+        steps_hear(350);
+    } else if (!app_st_hand()) {
+        toast(kit ? "TAP A STEP OR PICK A HIT FIRST" : "TAP A STEP OR PICK A NOTE FIRST");
+    } else {
+        if (k == 2)
+            APP.st_arm = -1;
+        st_op(WHAT[k], 128 + (k == 4 ? lp_clamp(delta * APP.knob_speed, -127, 127) : d), 0);
+        if (k == 1 || k == 4)
+            steps_hear(350);
+    }
+}
+
 static void knob_turn(int k, int delta, int pick)
 {
     int t = APP.sel;
@@ -2539,6 +2775,9 @@ static void knob_turn(int k, int delta, int pick)
     case PG_SOUND:
         edit_param(k, delta, pick);
         return;
+    case PG_STEPS:
+        steps_knob(k, delta, pick);
+        break;
     case PG_LOOP:
         if (k == 4)                              /* (swing: a setting; the rest are choices) */
             push(OP_SWING, t, lp_clamp(tr->swing + delta * 2 * APP.knob_speed, 0, 127), 0);
@@ -3121,9 +3360,9 @@ void loupe_control(uint32_t now)
         APP.copy_on = 0;
         APP.dirty = 1;
     }
-    if (APP.settings_at && now - APP.settings_at > 1500u && !recording() && LP.xport == XP_STOPPED) {
-        /* at rest, and with the loops stopped: written once (the sector's erase silences the sound ~20-50 ms;
-         * a master volume turned during a loop is saved when it stops) */
+    if (APP.settings_at && now - APP.settings_at > 1500u && !recording() && LP.xport == XP_STOPPED && all_quiet()) {
+        /* at rest, with the loops stopped and (26 Dec) nothing sounding: written once (the sector's erase silences the
+         * sound ~20-50 ms; a master volume turned during a loop is saved when it stops) */
         settings_t st;
         st.theme = APP.theme;
         st.clock_src = LP.clock_src;
@@ -3140,6 +3379,7 @@ void loupe_control(uint32_t now)
         APP.settings_at = 0;
     }
     autosave(now);
+    steps_control(now);
     if (LP.scene_full) {                         /* a scene copy that didn't fit on a track */
         uint8_t f = LP.scene_full;
         char m[40];
@@ -3266,6 +3506,29 @@ uint32_t loupe_pad_rgb(int i)
             return 0xFFFFFF;
         return blink(500) ? TRACK_RGB[i] : scale_rgb(TRACK_RGB[i], 40);
     }
+    if (APP.page == PG_STEPS) {                  /* (26 Dec) a pad a step: lit where a note is (brighter: in hand), white
+                                                  * as it plays, blinking while it waits for one; the beats faintly */
+        static uint32_t at, mask, hand;
+        const track_lp_t *tr = &LP.t[APP.sel];
+        uint32_t c = TRACK_RGB[APP.sel];
+        int from, n = app_st_range(&from), s = from + i, tk = (s * LP_STEP) % LP_BAR, h, k;
+        if (i == 0 || at != APP.now) {
+            at = APP.now;
+            mask = looper_step_mask(APP.sel, from, steps_note());
+            for (hand = 0, h = 0; h < LP_HAND.n && LP_HAND.trk == APP.sel; h++)
+                if ((k = looper_hand_ev(h)) >= 0 && (k = looper_step_of(tr, tr->ev[k].etick) - from) >= 0 && k < 16)
+                    hand |= 1u << k;
+        }
+        if (i >= n)
+            return 0;
+        if (LP.xport == XP_PLAYING && looper_has_loop(tr) && tr->state == TS_PLAY && tr->pos / LP_STEP == s)
+            return 0xFFFFFF;
+        if (APP.st_arm == s)
+            return blink(400) ? 0xFFFFFF : scale_rgb(c, mask >> i & 1 ? 255 : 40);
+        if (mask >> i & 1)
+            return scale_rgb(c, hand >> i & 1 ? 255 : 130);
+        return tk % LP_BEAT == 0 && looper_beat_level(tk / LP_BEAT) ? 0x181818 : 0x060606;
+    }
     if (APP.page == PG_SONG && i >= 8) {         /* (17 Dec) the SONG page: the step playing's scene white, the
                                                   * scenes with loops lit */
         int s = i - 8;
@@ -3345,7 +3608,7 @@ int loupe_led(int b)
     case BTN_CHORD: return LP.met_on;
     case BTN_BT: return APP.shift;
     case BTN_PARA: return APP.page == PG_SOUND;
-    case BTN_SEQ: return APP.page == PG_LOOP;
+    case BTN_SEQ: return APP.page == PG_LOOP || APP.page == PG_STEPS;
     case BTN_GLOBE: return APP.page == PG_GLOBAL || APP.page == PG_SESSION;
     case BTN_PATCH: return APP.page == PG_PATCH || APP.page == PG_SAVEAS;
     case BTN_FX: return synth_fx(FXG_BYPASS) ? blink(800) : APP.page == PG_FX;

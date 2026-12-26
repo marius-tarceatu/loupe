@@ -7,8 +7,8 @@
 #include "session.h"
 #include "synth.h"
 
-enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU, PG_SAVEAS, PG_SONG };   /* PG_CPU: SHIFT + FADER BANK;
-                                                                                        * PG_SAVEAS: SHIFT + PATCH */
+enum { PG_MAIN, PG_SOUND, PG_LOOP, PG_GLOBAL, PG_PATCH, PG_FX, PG_SESSION, PG_ARP, PG_CPU, PG_SAVEAS, PG_SONG, PG_STEPS };
+                                 /* PG_CPU: SHIFT + FADER BANK; PG_SAVEAS: SHIFT + PATCH; PG_STEPS: SEQ twice */
 #define POP_PADS (-2)
 #define START_JAM LP_SLOTS       /* (22 Dec) start where it left off: the last jam */
 enum { SM_SAVE, SM_LOAD, SM_DELETE, SM_SETUPS, SM_LAST, SM_START };   /* (SM_LAST, 17 Dec: the last jam; SM_START,
@@ -38,6 +38,9 @@ typedef struct {                 /* (21 Dec) a learned chord: the song has CH_SL
 } chord_lrn_t;
 int app_chord_notes(int t, int root, uint8_t *nt);   /* the notes a key plays on track t (0: a plain note) */
 int app_chord_vel(void);         /* the chord pads' velocity, 1..127 */
+int app_st_range(int *from);     /* the STEPS page's steps: the first, how many (16 at most) */
+int app_st_views(int *bar, int *part);   /* how many such views; the bar shown (from 0), its part (from 0; -1: the bar whole) */
+int app_st_hand(void);           /* notes of the selected track are in hand */
 /* (22 Dec) the questions before something is lost or replaced: < no, > yes (or the bottom pads: the left four no, the
  * right four yes). ASK_SAVE has the song's name on the knobs; ASK_METER is asked on the time signature's own page */
 enum { ASK_NONE, ASK_SAVE, ASK_LOAD, ASK_DELETE, ASK_SETUP, ASK_LAST, ASK_PATCH, ASK_COPY, ASK_METER };
@@ -123,6 +126,13 @@ typedef struct {
     uint8_t ch_lslot;            /* the slot being learned into */
     uint8_t ch_lpad;             /* ... armed from its pad (SHIFT + the pad): the track's keys stay as they are */
     uint8_t ch_lastpad[LP_NTRK]; /* the last chord a pad played on each track + 1 (0: the keys' since) */
+    /* (26 Dec) the STEPS page (SEQ twice): the loop's notes on its 1/16 steps, a pad a step */
+    uint8_t st_view;             /* what it shows: 16 steps at most of a bar (a bar of more: in parts) */
+    int16_t st_arm;              /* the step waiting for what is played next (-1 none) */
+    uint8_t st_bars;             /* an empty track's new loop: its bars */
+    uint8_t st_held[16];         /* the keys down that went into the step (bits) */
+    uint8_t st_seq;              /* (LP_HAND.seq last seen) */
+    uint32_t st_snd;             /* a note played to be heard: when it ends (0 none) */
     uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again); (22 Dec)
                                   * 2 a chord pad's own (SHIFT + the pad): its chord by knobs */
     uint8_t ce_slot, ce_known;   /* the pad's learned chord; it is one the knobs make (0: empty, or played) */

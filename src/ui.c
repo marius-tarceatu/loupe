@@ -3293,6 +3293,336 @@ static void splash_draw(int t)
     gfx_text_c(SCR_W / 2, 228 - FONT_S.ascent, &FONT_S, LOUPE_VERSION, dim);
 }
 
+/* ------------------------------------------------------------ the STEPS page ---
+ * (26 Dec, Marius: SEQ twice) up to 16 steps of the selected track's loop, a pad a step. A kit: a row a sound, the one
+ * the pads put lit; another sound: a piano roll of the pitches in view. The notes in hand have a white frame, the step
+ * waiting for a note is lit. Under it each knob's name and where it stands */
+#define SG_Y 28
+#define SG_H 152
+#define SG_X0 44
+#define SG_X1 236
+#define SG_KY 184                /* the knob row: the values, the names under them */
+#define SG_ROWS 12               /* a kit's rows at most */
+static struct {
+    uint8_t ok, nrow, row[SG_ROWS];   /* a kit's rows: their sounds, bottom to top */
+    uint8_t nh, hp[LP_HAND_MAX];  /* the notes in hand: pitch (a kit: its sound) ... */
+    uint16_t hs[LP_HAND_MAX];    /* ... and place */
+    uint16_t len;                /* the first one's length and velocity, */
+    uint16_t at, all;            /* which note of the loop it is, of how many (a kit: of its sound) */
+    uint8_t vel;
+    int lo, hi, from, n;
+} sg;
+
+static void note_text(char *out, int p)          /* 60: "C3", as the roll's Cs */
+{
+    char n[8];
+    scat(out, NOTE_NAME[p % 12]);
+    fmt_int(n, p / 12 - 2);
+    scat(out, n);
+}
+
+static void steps_frame(void)
+{
+    int t = APP.sel, kit = synth_engine(t) == ENG_DRUMS, k, h, sel = synth_edit_slot(t) & 15, lo = 127, hi = 0, all;
+    const track_lp_t *tr = &LP.t[t];
+    axis_t *a = &rl_ax[t];
+    sg.n = app_st_range(&sg.from);
+    track_axis(tr, a);
+    rn_n = looper_has_loop(tr) && tr->state == TS_PLAY ? collect_notes(t, a, rn, RN_MAX) : 0;
+    sg.nh = 0;
+    sg.len = 0;
+    sg.vel = 0;
+    for (h = 0; h < LP_HAND.n && LP_HAND.trk == t; h++) {
+        lev_t e;
+        k = looper_hand_ev(h);
+        if (k < 0)
+            continue;
+        e = tr->ev[k];
+        sg.hs[sg.nh] = e.etick;
+        sg.hp[sg.nh] = (uint8_t)(kit ? drum_slot(e.d1) : lp_clamp(e.d1 + tr->transpose, 0, 127));
+        for (k = 0; k < rn_n && !sg.nh; k++)
+            if (rn[k].s == e.etick && rn[k].p == sg.hp[0]) {
+                sg.len = (uint16_t)(rn[k].e - rn[k].s);
+                sg.vel = rn[k].v;
+            }
+        sg.nh++;
+    }
+    sg.at = sg.all = 0;
+    for (k = 0; k < rn_n && sg.nh; k++)
+        if (!kit || rn[k].p == sg.hp[0]) {
+            sg.all++;
+            sg.at += rn[k].s * 128 + rn[k].p <= sg.hs[0] * 128 + sg.hp[0];
+        }
+    if (kit) {                                   /* the sounds in the loop and the one chosen; the first ones up to 8 */
+        uint16_t use = (uint16_t)(1u << sel);
+        int n = 0, first = 0;
+        for (k = 0; k < rn_n; k++)
+            use |= (uint16_t)(1u << rn[k].p);
+        for (k = 0; k < DRUM_SLOTS; k++)
+            n += use >> k & 1;
+        for (k = 0; k < DRUM_SLOTS && n < 8; k++)
+            if (!(use >> k & 1)) {
+                use |= (uint16_t)(1u << k);
+                n++;
+            }
+        for (k = 0, h = 0; k < sel; k++)
+            h += use >> k & 1;                   /* (more than fit: around the one chosen) */
+        first = n > SG_ROWS ? lp_clamp(h - SG_ROWS / 2, 0, n - SG_ROWS) : 0;
+        sg.nrow = 0;
+        for (k = 0, h = 0; k < DRUM_SLOTS && sg.nrow < SG_ROWS; k++)
+            if ((use >> k & 1) && h++ >= first)
+                sg.row[sg.nrow++] = (uint8_t)k;
+        sg.ok = 1;
+        return;
+    }
+    for (all = 0; all < 2 && hi < lo; all++)     /* the pitches in view (none: the loop's) */
+        for (k = 0; k < rn_n; k++) {
+            int32_t x0 = (int32_t)sg.from * LP_STEP, x1 = x0 + (int32_t)sg.n * LP_STEP;
+            if (!all && !(rn[k].s < x1 && rn[k].e > x0) && !(rn[k].e > a->len && rn[k].e - a->len > x0))
+                continue;
+            lo = rn[k].p < lo ? rn[k].p : lo;
+            hi = rn[k].p > hi ? rn[k].p : hi;
+        }
+    if (hi < lo) {
+        lo = 53;
+        hi = 67;
+    }
+    lo--;
+    hi++;
+    while (hi - lo + 1 < 13) {
+        if (hi < 127)
+            hi++;
+        if (hi - lo + 1 < 13 && lo > 0)
+            lo--;
+    }
+    sg.lo = lp_clamp(lo, 0, 127);
+    sg.hi = lp_clamp(hi, 0, 127);
+    sg.ok = 1;
+}
+
+static int sg_x(int32_t tk)                      /* a place in view: its column */
+{
+    int32_t w = SG_X1 - SG_X0, cols = sg.n > 0 ? sg.n : 1;
+    return SG_X0 + (int)(lp_clamp((tk - (int32_t)sg.from * LP_STEP), 0, cols * LP_STEP) * w / (cols * LP_STEP));
+}
+
+static int sg_hand(int p, int s)
+{
+    int h;
+    for (h = 0; h < sg.nh; h++)
+        if (sg.hp[h] == p && sg.hs[h] == s)
+            return 1;
+    return 0;
+}
+
+static void steps_page(void)
+{
+    static const char *const KN[8] = {"PICK", "PITCH", "MOVE", "LEN", "VEL", 0, "LOOP", "BAR"};
+    int t = APP.sel, kit = synth_engine(t) == ENG_DRUMS, k, r, nr, bar, part, views, bs = LP_BAR / LP_STEP, step = -1;
+    const track_lp_t *tr = &LP.t[t];
+    const axis_t *a = &rl_ax[t];
+    uint16_t col = rgb565(TRACK_RGB[t]), bg = RGB(27, 27, 30), alt = RGB(33, 33, 36);
+    char b[40], v[16];
+    int32_t len = looper_has_loop(tr) ? tr->len : (int32_t)APP.st_bars * LP_BAR;
+    if (gfx_band_y0() == 0 || !sg.ok)
+        steps_frame();
+    if (sg.nh)
+        step = looper_step_of(tr, sg.hs[0]);
+    views = app_st_views(&bar, &part);
+    (void)views;
+    b[0] = 0;                                    /* the header: BAR 1 / 2 (a bar of more than 16 steps: 1A, 1B) */
+    scat(b, "BAR ");
+    fmt_int(v, bar + 1);
+    scat(b, v);
+    if (part >= 0) {
+        v[0] = (char)('A' + part);
+        v[1] = 0;
+        scat(b, v);
+    }
+    scat(b, " / ");
+    fmt_int(v, (int)((len + LP_BAR - 1) / LP_BAR));
+    scat(b, v);
+    header_bar("STEPS", b);
+    hdr_begin();
+    b[0] = 0;
+    fmt_int(b, (LP.bpm10 + 5) / 10);
+    scat(b, " BPM");
+    gfx_text_c(SCR_W / 2 - 6, 0, &FONT_M, b, C_ACC_INK);
+    hdr_end();
+
+    /* the rows */
+    nr = kit ? sg.nrow : sg.hi - sg.lo + 1;
+    for (r = 0; r < nr; r++) {
+        int ya = SG_Y + r * SG_H / nr, yb = SG_Y + (r + 1) * SG_H / nr, m = (sg.hi - r) % 12, s = kit ? sg.row[nr - 1 - r] : 0;
+        int black = m == 1 || m == 3 || m == 6 || m == 8 || m == 10, on = kit && s == (synth_edit_slot(t) & 15);
+        gfx_fill(SG_X0, ya, SG_X1 - SG_X0, kit ? yb - ya - 1 : yb - ya,
+                 on ? gfx_mix(bg, C_ACC, 44) : (kit ? r & 1 : black) ? alt : bg);
+        if (kit) {
+            v[0] = 0;
+            {
+                char nm[16];
+                const char *q = synth_drum_name(t, s);
+                nm[0] = 0;
+                scat(nm, q ? q : "");
+                fit_text(nm, SG_X0 - 6);
+                gfx_text_r(SG_X0 - 4, (ya + yb) / 2 - 8, &FONT_S, nm, on ? C_ACC : C_SOFT);
+            }
+        }
+    }
+    if (APP.st_arm >= sg.from && APP.st_arm < sg.from + sg.n) {   /* the step waiting */
+        int xa = sg_x((int32_t)APP.st_arm * LP_STEP), xb = sg_x((int32_t)(APP.st_arm + 1) * LP_STEP);
+        gfx_fill(xa, SG_Y, xb - xa, SG_H, gfx_mix(bg, C_ACC, 90));
+    }
+    for (k = 0; k <= sg.n; k++) {                /* the steps' lines, the beats' brighter */
+        int32_t tk = (int32_t)((sg.from + k) % bs) * LP_STEP;
+        gfx_fill(k == sg.n ? SG_X1 - 1 : sg_x((int32_t)(sg.from + k) * LP_STEP), SG_Y, 1, SG_H,
+                 tk % LP_BEAT ? C_LANE : looper_beat_level((int)(tk / LP_BEAT)) ? RGB(92, 92, 98) : C_BEAT);
+    }
+
+    /* the notes */
+    for (k = 0; k < rn_n; k++) {
+        const rnote_t *q = &rn[k];
+        uint16_t nc = gfx_mix(bg, tr->muted ? C_MUTE_NOTE : col, 90 + q->v * 166 / 127);
+        int ya, yb, pt, hot = sg_hand(q->p, q->s);
+        if (kit) {
+            for (r = 0; r < nr && sg.row[nr - 1 - r] != q->p; r++)
+                ;
+            if (r == nr)
+                continue;
+        } else {
+            r = sg.hi - q->p;
+            if (r < 0 || r >= nr)
+                continue;
+        }
+        ya = SG_Y + r * SG_H / nr + 1;
+        yb = SG_Y + (r + 1) * SG_H / nr - (kit || SG_H / nr > 5 ? 2 : 1);
+        for (pt = 0; pt < (kit ? 1 : 2); pt++) { /* (a note that wraps: its end at the start) */
+            int32_t s = pt ? 0 : q->s, e = pt ? q->e - a->len : q->e > a->len ? a->len : q->e;
+            int xa, xb;
+            if (kit) {                           /* (a hit: its step) */
+                s = (int32_t)looper_step_of(tr, q->s) * LP_STEP;
+                e = s + LP_STEP;
+            }
+            if ((pt && q->e <= a->len) || s >= (int32_t)(sg.from + sg.n) * LP_STEP || e <= (int32_t)sg.from * LP_STEP)
+                continue;
+            xa = sg_x(s) + 2;
+            xb = sg_x(e + 1);
+            xb = xb - xa < 3 ? xa + 3 : xb;
+            if (hot)
+                gfx_fill(xa - 2, ya - 2, xb - xa + 4, yb - ya + 4, C_INK);
+            gfx_fill(xa, ya, xb - xa, yb - ya, hot ? gfx_mix(bg, col, 90 + q->v * 166 / 127) : nc);
+        }
+    }
+    if (!kit) {                                  /* the pitches' names: those in hand, then the others in view, the Cs */
+        int8_t used[SG_H / 11 + 1];
+        int pass, p, nu = 0;
+        for (pass = 0; pass < 3; pass++)
+            for (p = sg.lo; p <= sg.hi; p++) {
+                int y = SG_Y + (sg.hi - p) * SG_H / nr + SG_H / nr / 2 - 8, i, ok = pass == 2 && p % 12 == 0;
+                for (i = 0; i < sg.nh && pass == 0; i++)
+                    ok |= sg.hp[i] == p;
+                for (i = 0; i < rn_n && pass == 1 && !ok; i++)
+                    ok = rn[i].p == p && rn[i].s < (sg.from + sg.n) * LP_STEP && rn[i].e > sg.from * LP_STEP;
+                for (i = 0; i < nu && ok; i++) {
+                    int d = used[i] * 2 - (y + 8);   /* (kept at half size: 0..127) */
+                    ok = d > 11 || d < -11;
+                }
+                if (!ok || nu >= (int)sizeof used)
+                    continue;
+                used[nu++] = (int8_t)((y + 8) / 2);
+                b[0] = 0;
+                note_text(b, p);
+                gfx_text_r(SG_X0 - 4, y, &FONT_S, b, pass ? C_SOFT : C_ACC);
+            }
+    }
+    if (a->pos >= (int32_t)sg.from * LP_STEP && a->pos < (int32_t)(sg.from + sg.n) * LP_STEP && tr->state == TS_PLAY)
+        gfx_fill(sg_x(a->pos), SG_Y, 2, SG_H, C_INK);
+
+    /* the knobs */
+    for (k = 0; k < 8; k++) {
+        const char *n = k == 1 && kit ? "SOUND" : k == 3 && kit ? 0 : KN[k];
+        int cx = k * 30 + 15, on = k == APP.last_knob;
+        if (!n)
+            continue;
+        b[0] = 0;
+        if (k == 6)
+            fmt_int(b, (int)(len >= LP_BAR ? len / LP_BAR : len / LP_BEAT));
+        else if (k == 7) {
+            fmt_int(b, bar + 1);
+            if (part >= 0) {
+                v[0] = (char)('A' + part);
+                v[1] = 0;
+                scat(b, v);
+            }
+        } else if (k == 1 && kit)
+            fmt_int(b, (synth_edit_slot(t) & 15) + 1);
+        else if (!sg.nh)
+            scat(b, "-");
+        else if (k == 0) {                       /* (3/12; many: the first number alone) */
+            fmt_int(b, sg.at);
+            if (sg.all < 100) {
+                scat(b, "/");
+                fmt_int(v, sg.all);
+                scat(b, v);
+            }
+        } else if (k == 2)
+            fmt_int(b, step % bs + 1);
+        else if (k == 1) {
+            note_text(b, sg.hp[0]);
+            if (sg.nh > 1)
+                scat(b, "+");
+        } else if (k == 3) {                     /* (in steps, by halves) */
+            int hs = (sg.len + 1 + LP_STEP / 4) / (LP_STEP / 2);
+            fmt_int(b, hs / 2);
+            if (hs & 1)
+                scat(b, ".5");
+        } else
+            fmt_int(b, sg.vel);
+        gfx_text_c(cx, SG_KY - 2, &FONT_S, b, on ? C_ACC : C_INK);
+        gfx_text_c(cx, SG_KY + 14, &FONT_S, k == 6 && len < LP_BAR ? "BEATS" : n, on ? C_ACC : C_SOFT);
+    }
+
+    if (APP.copy_on) {
+        footer_bar();
+        return;
+    }
+    gfx_fill(0, FOOT_Y, SCR_W, SCR_H - FOOT_Y, C_FOOT);
+    gfx_fill(0, FOOT_Y, SCR_W, 1, C_LINE);
+    fmt_int(b, t + 1);
+    r = gfx_text(8, FOOT_Y + 1, &FONT_M, b, col);
+    b[0] = 0;
+    scat(b, " ");
+    scat(b, TRACK_NAME[t]);
+    scat(b, " - ");
+    if (kit) {
+        scat(b, synth_drum_name(t, synth_edit_slot(t)));
+        if (sg.nh)
+            scat(b, ", ");
+    } else {
+        for (k = 0; k < sg.nh; k++) {
+            if (k)
+                scat(b, " ");
+            if (k == 3 && sg.nh > 4) {
+                scat(b, "...");
+                break;
+            }
+            note_text(b, sg.hp[k]);
+        }
+        if (sg.nh)
+            scat(b, ", ");
+        else if (APP.st_arm < 0)
+            scat(b, "TAP A STEP");
+    }
+    if (sg.nh || APP.st_arm >= 0) {
+        scat(b, "STEP ");
+        fmt_int(v, (sg.nh ? step : APP.st_arm) % bs + 1);
+        scat(b, v);
+        if (!sg.nh)
+            scat(b, ": PLAY A NOTE");
+    }
+    gfx_text(r, FOOT_Y + 1, &FONT_M, b, C_INK);
+}
+
 void ui_draw(void)
 {
     int i;
@@ -3316,6 +3646,8 @@ void ui_draw(void)
     }
     if (APP.page != PG_MAIN || APP.ask)
         rl_ok = 0;
+    if (APP.page != PG_STEPS || APP.ask)
+        sg.ok = 0;
     if (APP.ask && APP.ask != ASK_METER) {       /* (22 Dec) a question: over any page */
         ask_page();
         if (APP.pop_until)
@@ -3329,6 +3661,11 @@ void ui_draw(void)
     case PG_LOOP: loop_page(); break;
     case PG_GLOBAL: if (APP.gpage == 2) global_page3(); else if (APP.gpage) global_page2(); else global_page(); break;
     case PG_SONG: song_page(); break;
+    case PG_STEPS:
+        steps_page();
+        if (LP.xport == XP_COUNTIN)
+            countin();
+        break;
     case PG_PATCH: patch_page(); break;
     case PG_SAVEAS: saveas_page(); break;
     case PG_FX: fx_page(); break;

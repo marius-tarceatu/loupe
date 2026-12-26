@@ -1262,6 +1262,419 @@ static int preset_lab(int eng)
     return 0;
 }
 
+/* (26 Dec) the STEPS page */
+static void pad_tap(int i) { loupe_pad(i, 100, 1); run_ms(30); loupe_pad(i, 100, 0); run_ms(20); }
+static uint32_t st_mask(int t, int from, int note) { return looper_step_mask(t, from, note); }
+static int st_vis(const track_lp_t *t, const lev_t *e) { return e->born <= t->cur_pass && (!e->dead || e->dead > t->cur_pass); }
+
+/* the loop as text: each note's place, note, velocity and length, in order; a note without its end: "?" */
+static const char *st_text(int i)
+{
+    static char b[4][4096];
+    static int w;
+    char *s = b[w = (w + 1) & 3];
+    const track_lp_t *t = &LP.t[i];
+    int k, j, n = 0;
+    s[0] = 0;
+    if (!looper_has_loop(t))
+        return "empty";
+    n += sprintf(s, "%d:", t->len);
+    for (k = 0; k < t->nev && n < 4000; k++) {
+        const lev_t *e = &t->ev[k];
+        int len = -1;
+        if (e->kind != EV_NOTEON || !st_vis(t, e))
+            continue;
+        for (j = 1; j < t->nev && len < 0; j++) {
+            const lev_t *o = &t->ev[(k + j) % t->nev];
+            if (o->kind == EV_NOTEOFF && o->d1 == e->d1 && o->born == e->born && st_vis(t, o))
+                len = (o->tick - e->tick + t->len) % t->len;
+        }
+        n += sprintf(s + n, " %d/%d/%d/%d%s", e->tick, e->d1, e->d2, len, len < 0 ? "?" : "");
+    }
+    return s;
+}
+#define SAME(i, want) CHECK_TEXT(st_text(i), want)
+#define CHECK_TEXT(got, want) (strcmp(got, want) ? (printf("   got  %s\n   want %s\n", got, want), 0) : 1)
+
+static void steps_new(int t, int eng)            /* a new song, stopped, on track t's STEPS page */
+{
+    loupe_init();
+    LP.countin = LP.met_on = 0;
+    APP.sel = (uint8_t)t;
+    synth_set_engine(t, eng);
+    run_ms(30);
+    btn(BTN_SEQ); btn(BTN_SEQ);
+    run_ms(30);
+}
+
+static void key_tap(int k, int vel) { loupe_key(k, vel, 1); run_ms(40); loupe_key(k, 0, 0); run_ms(20); }
+
+static void test_steps(void)
+{
+    char was[4096], all[4096];
+    int i, k, ok, T = 3, c3;
+    uint32_t m;
+    long w0;
+    printf("-- STEPS\n");
+    loupe_init();
+    LP.countin = LP.met_on = 0;
+    run_ms(30);
+    btn(BTN_SEQ);
+    ok = APP.page == PG_LOOP;
+    btn(BTN_SEQ);
+    ok &= APP.page == PG_STEPS && loupe_led(BTN_SEQ);
+    btn(BTN_SEQ);
+    CHECK(ok && APP.page == PG_MAIN, "STEPS: SEQ opens the LOOP page, again the steps, again back");
+
+    /* a beat built from nothing, stopped */
+    btn(BTN_SEQ); btn(BTN_SEQ);
+    run_ms(20);
+    shot("90_steps_empty");
+    CHECK(loupe_pad_rgb(0) && loupe_pad_rgb(15) && loupe_pad_rgb(4) > loupe_pad_rgb(5), "STEPS: an empty track: 16 steps, the beats seen");
+    w0 = wav_frames;
+    pad_tap(0);
+    CHECK(peak_in(w0, wav_frames) > 500, "STEPS: a hit put while stopped is heard");
+    pad_tap(6); pad_tap(8); pad_tap(14);
+    CHECK(SAME(0, "1920: 0/36/100/119 720/36/100/119 960/36/100/119 1680/36/100/119"), "STEPS: a kit on an empty track: a loop of a bar, the kick on 4 steps");
+    key_tap(2, 100);                             /* the snare, by its key */
+    CHECK(st_mask(0, 0, 36) == 0x4141 && !st_mask(0, 0, 36 + synth_edit_slot(0)) && LP.xport == XP_STOPPED,
+          "STEPS: a sound played is chosen, nothing recorded");
+    pad_tap(4); pad_tap(12);
+    CHECK(st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1010 && loupe_pad_rgb(4) != loupe_pad_rgb(6) && loupe_pad_rgb(6) == 0x060606,
+          "STEPS: the pads show the sound chosen");
+    shot("91_steps_drums");
+    strcpy(was, st_text(0));
+    pad_tap(4);
+    ok = st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1000 && st_mask(0, 0, 36) == 0x4141;
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(ok && SAME(0, was), "STEPS: a lit step tapped: taken away, that sound alone; UNDO brings it back");
+    btn(BTN_PLAY);
+    run_ms(20);
+    w0 = wav_frames;
+    run_ms(2000);
+    {   /* 120 BPM: a step 125 ms; the kick on 1, 7, 9, 15, the snare on 5, 13 */
+        ok = 1;
+        for (i = 0; i < 16; i++) {
+            int hit = (0x4141 | 0x1010) >> i & 1, p = peak_in(w0 + (long)(i * 125 - 20) * LP_SR / 1000 + 60, w0 + (long)(i * 125 + 20) * LP_SR / 1000);
+            if (hit && i && p < 900)
+                ok = 0, printf("   step %d: %d\n", i + 1, p);
+        }
+        CHECK(ok, "STEPS: the beat plays, each hit on its step");
+    }
+    run_ms(300);
+    shot("92_steps_playing");
+    ok = 0;
+    for (i = 0; i < 16; i++)
+        ok += loupe_pad_rgb(i) == 0xFFFFFF;
+    CHECK(ok == 1, "STEPS: the step playing is white");
+    pad_tap(2);                                  /* put while it plays */
+    CHECK(st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1014, "STEPS: a hit put while the loop plays");
+    loupe_encoder(4, -10); run_ms(20);
+    ok = 0;
+    for (i = 0; i < LP.t[0].nev; i++)
+        if (LP.t[0].ev[i].kind == EV_NOTEON && st_vis(&LP.t[0], &LP.t[0].ev[i]) && LP.t[0].ev[i].tick == 240)
+            ok = LP.t[0].ev[i].d2;
+    CHECK(ok < 100 && ok > 0, "STEPS: VEL: the hit just put, softer");
+    loupe_encoder(2, 1); run_ms(20);
+    CHECK(st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1018, "STEPS: MOVE: a step later");
+    loupe_encoder(2, 1); run_ms(20);
+    CHECK(st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1030, "STEPS: MOVE: over the step that is taken");
+    for (i = 0; i < 3; i++) { btn(BTN_SCALE); run_ms(20); }
+    CHECK(SAME(0, was), "STEPS: a knob's moves are one step to undo (VEL, MOVE, the hit)");
+    loupe_encoder(0, 1); run_ms(10);
+    k = looper_hand_ev(0);
+    loupe_encoder(0, 1); run_ms(10);
+    CHECK(k >= 0 && LP.t[0].ev[k].tick == 480 && LP.t[0].ev[looper_hand_ev(0)].tick == 1440, "STEPS: PICK on a kit: the chosen sound's hits, in order");
+    loupe_encoder(6, 1); run_ms(20);
+    CHECK(LP.t[0].len == 2 * LP_BAR, "STEPS: LOOP: twice as long");
+    loupe_encoder(7, 1); run_ms(20);
+    pad_tap(15);
+    CHECK(st_mask(0, 16, 36 + synth_edit_slot(0)) == 0x9010 && st_mask(0, 0, 36 + synth_edit_slot(0)) == 0x1010, "STEPS: BAR 2: its own steps");
+    shot("93_steps_bar2");
+    loupe_encoder(1, 1); run_ms(20);
+    CHECK(synth_edit_slot(0) == 2, "STEPS: SOUND: the next one");
+    btn(BTN_PADBANK);
+    CHECK(APP.page == PG_MAIN && APP.padmode == PM_LOOPS, "STEPS: PAD BANK gives the pads back as they were");
+    btn(BTN_PLAY); run_ms(300);
+    {   /* undone to nothing, and all of it back */
+        strcpy(all, st_text(0));
+        for (i = 0; i < 20 && looper_undo_peek() >= 0; i++) { btn(BTN_SCALE); run_ms(10); }
+        ok = !looper_has_loop(&LP.t[0]);
+        for (k = 0; k < i; k++) { loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); run_ms(10); }
+        CHECK(ok && SAME(0, all), "STEPS: undone to an empty track, and redone");
+    }
+
+    /* a melody: what was played live, edited */
+    steps_new(T, ENG_KEYS);
+    btn(BTN_SEQ);
+    btn(BTN_REC); run_ms(10);
+    for (i = 0; i < 4; i++) {
+        run_to_g(i * LP_BEAT + 13);
+        loupe_key(12 + 2 * i, 80, 1); run_ms(150); loupe_key(12 + 2 * i, 0, 0);
+    }
+    btn(BTN_REC); run_to_g(LP_BAR + 100);
+    btn(BTN_PLAY); run_ms(600);
+    btn(BTN_SEQ); btn(BTN_SEQ); run_ms(20);
+    strcpy(was, st_text(T));
+    printf("   played: %s\n", was);
+    m = st_mask(T, 0, 128);
+    CHECK(m == 0x1111, "STEPS: a melody played: a note on each beat's step");
+    c3 = LP.t[T].ev[0].d1;
+    shot("94_steps_melody");
+    pad_tap(4);
+    CHECK(app_st_hand() && APP.st_arm == 4 && SAME(T, was), "STEPS: a lit step tapped: its note in hand, nothing changed");
+    shot("95_steps_note");
+    loupe_encoder(1, 1); run_ms(20); loupe_encoder(1, 1); run_ms(20);
+    k = looper_hand_ev(0);
+    CHECK(k >= 0 && LP.t[T].ev[k].d1 == c3 + 4 && st_mask(T, 0, 128) == 0x1111, "STEPS: PITCH: two semitones up");
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(SAME(T, was), "STEPS: PITCH undone at once");
+    loupe_encoder(0, 1); run_ms(20);             /* (what was in hand is gone: from the start) */
+    k = looper_hand_ev(0);
+    ok = k >= 0 && LP.t[T].ev[k].d1 == c3;
+    loupe_encoder(0, 1); run_ms(20); loupe_encoder(0, 1); run_ms(20);
+    k = looper_hand_ev(0);
+    ok &= k >= 0 && LP.t[T].ev[k].d1 == c3 + 4;
+    loupe_encoder(0, -1); run_ms(20);
+    k = looper_hand_ev(0);
+    CHECK(ok && k >= 0 && LP.t[T].ev[k].d1 == c3 + 2, "STEPS: PICK: note after note, and back");
+    i = LP.t[T].ev[k].tick;
+    loupe_encoder(2, 1); run_ms(20);
+    k = looper_hand_ev(0);
+    CHECK(k >= 0 && LP.t[T].ev[k].tick == i + 120 && st_mask(T, 0, 128) == 0x1121, "STEPS: MOVE: a step on, as late as it was played");
+    loupe_encoder(3, 1); run_ms(20); loupe_encoder(3, 1); run_ms(20);
+    shot("96_steps_len");
+    loupe_encoder(4, 20); run_ms(20);
+    k = looper_hand_ev(0);
+    CHECK(k >= 0 && LP.t[T].ev[k].d2 > 80, "STEPS: VEL: harder");
+    for (i = 0; i < 3; i++) { btn(BTN_SCALE); run_ms(20); }
+    CHECK(SAME(T, was), "STEPS: MOVE, LEN and VEL undone, one each");
+    /* an empty step, then a chord into it */
+    pad_tap(6);
+    ok = APP.st_arm == 6 && !app_st_hand() && SAME(T, was);
+    shot("97_steps_waiting");
+    loupe_key(12, 90, 1); run_ms(20); loupe_key(16, 90, 1); run_ms(20); loupe_key(19, 90, 1); run_ms(30);
+    ok &= APP.st_arm == 6;
+    loupe_key(12, 0, 0); loupe_key(16, 0, 0); run_ms(20);
+    ok &= APP.st_arm == 6;
+    loupe_key(19, 0, 0); run_ms(20);
+    CHECK(ok && APP.st_arm == -1 && st_mask(T, 0, 128) == 0x1151 && LP_HAND.n == 3, "STEPS: an empty step, then a chord played: all of it on the step, until the keys are up");
+    shot("98_steps_chord");
+    strcpy(all, st_text(T));
+    key_tap(24, 100);
+    CHECK(SAME(T, all), "STEPS: played after that: heard, not written");
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(SAME(T, was), "STEPS: the chord is one step to undo");
+    /* a lit step: replaced; tapped twice: gone */
+    pad_tap(8);
+    key_tap(24, 100);
+    k = looper_hand_ev(0);
+    CHECK(k >= 0 && LP.t[T].ev[k].d1 == c3 + 12 && LP.t[T].ev[k].tick == 960 && st_mask(T, 0, 128) == 0x1111 && LP_HAND.n == 1,
+          "STEPS: a lit step chosen and played into: replaced");
+    pad_tap(8); pad_tap(8);
+    CHECK(st_mask(T, 0, 128) == 0x1011 && APP.st_arm == -1, "STEPS: a lit step tapped twice: its note gone");
+    btn(BTN_SCALE); run_ms(20); btn(BTN_SCALE); run_ms(20);
+    CHECK(SAME(T, was), "STEPS: both undone");
+    /* transposed: what is played is what is heard */
+    looper_set_transpose(T, 5);
+    pad_tap(2);
+    key_tap(12, 100);
+    k = looper_hand_ev(0);
+    CHECK(k >= 0 && LP.t[T].ev[k].d1 == c3 - 5, "STEPS: a transposed loop: the note sounds as played");
+    btn(BTN_SCALE); run_ms(20);
+    looper_set_transpose(T, 0);
+    /* a coarse quantize: no step where nothing can play */
+    looper_set_quant(T, 1, QG_8, 100);
+    pad_tap(1);
+    CHECK(APP.st_arm == -1 && SAME(T, was), "STEPS: quantize 1/8: no 1/16 step between");
+    pad_tap(2); key_tap(12, 100);
+    ok = st_mask(T, 0, 128) == 0x1115;
+    loupe_encoder(2, 1); run_ms(20);
+    k = looper_hand_ev(0);
+    CHECK(ok && k >= 0 && LP.t[T].ev[k].tick == 480 && st_mask(T, 0, 128) == 0x1111, "STEPS: quantize 1/8: MOVE goes to the next step there is");
+    looper_set_quant(T, 0, QG_16, 100);
+    /* playing: notes changed as they sound leave none hanging */
+    btn(BTN_PLAY);
+    pad_tap(8); run_ms(20);
+    for (i = 0; i < 60; i++) {
+        loupe_encoder(i % 4 == 3 ? 3 : 1, i % 2 ? 1 : i % 3 ? 1 : -1);
+        run_ms(37);
+    }
+    btn(BTN_PLAY); run_ms(2500);
+    CHECK(synth_voices(T) == 0, "STEPS: notes changed while they sound: none left on");
+    /* the clear, a take, a page left */
+    pad_tap(3);
+    btn(BTN_SEQ); run_ms(20);
+    ok = APP.st_arm == -1;
+    strcpy(was, st_text(T));
+    key_tap(12, 100);
+    CHECK(ok && SAME(T, was), "STEPS: the page left: a chosen step waits no more");
+    btn(BTN_SEQ); btn(BTN_SEQ);
+    pad_tap(3);
+    btn(BTN_RIGHT); run_ms(20);
+    CHECK(APP.st_arm == -1 && APP.sel == T + 1 && APP.page == PG_STEPS, "STEPS: > the next track, its steps");
+    btn(BTN_LEFT); run_ms(20);
+    /* an overdub going on: the edit ends it (as the loop's length does), the take before is kept */
+    btn(BTN_PLAY); run_ms(200);
+
+    /* 7/8: 14 steps; 5/4: 20, in two parts */
+    steps_new(T, ENG_KEYS);
+    looper_set_meter(7, 8, looper_default_groups(7, 8));
+    run_ms(20);
+    pad_tap(13); key_tap(12, 100);
+    ok = LP.t[T].len == 1680 && st_mask(T, 0, 128) == 0x2000;
+    strcpy(was, st_text(T));
+    pad_tap(14); pad_tap(15);
+    CHECK(ok && SAME(T, was) && APP.st_arm == -1 && !loupe_pad_rgb(14) && !loupe_pad_rgb(15), "STEPS: 7/8: 14 steps");
+    shot("99_steps_7_8");
+    steps_new(T, ENG_KEYS);
+    looper_set_meter(5, 4, looper_default_groups(5, 4));
+    run_ms(20);
+    loupe_encoder(6, 1); run_ms(20);             /* (an empty track: a loop of 2 bars to come) */
+    ok = app_st_views(0, 0) == 4;
+    loupe_encoder(7, 1); run_ms(20);
+    pad_tap(3); key_tap(12, 100);
+    ok &= LP.t[T].len == 2 * LP_BAR && looper_step_of(&LP.t[T], LP.t[T].ev[0].etick) == 19 && !loupe_pad_rgb(4);
+    shot("99_steps_5_4");
+    loupe_encoder(7, 1); run_ms(20);
+    pad_tap(0); key_tap(14, 100);
+    CHECK(ok && LP.t[T].nev == 4 && LP.t[T].ev[2].tick == 20 * 120, "STEPS: 5/4: a bar in two parts, a loop of 2 bars from nothing");
+
+    /* in phase with what plays: a loop started from the steps mid-way */
+    steps_new(0, ENG_DRUMS);
+    pad_tap(0);
+    loupe_encoder(6, 1); run_ms(20);
+    btn(BTN_PLAY);
+    run_to_g(5 * LP_BAR + 700);
+    btn(BTN_RIGHT); run_ms(20);
+    pad_tap(4);
+    CHECK((LP.t[1].anchor - LP.t[0].anchor) % LP.t[1].len == 0 && LP.t[1].len == LP_BAR && LP.gtick - LP.t[1].anchor < LP_BAR
+          && LP.gtick >= LP.t[1].anchor, "STEPS: a new loop while others play: in step with them");
+    /* saved and loaded */
+    strcpy(was, st_text(0));
+    strcpy(all, st_text(1));
+    btn(BTN_PLAY); run_ms(500);
+    ok = session_save(7);
+    looper_clear(0); looper_clear(1);
+    ok &= session_load(7);
+    CHECK(ok && SAME(0, was) && SAME(1, all), "STEPS: saved and loaded");
+    session_erase(7);
+
+    /* a first take: nothing to edit yet */
+    steps_new(T, ENG_KEYS);
+    btn(BTN_REC); run_ms(100);
+    pad_tap(2);
+    ok = LP.t[T].state == TS_REC && APP.st_arm == -1;
+    loupe_encoder(0, 1); loupe_encoder(6, 1); run_ms(20);
+    CHECK(ok && LP.t[T].state == TS_REC, "STEPS: a first take goes on, its steps wait");
+    btn(BTN_REC); run_ms(20); btn(BTN_PLAY); run_ms(200);
+
+    /* the settings are written only once nothing sounds (their write silences the sound for a moment) */
+    steps_new(T, ENG_KEYS);
+    btn(BTN_SEQ);
+    APP.settings_at = APP.now | 1u;
+    loupe_key(12, 100, 1);
+    run_ms(2200);
+    ok = APP.settings_at != 0 && synth_voices(T) > 0;
+    loupe_key(12, 0, 0);
+    for (i = 0; i < 100 && synth_voices(T); i++)
+        run_ms(50);
+    run_ms(100);
+    CHECK(ok && !APP.settings_at, "the settings: written after the last note, not under it");
+
+    /* a crash (a kit's sampled sound) ends, however hard and often it is struck: until then nothing is kept or written */
+    steps_new(0, ENG_DRUMS);
+    ok = 1;
+    for (i = 0; i < 6 && ok; i++) {
+        static const int v[6] = {100, 1, 127, 30, 64, 9};
+        synth_note(0, 48, v[i], 1); run_ms(120 + 37 * i); synth_note(0, 48, v[5 - i], 1);
+        for (k = 0; k < 100 && synth_voices(0); k++)
+            run_ms(50);
+        ok = !synth_voices(0);
+    }
+    CHECK(ok, "drums: a crash ends within 5 s");
+
+    /* a thousand things in any order: every note keeps its end, no voice hangs, all of it undone comes back the same */
+    {
+        uint32_t r = 12345;
+        int bad = 0, round;
+#define RND(n) ((r = r * 1664525u + 1013904223u) >> 16) % (uint32_t)(n)
+        for (round = 0; round < 6 && !bad; round++) {
+            int kit = round % 3 == 0, t = kit ? 0 : T;
+            steps_new(t, kit ? ENG_DRUMS : ENG_KEYS);
+            if (round & 1)
+                btn(BTN_PLAY);
+            if (round == 4)
+                looper_set_quant(t, 1, QG_16T, 60), looper_set_swing(t, 90);
+            for (i = 0; i < 700 && !bad; i++) {
+                int a = RND(16), kn = RND(12);
+                if (kn < 5) {
+                    loupe_pad(a, 100, 1); run_ms(4); loupe_pad(a, 100, 0);
+                } else if (kn < 8) {
+                    int q = RND(30);
+                    loupe_key(q, 40 + (int)RND(80), 1);
+                    run_ms(6);
+                    if (RND(3) == 0) { loupe_key((q + 4) % 30, 90, 1); run_ms(5); loupe_key((q + 4) % 30, 0, 0); }
+                    loupe_key(q, 0, 0);
+                } else if (kn < 11) {
+                    static const int kk[8] = {0, 1, 2, 3, 4, 2, 7, 0};
+                    loupe_encoder(kk[RND(8)], RND(2) ? 1 : -1);
+                } else {
+                    int u = RND(12);
+                    if (u < 5) btn(BTN_SCALE);
+                    else if (u < 7) { loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); }
+                    else if (u == 7) loupe_encoder(6, RND(2) ? 1 : -1);
+                    else if (u == 8) { btn(BTN_REC); run_ms(30); }
+                    else if (u == 9) btn(BTN_PLAY);
+                }
+                run_ms(3);
+                if (LP.t[t].state == TS_PLAY && !LP.t[t].od && strchr(st_text(t), '?')) {
+                    int kq, open = 0;
+                    for (kq = 0; kq < 16; kq++)
+                        open |= LP.t[t].held[kq];
+                    if (!open)
+                        bad = 1, printf("   round %d, %d: %s\n", round, i, st_text(t));
+                }
+                if (LP.t[t].nev > LP.sc[t].top)
+                    bad = 2;
+            }
+            if (LP.xport != XP_STOPPED)
+                btn(BTN_PLAY);
+            run_ms(20);
+            if (LP.t[t].state == TS_PLAY && LP.t[t].od)
+                looper_end_recording(t);
+            strcpy(all, st_text(t));
+            for (i = 0; i < 40 && looper_undo_peek() >= 0; i++) { btn(BTN_SCALE); run_ms(3); }
+            for (k = 0; k < i; k++) { loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); run_ms(3); }
+            if (!SAME(t, all))
+                bad = 3;
+            run_ms(kit ? 12000 : 4000);          /* (a crash rings long) */
+            if (synth_voices(t))
+                bad = 4, printf("   xport %d, state %d, voices %d, sent %u\n", LP.xport, LP.t[t].state, synth_voices(t), APP.st_snd);
+            printf("   round %d (%d): %d events, %d undone, %d notes\n", round, bad, LP.t[t].nev, i, looper_visible_count(&LP.t[t]) / 2);
+        }
+        CHECK(!bad, "STEPS: 4200 edits, takes and undos in any order: every note whole, none hanging, undo exact");
+    }
+    /* a loop full of notes: room is made (the undo steps no one can reach first), and nothing breaks at the end of it */
+    {
+        steps_new(0, ENG_DRUMS);
+        for (i = 0; i < 4; i++) { loupe_encoder(6, 1); run_ms(10); }
+        ok = 1;
+        for (i = 0; i < 700; i++) {
+            looper_step(0, ST_TAP, i % 256, 36 + i / 256);
+            ok &= LP.t[0].nev <= LP.sc[0].top;
+        }
+        run_ms(20);
+        printf("   full: %d events of %d\n", LP.t[0].nev, LP.sc[0].top);
+        CHECK(ok && looper_visible_count(&LP.t[0]) / 2 > 480, "STEPS: a loop filled up: some 490 notes fit, then no more");
+        shot("99_steps_full");
+        btn(BTN_SCALE); run_ms(20);
+        CHECK(looper_visible_count(&LP.t[0]) / 2 > 470, "STEPS: ... and UNDO still works");
+    }
+    loupe_init();
+    run_ms(50);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1288,6 +1701,10 @@ int main(int argc, char **argv)
         return make_setups();
     if (system("mkdir -p build/shots") != 0)
         return 2;
+    if (argc > 1 && !strcmp(argv[1], "--steps")) {
+        test_steps();
+        return fails ? 1 : 0;
+    }
     loupe_init();
     run_ms(50);
     shot("01_idle");
@@ -1527,7 +1944,7 @@ int main(int argc, char **argv)
     loupe_encoder(1, 1);
     run_ms(20);
     shot("11_loop_page");
-    loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+    btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
     globe_press();
     run_ms(20);
     shot("12_global_page");
@@ -2556,7 +2973,7 @@ int main(int argc, char **argv)
         run_ms(20);
         CHECK(looper_auto_lanes(t) == 1, "and undo brings them back");
         /* bend: a dense stream thinned */
-        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
         run_to_pos(t, 100);
         loupe_button(BTN_REC, 1); loupe_button(BTN_REC, 0);
         for (k = 0; k < 60; k++) {
@@ -2594,7 +3011,7 @@ int main(int argc, char **argv)
         run_ms(20);
         CHECK(t->swing > 15, "SWING on the loop page swings a synth track");
         shot("28_loop_page_swing");
-        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(100);
     }
@@ -2622,7 +3039,7 @@ int main(int argc, char **argv)
             printf("   halved with a note across: note-off at %d of %d\n", off, t->len);
             CHECK(t->len == LP_BAR / 2 && off == LP_BAR / 2 - 1, "a note crossing the new end ends at it");
         }
-        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
         loupe_button(BTN_PLAY, 1); loupe_button(BTN_PLAY, 0);
         run_ms(100);
     }
@@ -2719,7 +3136,7 @@ int main(int argc, char **argv)
             loupe_encoder(5, k & 1 ? -1 : 1);
             run_ms(5);
         }
-        loupe_button(BTN_SEQ, 1); loupe_button(BTN_SEQ, 0);
+        btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
         for (steps = 0; looper_undo_peek() >= 0 && steps < 100; steps++) {
             loupe_button(BTN_SCALE, 1); loupe_button(BTN_SCALE, 0);
             run_ms(5);
@@ -3645,7 +4062,7 @@ int main(int argc, char **argv)
         run_ms(10);
         CHECK(LP.t[7].transpose == 1, "the loop page's TRNS knob");
         shot("44_loop_transpose");
-        btn(BTN_SEQ);
+        btn(BTN_SEQ); btn(BTN_SEQ);            /* (LOOP, STEPS, closed) */
         btn(BTN_PLAY);
         run_ms(50);
 
@@ -7812,6 +8229,7 @@ int main(int argc, char **argv)
         APP.page = (uint8_t)page0;
         run_ms(50);
     }
+    test_steps();
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

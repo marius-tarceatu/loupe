@@ -30,6 +30,7 @@ static uint8_t clk_start;              /* master: Start and the clock at tick 0 
 
 static void scene_changes(int32_t g0, int32_t g1, int32_t *from);
 static void switch_now(int i);
+static int lead_track(int except);
 static void clip_switch(int i, int s, int32_t anchor, int32_t at);
 static void song_start(void);
 static void song_schedule(void);
@@ -1419,6 +1420,8 @@ void looper_set_quant(int i, int on, int grid, int strength)
         out_all_off(i);
     }
 }
+
+#include "steps.inc"
 
 /* ---------------------------------------------------------------- block --- */
 void looper_block(void)

@@ -330,15 +330,21 @@ static __attribute__((noinline)) void hand_sample(hand_t *h, int32_t *y, uint32_
             h->sp_cur = ima_next(h);
         }
         h->sp_lp += (int32_t)(((int64_t)(v - h->sp_lp) * h->sp_lpk) >> 15);
+        if (h->sp_dec >= CRASH_N && h->sp_lp < 0)    /* (after the end, all the way to 0: the filter's rounding stops short) */
+            h->sp_lp++;
         v = (int32_t)(((int64_t)h->sp_lp * h->sp_fade) >> 15);
         v = (v * h->outg) >> 12;
         v += h->env2;
-        h->env2 = (h->env2 * h->nk2) >> 15;
+        {
+            int32_t e2 = (h->env2 * h->nk2) >> 15;
+            h->env2 = e2 + (e2 < 0 && e2 == h->env2);   /* (a negative step too, all the way to 0) */
+        }
         h->sp_last = v;
         y[i] = v > 30000 ? 30000 + ((v - 30000) >> 3) : v < -30000 ? -30000 + ((v + 30000) >> 3) : v;
     }
     h->sp_fade = (int32_t)(((int64_t)h->sp_fade * h->sp_fk) >> 16);
-    if ((h->sp_dec >= CRASH_N + 2 || h->sp_fade < 8) && h->env2 > -8 && h->env2 < 8) {   /* (the end) */
+    if (((h->sp_dec >= CRASH_N && !h->sp_prev && !h->sp_cur && h->sp_last > -8 && h->sp_last < 8) || h->sp_fade < 8)
+        && h->env2 > -8 && h->env2 < 8) {            /* (the end; 26 Dec: it never came, silent but counted as sounding) */
         h->live = 0;
         h->sp_last = 0;
     }

@@ -262,6 +262,22 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   delay behind the sound: in OBS, the keyboard's sound gets that Sync Offset (the page says it)
 - **USB audio** comes with the hardware stage
 
+## Steps (26 Dec, on test)
+
+**SEQ twice** (SEQ: the loop page, again: the steps, again: back) shows the selected track's loop on its 1/16 steps, a
+bar at a time, and the 16 pads are those steps: 1-8 the top row, 9-16 the bottom one. Lit: a note is there; white: it
+plays now. Works while the loops play or stand still; on an empty track the first note starts a loop.
+
+- **drums**: play a sound on the keys (or turn knob 2) to choose it, tap an empty pad to put it there, a lit one to
+  take it away
+- **the other sounds**: tap a step, then play a note or a chord: it goes on that step, until the keys are let go. Tap a
+  lit step: its notes are in hand for the knobs; play: they are replaced; tap it again: they are gone
+- **knobs**: 1 PICK (note after note), 2 PITCH (drums: SOUND), 3 MOVE, 4 LEN (in steps; not on drums), 5 VEL, 7 LOOP (its
+  length, as on the loop page; an empty track: the length of the loop to come), 8 BAR
+- everything played can be edited, and every edit undone (SCALE); a knob turned on is one step
+- other time signatures have their own number of steps (7/8: 14); a bar of more than 16 shows in parts (1A, 1B)
+- PAD BANK, or SHIFT + < >, gives the pads back
+
 ## Quantize and knob recording (step 5)
 
 - a note's end moves with its start, but never past the same note's next start (22 Dec: with the sustain pedal, where a

@@ -10,7 +10,7 @@ const BUTTONS = [
   ['OCT −', 'octave · both: reset'], ['OCT +', 'octave · ⇧transpose'], ['ARP', 'arp · ⇧settings'],
   ['NOTE REPEAT', 'repeat · ⇧rate'], ['SCALE', 'undo · ⇧redo'],
   ['CHORD', 'metronome · ⇧tap'], ['GLOBE', 'global'], ['BT', 'shift'], ['PATCH', 'presets · ⇧engine'],
-  ['PARA', 'sound pages · ⇧copy'], ['FX', 'effects · ⇧bypass'], ['SEQ', 'loop page · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
+  ['PARA', 'sound pages · ⇧copy'], ['FX', 'effects · ⇧bypass'], ['SEQ', 'loop, steps · ⇧clear'], ['SEQ ▶', 'play / stop · ⇧at bar end'],
   ['SEQ ●', 'record / close · ⇧ovr/rpl'],
 ];
 const LEFT = [0, 1, 2, 3, 4, 5];   // as on the panel: PAD BANK, FADER BANK on top; the arrows; OCT - / + below

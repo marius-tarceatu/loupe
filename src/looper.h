@@ -213,6 +213,28 @@ void looper_song_on(int on);                    /* on: from its first step (at o
 void looper_song_set(int step, int scene, int bars);   /* (a step written: heard from when it comes next) */
 uint32_t looper_tick_inc(void);                 /* ticks a block, Q16 (the tempo, led or followed) */
 
+/* (26 Dec) the step editor (steps.inc): the loop's notes put, taken away and changed on its 1/16 steps, each edit an
+ * undoable pass; on an empty track the first one makes a loop of ST_BARS bars */
+#define LP_STEP (LP_PPQN / 4)
+#define LP_HAND_MAX 8
+enum { ST_BARS, ST_FROM, ST_PICK, ST_ARM, ST_TAP, ST_PUT, ST_WIPE, ST_PREVIEW, ST_PITCH, ST_MOVE, ST_LEN, ST_VEL, ST_COUNT };
+typedef struct {
+    uint8_t trk, n;              /* the notes in hand: their track, how many, */
+    uint8_t full;                /* the last edit found no room */
+    uint8_t what, pass;          /* (the last edit and its pass: the same knob goes on in it for a second) */
+    uint8_t seq;                 /* (counts the changes: the screen follows) */
+    uint16_t tick[LP_HAND_MAX];  /* ... each by its place and note, as stored */
+    uint8_t note[LP_HAND_MAX];
+    uint32_t at;
+} lp_hand_t;
+extern lp_hand_t LP_HAND;
+void looper_step(int trk, int what, int b, int c);   /* (audio context) */
+int looper_step_of(const track_lp_t *t, int32_t etick);
+int looper_step_free(int trk, int s);           /* a note put on step s plays there (no coarser quantize) */
+int looper_hand_ev(int h);                      /* the note-on of note h in hand, -1 gone */
+uint32_t looper_step_mask(int trk, int from, int note);   /* the 16 steps from `from` with a note (a kit: this one) */
+int out_is_kit(int trk);        /* (synth.c) the track plays a drum kit */
+
 /* queries (any context) */
 int looper_bar_beat(int *bar, int *beat);        /* 1-based; returns 0 while stopped */
 int looper_track_bars(const track_lp_t *t);      /* length in bars, rounded up */
