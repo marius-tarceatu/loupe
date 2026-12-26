@@ -157,6 +157,10 @@ async function loadManifest() {
       : 'Built for it, but not tried on one yet: back up its flash first';
     $('models').append(t);
   }
+  const donner = document.createElement('span');     // (26 Dec) the SMK-37 Pro under Donner's name: no package of its own
+  donner.className = 'tag on';
+  donner.textContent = 'Donner Starrykey-37: reported working';
+  $('models').append(donner);
 }
 
 // one set of packages: the page's entries, and what it says about them

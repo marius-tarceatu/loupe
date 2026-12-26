@@ -271,7 +271,7 @@ try {
   const build = await text('#build');
   const tags = await page.$$eval('#models .tag', (t) => t.map((x) => x.textContent));
   check(/Development build/.test(build) && /abcdef0/.test(build) && /abcdef0/.test(await text('#src-commit'))
-    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: works (reported by users),MKE-P37: not tried yet',
+    && tags.join() === 'SMK-37 Elite: tried,SMK-37 Pro: works (reported by users),MKE-P37: not tried yet,Donner Starrykey-37: reported working',
     `page: the build and the models it has (${build}; ${tags.join(', ')})`);
 
   await plug({});
@@ -428,7 +428,7 @@ try {
     });
     check(v.shown && v.value === 'release' && /^Loupe 0\.9 beta \(the release\)$/.test(v.opts[0])
       && /^Development build 89, .*2026, \d\d:07( [AP]M)? \(newer, for testing\)$/.test(v.opts[1]) && /^released /.test(v.build)
-      && /releases\/tag\/v0\.9-beta$/.test(v.link) && /9876543/.test(v.src) && v.tags === 3,
+      && /releases\/tag\/v0\.9-beta$/.test(v.link) && /9876543/.test(v.src) && v.tags === 4,
       `release site: the release chosen, the development build offered (${v.opts.join(' | ')}; ${v.build})`);
     await plug({ identity: 'SMK-37 Elite_016', name: 'SMK-37 Elite', expect: Array.from(logicalImage(REL.elite)),
       ...LOUPE, loader: 'ota-SMK-37 Elite_809', back: 'SMK-37 Elite_809' });
