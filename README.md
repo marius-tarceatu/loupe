@@ -202,6 +202,9 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
   count-in counts the bar's own beats up (22 Dec: 1 to 7 in 7/8), its groups under the number
   Loops recorded keep their length when it changes. The longest loop is 16 bars, or as many as fit in 64 beats of
   4/4 (7/4: 9 bars, 16/4: 4). HALF a bar for LOOP CLOSES ON is whole beats (3/4: 1, 7/8: 3)
+- **RECORD UP TO** (26 Dec; GLOBE a third time, knob 4): a new recording closes by itself after so many bars and plays
+  on, 1 to 16 (16 as it comes). Closed sooner by SEQ REC, as ever. For every track, kept when switched off; loops
+  already recorded, overdubs and LOOP LENGTH are not touched. All its bars show from the start of the recording
 - **velocity** (17 Dec): every sound but the organ (an organ's keys have none) is clearly softer played softly, on
   one curve in decibels as the DX7's: 64 about 6-8 dB under the hardest, 30 about 13-16 (it was a straight line, ~3 dB
   from 64 to 127). Each engine's VEL knob says how much (on the VA it moves the filter too, and the level always

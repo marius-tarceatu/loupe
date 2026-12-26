@@ -16,6 +16,8 @@ extern int32_t lp_beat_len, lp_bar_len, lp_max_len;
 #define LP_MAXBARS 16           /* (5 Dec: was 8; ticks are 16-bit: 16 bars = 30720) */
 #define LP_MAXTICKS (LP_MAXBARS * 4 * LP_PPQN)   /* the longest a loop can be in any time signature (16-bit ticks) */
 #define LP_MAXLEN lp_max_len
+extern uint8_t lp_take_bars;     /* (26 Dec) a first take closes by itself after this many bars, 1..LP_MAXBARS (the longest) */
+int32_t looper_take_max(void);   /* ... in ticks, in this time signature */
 #define LP_MINLEN (LP_PPQN / 2)  /* the shortest loop kept (an eighth) */
 #define LP_NTRK 8
 #define LP_MAXEV 1024            /* events a track */

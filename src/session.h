@@ -46,6 +46,7 @@ typedef struct {
     uint8_t vel_keys, vel_pads, vel_fixed, pedal_on;   /* (17 Dec; older files: NORMAL, NORMAL, 100, on) */
     uint8_t pad_min;             /* (22 Dec) the velocity a pad's hit starts from (older files: 20) */
     uint8_t ch_vel;              /* (22 Dec) how hard the chord pads play, % (older files: 70) */
+    uint8_t take_bars;           /* (26 Dec) a first take's bars at most, 1..16 (older files: 16) */
     int8_t start_slot;           /* (22 Dec) the slot Loupe starts with (-1: none; older files: none; LP_SLOTS: the
                                   * last jam) */
 } settings_t;

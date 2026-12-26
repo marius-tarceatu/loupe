@@ -52,6 +52,13 @@ static int32_t quantum(void)                     /* (half a bar: whole beats, 3/
 
 /* (21 Dec) the time signature */
 int32_t lp_beat_len = LP_PPQN, lp_bar_len = 4 * LP_PPQN, lp_max_len = LP_MAXBARS * 4 * LP_PPQN;
+uint8_t lp_take_bars = LP_MAXBARS;
+
+int32_t looper_take_max(void)
+{
+    int32_t n = lp_clamp(lp_take_bars, 1, LP_MAXBARS) * LP_BAR;
+    return n < LP_MAXLEN ? n : LP_MAXLEN;
+}
 
 int looper_meter_num(void) { return LP.mnum ? LP.mnum : 4; }
 int looper_meter_den(void) { return LP.mden ? LP.mden : 4; }
@@ -950,7 +957,7 @@ void looper_stop(int at_bar_end)
             int32_t q = quantum(), prev = floordiv(LP.gtick, q) * q;
             if (t->close_at == OPEN)
                 t->close_at = LP.gtick - prev <= LATE_GRACE && prev > t->rec_start ? prev : prev + q;
-            t->close_at = lp_clamp(t->close_at, t->rec_start + 1, t->rec_start + LP_MAXLEN);
+            t->close_at = lp_clamp(t->close_at, t->rec_start + 1, t->rec_start + looper_take_max());
             finalize(i);
         }
         if (t->state == TS_ARMED || t->state == TS_REC) {
@@ -1110,8 +1117,8 @@ void looper_rec_button(int i)
         int32_t at = (g - prev <= LATE_GRACE && prev > t->rec_start) ? prev : prev + q;
         if (at <= t->rec_start)
             at = t->rec_start + q;
-        if (at - t->rec_start > LP_MAXLEN)
-            at = t->rec_start + LP_MAXLEN;
+        if (at - t->rec_start > looper_take_max())
+            at = t->rec_start + looper_take_max();
         t->close_at = at;
         break;
     }
@@ -1494,8 +1501,8 @@ void looper_block(void)
                 t->state = TS_REC;
             break;
         case TS_REC:
-            if (t->close_at == OPEN && g1 - t->rec_start >= LP_MAXLEN)
-                t->close_at = t->rec_start + LP_MAXLEN;       /* the longest: it closes by itself */
+            if (t->close_at == OPEN && g1 - t->rec_start >= looper_take_max())
+                t->close_at = t->rec_start + looper_take_max();   /* the longest, or as long as set: it closes by itself */
             if (t->close_at != OPEN && g1 >= t->close_at) {
                 finalize(i);
                 play_track(i, t->anchor, g1);

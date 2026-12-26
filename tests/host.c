@@ -1675,6 +1675,109 @@ static void test_steps(void)
     run_ms(50);
 }
 
+/* (26 Dec) RECORD UP TO: a first take closes by itself after so many bars (GLOBE page 3, knob 4) */
+static void test_take_bars(void)
+{
+    int i, ok, T = 3;
+    settings_t st;
+    printf("-- RECORD UP TO\n");
+    loupe_init();
+    LP.countin = LP.met_on = 0;
+    run_ms(30);
+    CHECK(lp_take_bars == 16 && looper_take_max() == 16 * LP_BAR, "RECORD UP TO: 16 bars as it comes");
+    globe_press(); btn(BTN_GLOBE); btn(BTN_GLOBE);
+    ok = APP.page == PG_GLOBAL && APP.gpage == 2;
+    shot("101_record_up_to_16");
+    for (i = 0; i < 12; i++) { loupe_encoder(3, -1); run_ms(5); }
+    CHECK(ok && lp_take_bars == 4, "RECORD UP TO: GLOBE page 3, knob 4: a click a bar");
+    shot("101_record_up_to_4");
+    for (i = 0; i < 9; i++) { loupe_encoder(3, -1); run_ms(5); }
+    ok = lp_take_bars == 1;
+    shot("101_record_up_to_1");
+    for (i = 0; i < 3; i++) { loupe_encoder(3, 1); run_ms(5); }
+    CHECK(ok && lp_take_bars == 4, "RECORD UP TO: 1 bar at least");
+    btn(BTN_GLOBE);
+    run_ms(2500);
+    memset(&st, 0, sizeof st);
+    CHECK(settings_load(&st) && st.take_bars == 4 && st.theme == APP.theme, "RECORD UP TO: kept as the keyboard's setting, the theme too");
+    for (i = 0; i < 8 * 16; i++) {               /* every theme with every length; an older Loupe reads the theme mod 8 */
+        settings_t a = st, b;
+        a.theme = (uint8_t)(i % 8);
+        a.take_bars = (uint8_t)(i / 8 + 1);
+        if (!settings_save(&a) || !settings_load(&b) || b.theme != a.theme || b.take_bars != a.take_bars)
+            break;
+    }
+    CHECK(i == 8 * 16, "RECORD UP TO: every length kept with every theme");
+    settings_save(&st);
+    loupe_init();
+    LP.countin = LP.met_on = 0;
+    CHECK(lp_take_bars == 4, "RECORD UP TO: there again after switching on");
+
+    /* a take left alone: 4 bars, playing on by itself */
+    APP.sel = (uint8_t)T;
+    synth_set_engine(T, ENG_KEYS);
+    run_ms(30);
+    btn(BTN_REC); run_ms(10);
+    run_to_g(100);
+    loupe_key(12, 90, 1); run_ms(100); loupe_key(12, 0, 0);
+    run_to_g(2 * LP_BAR + 200);
+    shot("101_record_up_to_rec");
+    run_to_g(4 * LP_BAR - 100);
+    ok = LP.t[T].state == TS_REC;
+    loupe_key(14, 90, 1); run_ms(100); loupe_key(14, 0, 0);
+    run_to_g(4 * LP_BAR + 200);
+    CHECK(ok && LP.t[T].state == TS_PLAY && !LP.t[T].od && LP.t[T].len == 4 * LP_BAR && LP.xport == XP_PLAYING,
+          "RECORD UP TO 4: a take left alone closes at 4 bars and plays");
+    shot("101_record_up_to_closed");
+    run_to_g(9 * LP_BAR + 200);
+    CHECK(looper_visible_count(&LP.t[T]) == 4 && LP.t[T].len == 4 * LP_BAR, "RECORD UP TO 4: both notes in it, whole");
+    /* closed sooner by its button */
+    btn(BTN_RIGHT); run_ms(20);
+    btn(BTN_REC); run_to_g(11 * LP_BAR + 700);
+    btn(BTN_REC); run_to_g(13 * LP_BAR);
+    CHECK(LP.t[T + 1].state == TS_PLAY && LP.t[T + 1].len == 2 * LP_BAR, "RECORD UP TO 4: closed sooner by SEQ REC: 2 bars");
+    /* closed in its last bar: never longer */
+    btn(BTN_RIGHT);
+    run_to_g(13 * LP_BAR + 700);
+    btn(BTN_REC);
+    run_to_g(17 * LP_BAR + 900);
+    ok = LP.t[T + 2].state == TS_REC;
+    btn(BTN_REC); run_to_g(18 * LP_BAR + 100);
+    CHECK(ok && LP.t[T + 2].state == TS_PLAY && LP.t[T + 2].len == 4 * LP_BAR, "RECORD UP TO 4: the button in the last bar: 4 bars");
+    /* the loops recorded, and the length knob, are as they were */
+    btn(BTN_SEQ); loupe_encoder(5, 1); run_ms(30);
+    CHECK(LP.t[T + 2].len == 8 * LP_BAR, "RECORD UP TO 4: a loop can still be doubled by hand");
+    btn(BTN_SEQ); btn(BTN_SEQ);
+    btn(BTN_PLAY); run_ms(200);
+    /* other time signatures: the longest stays the longest */
+    loupe_init();
+    LP.countin = LP.met_on = 0;
+    lp_take_bars = 16;
+    looper_set_meter(7, 4, looper_default_groups(7, 4));
+    ok = looper_take_max() == LP_MAXLEN && LP_MAXLEN / LP_BAR == 9;
+    APP.page = PG_GLOBAL; APP.gpage = 2;
+    shot("101_record_up_to_7_4");
+    loupe_encoder(3, -1); run_ms(10);
+    ok &= lp_take_bars == 8 && looper_take_max() == 8 * LP_BAR;
+    loupe_encoder(3, 1); run_ms(10);
+    ok &= lp_take_bars == 16;
+    lp_take_bars = 3;
+    looper_set_meter(7, 8, looper_default_groups(7, 8));
+    APP.page = PG_MAIN;
+    APP.sel = (uint8_t)T;
+    run_ms(20);
+    btn(BTN_REC); run_ms(10);
+    loupe_key(12, 90, 1); run_ms(100); loupe_key(12, 0, 0);
+    run_to_g(3 * LP_BAR + 100);
+    CHECK(ok && LP.t[T].state == TS_PLAY && LP.t[T].len == 3 * 1680, "RECORD UP TO: 7/4 and 7/8 count their own bars");
+    btn(BTN_PLAY); run_ms(200);
+    lp_take_bars = 16;
+    APP.settings_at = APP.now | 1u;
+    run_ms(4000);
+    loupe_init();
+    run_ms(50);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1702,6 +1805,7 @@ int main(int argc, char **argv)
     if (system("mkdir -p build/shots") != 0)
         return 2;
     if (argc > 1 && !strcmp(argv[1], "--steps")) {
+        test_take_bars();
         test_steps();
         return fails ? 1 : 0;
     }
@@ -8230,6 +8334,7 @@ int main(int argc, char **argv)
         run_ms(50);
     }
     test_steps();
+    test_take_bars();
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

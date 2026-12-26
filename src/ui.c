@@ -330,6 +330,8 @@ static void lane(int x, int y, int w, int h, const track_lp_t *t, uint16_t col)
         int32_t el = LP.gtick - t->rec_start;
         int32_t total = t->close_at != 0x7fffffff ? t->close_at - t->rec_start : 0;
         int bars;
+        if (!total && looper_take_max() < LP_MAXLEN)   /* (26 Dec: so many bars at most: all of them from the start) */
+            total = looper_take_max();
         if (el < 0)
             el = 0;
         bars = total ? (total + LP_BAR - 1) / LP_BAR : el / LP_BAR + 1;
@@ -1368,9 +1370,17 @@ static void global_page3(void)
     y = gl_row(2, 2, "GROUPING", on);
     groups_text(b, num, g);
     gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    if (!wait) {                                 /* (26 Dec) how long a recording gets at most */
+        int n = (int)(looper_take_max() / LP_BAR);
+        on = k == 3;
+        y = gl_row(3, 3, "RECORD UP TO", on);
+        fmt_int(b, n);
+        scat(b, n == 1 ? " BAR" : " BARS");
+        gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    }
 
     /* the bar */
-    y = GL_Y0 + 3 * GL_ROW;
+    y = GL_Y0 + (wait ? 3 : 4) * GL_ROW;
     b[0] = 0;
     meter_cat(b, num, den);
     if (wait) {                                  /* (22 Dec) the song is in another one: it goes, or this doesn't */
@@ -1384,12 +1394,12 @@ static void global_page3(void)
         ask_boxes(186, 48);
         return;
     }
-    gfx_text(10, y + 6, &FONT_L, b, C_INK);
+    gfx_text(10, y + 2, &FONT_L, b, C_INK);
     if (g == (1 << num) - 1)
-        gfx_text_r(232, y + 18, &FONT_S, "EVERY BEAT THE SAME", C_SOFT);
+        gfx_text_r(232, y + 14, &FONT_S, "EVERY BEAT THE SAME", C_SOFT);
     else
-        gfx_text_r(232, y + 18, &FONT_S, "LOUD AT EACH GROUP", C_SOFT);
-    meter_blocks(num, g, 222, 44, 32, 18, playing && LP.xport == XP_PLAYING ? beat : 0);
+        gfx_text_r(232, y + 14, &FONT_S, "LOUD AT EACH GROUP", C_SOFT);
+    meter_blocks(num, g, 222, 34, 26, 15, playing && LP.xport == XP_PLAYING ? beat : 0);
     if (playing && LP.xport == XP_COUNTIN)
         gfx_text(10, 224, &FONT_S, "COUNT-IN", C_REC);
 }
@@ -2561,6 +2571,8 @@ static void track_axis(const track_lp_t *t, axis_t *a)
         int bars;
         if (el < 0)
             el = 0;
+        if (!total && looper_take_max() < LP_MAXLEN)
+            total = looper_take_max();
         bars = lp_clamp(total ? (total + LP_BAR - 1) / LP_BAR : el / LP_BAR + 1, 1, LP_MAXBARS);
         a->rec = 1;
         a->unit = LP_BAR;

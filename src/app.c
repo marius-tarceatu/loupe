@@ -702,6 +702,7 @@ void loupe_init(void)
     APP.vel_fixed = 100;
     APP.pedal_on = 1;
     APP.pad_min = PAD_MIN_DEF;
+    lp_take_bars = LP_MAXBARS;
     APP.ch_vel = CH_VEL_DEF;
     APP.scale = SC_OFF;
     APP.pop_frac = -1;
@@ -719,6 +720,7 @@ void loupe_init(void)
             APP.vel_fixed = st.vel_fixed;
             APP.pedal_on = st.pedal_on;
             APP.pad_min = st.pad_min;
+            lp_take_bars = st.take_bars;
             APP.ch_vel = st.ch_vel;
             APP.start_slot = st.start_slot;
         } else {
@@ -2960,6 +2962,11 @@ static void knob_turn(int k, int delta, int pick)
                     if (opts[i] == g)
                         cur = i;
                 g = opts[lp_clamp(cur + d1, 0, n - 1)];
+            } else if (k == 3 && !wait) {        /* (26 Dec) RECORD UP TO: a first take closes by itself after so many bars */
+                int top = LP_MAXLEN / LP_BAR, b = lp_clamp(looper_take_max() / LP_BAR + d1, 1, top);
+                lp_take_bars = (uint8_t)(b == top ? LP_MAXBARS : b);   /* (the longest stays the longest in any other) */
+                settings_changed();
+                break;
             } else {
                 break;
             }
@@ -3373,6 +3380,7 @@ void loupe_control(uint32_t now)
         st.vel_fixed = APP.vel_fixed;
         st.pedal_on = APP.pedal_on;
         st.pad_min = APP.pad_min;
+        st.take_bars = lp_take_bars;
         st.ch_vel = APP.ch_vel;
         st.start_slot = APP.start_slot;
         settings_save(&st);
