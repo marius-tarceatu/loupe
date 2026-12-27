@@ -103,10 +103,20 @@ $('in-port').onchange = $('out-port').onchange = () => {
 };
 $('connect').onclick = connect;
 
+// the patch bank, null when there is none. Where no patch was ever saved, its place on the keyboard can still hold what
+// was there before Loupe, which doesn't read as a bank (27 Dec: the page then said the keyboard did not answer)
+async function readBank(progress) {
+  try {
+    return await link.read(L.BANK, progress);
+  } catch (e) {
+    if (e.message === L.STATUS[2]) return null;
+    throw e;
+  }
+}
 async function refresh() {
   try {
     info = await link.info();
-    const bank = await link.read(L.BANK);
+    const bank = await readBank();
     patches = L.parseBank(bank) || Array.from({ length: 32 }, () => ({ used: false }));
   } catch (e) {
     $('lib').classList.add('off');
@@ -227,7 +237,7 @@ async function putPatch(i) {
   });
 }
 $('save-bank').onclick = () => job('Saving all patches', async () => {
-  const b = await link.read(L.BANK, bar);
+  const b = await readBank(bar);
   if (!b) return 'There are no user patches yet.';
   download(b, 'Loupe patches ' + today() + '.loupebank');
   return 'All patches saved.';
@@ -255,7 +265,7 @@ $('save-all').onclick = () => job('Saving a full backup', async () => {
     const b = await link.read(i, bar);
     if (b) items.push({ area: i, bytes: b });
   }
-  const bank = await link.read(L.BANK, bar);
+  const bank = await readBank(bar);
   if (bank) items.push({ area: L.BANK, bytes: bank });
   if (!items.length) return 'The keyboard has no songs or patches to save yet.';
   download(L.backupFile(items), 'Loupe backup ' + today() + '.loupebackup');

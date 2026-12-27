@@ -783,6 +783,14 @@ static int remote_sim(void)
                 loupe_button(atoi(line + 5), 1);
                 loupe_button(atoi(line + 5), 0);
             }
+            if (!strncmp(line, "!junk", 5)) {     /* (27 Dec) the patch bank's place never saved to: what was there before
+                                                   * Loupe (the maker's firmware's data) */
+                int i;
+                for (i = 0; i < 0x1000; i++)
+                    store_data[LP_PATCH_SLOT][i] = (uint8_t)(i * 37 + 11);
+                store_len[LP_PATCH_SLOT] = 0x1000;
+                upatch_load();
+            }
             run_ms(20);
             if (mirror_on(APP.now)) {
                 mr_draw(~0u);
