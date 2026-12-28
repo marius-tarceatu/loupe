@@ -104,6 +104,7 @@ static void wave_note(int p, int note, int vel, int on)
             best = k;
     if (best < 0) {                              /* steal: released longest ago, then the oldest */
         best = 0;
+        part[p].cut = 1;
         for (k = 1; k < NVOICE; k++) {
             int ar = !wp->v[k].gate, bb = !wp->v[best].gate;
             if ((ar && !bb) || (ar == bb && wp->v[k].age < wp->v[best].age))

@@ -105,6 +105,7 @@ static void strings_note(int p, int note, int vel, int on)
             best = k;
     if (best < 0) {                              /* steal: released longest ago, then the oldest */
         best = 0;
+        part[p].cut = 1;
         for (k = 1; k < NVOICE; k++) {
             int ar = !sp->v[k].gate, bb = !sp->v[best].gate;
             if ((ar && !bb) || (ar == bb && sp->v[k].age < sp->v[best].age))

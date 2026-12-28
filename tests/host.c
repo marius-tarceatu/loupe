@@ -1786,6 +1786,86 @@ static void test_take_bars(void)
     run_ms(50);
 }
 
+/* (28 Dec) one note more than an engine has voices: the new note at its own loudness, the one it cuts short without a
+ * click. nn notes ringing at 70, then a high one at vel: its tone (the strongest partial of a loud one, h) and the
+ * sharpest corner in the 5 ms after it */
+static void extra_note(int eng, int preset, int nn, int vel, double re[4], double im[4], int *corner)
+{
+    static const int low[8] = {36, 38, 40, 41, 43, 45, 47, 48};
+    static const double R[4] = {0.5, 1, 2, 4};
+    long w, i;
+    int k, h;
+    loupe_init();
+    LP.met_on = 0;
+    synth_set_engine(3, eng);
+    synth_load_preset(3, preset);
+    if (eng == ENG_MALLET)
+        synth_set_param(3, ML_TREM, 0);          /* (the motor's tremolo would move what is measured) */
+    fx_dry(1);
+    wav_frames = 0;
+    for (k = 0; k < nn; k++)
+        synth_note(3, low[k], 70, 1);
+    run_ms(200);
+    w = wav_frames;
+    synth_note(3, 79, vel, 1);
+    run_ms(130);
+    for (h = 0; h < 4; h++) {
+        re[h] = im[h] = 0;
+        for (i = 0; i < 4096; i++) {
+            double x = (double)wav[(w + 600 + i) * 2] * (0.5 - 0.5 * cos(2 * M_PI * i / 4096)), a = 2 * M_PI * 783.99 * R[h] * i / LP_SR;
+            re[h] += x * cos(a) / 1024;
+            im[h] -= x * sin(a) / 1024;
+        }
+    }
+    *corner = 0;
+    for (i = w + 2; i < w + 220; i++) {
+        int d = abs(wav[i * 2] - 2 * wav[(i - 1) * 2] + wav[(i - 2) * 2]);
+        *corner = d > *corner ? d : *corner;
+    }
+}
+
+static void test_extra_note(void)
+{
+    static const int eng[5] = {ENG_MALLET, ENG_KEYS, ENG_WAVE, ENG_PLUCK, ENG_ORGAN};
+    int e, pr, bad = 0, n = 0, c7, c8, c;
+    printf("-- one note too many\n");
+    for (pr = 0; pr < synth_npresets(ENG_MALLET); pr++) {
+        double a[4][2][4], best = 0, full = 0;
+        int h;
+        extra_note(ENG_MALLET, pr, 0, 20, a[0][0], a[0][1], &c);
+        extra_note(ENG_MALLET, pr, 0, 110, a[1][0], a[1][1], &c);
+        extra_note(ENG_MALLET, pr, 8, 20, a[2][0], a[2][1], &c);
+        extra_note(ENG_MALLET, pr, 8, 110, a[3][0], a[3][1], &c);
+        for (h = 0; h < 4; h++) {                /* loud less soft: the other notes, the same in both, fall out */
+            double x = hypot(a[1][0][h] - a[0][0][h], a[1][1][h] - a[0][1][h]);
+            if (x > best) {
+                best = x;
+                full = hypot(a[3][0][h] - a[2][0][h], a[3][1][h] - a[2][1][h]);
+            }
+        }
+        if (full < 0.75 * best || full > 1.35 * best)
+            bad++, printf("   %s: %.2f\n", synth_preset_name(ENG_MALLET, pr), full / best);
+    }
+    CHECK(!bad, "mallets: a ninth note is as loud as it's played, not as the note it takes the place of");
+    for (bad = 0, e = 0; e < 5; e++)
+        for (pr = 0; pr < synth_npresets(eng[e]); pr++, n++) {
+            double re[4], im[4];
+            int v;
+            for (c7 = c8 = 0, v = 1; v < 5; v++) {
+                extra_note(eng[e], pr, 7, v, re, im, &c);
+                c7 = c > c7 ? c : c7;
+                extra_note(eng[e], pr, 8, v, re, im, &c);
+                c8 = c > c8 ? c : c8;
+            }
+            if (c8 > 3 * c7 + 200)
+                bad++, printf("   %s %s: %d, with a free voice %d\n", synth_engine_name(eng[e]), synth_preset_name(eng[e], pr), c8, c7);
+        }
+    printf("   %d presets\n", n);
+    CHECK(!bad, "one note too many: the note it cuts short makes no click");
+    loupe_init();
+    run_ms(50);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1813,6 +1893,7 @@ int main(int argc, char **argv)
     if (system("mkdir -p build/shots") != 0)
         return 2;
     if (argc > 1 && !strcmp(argv[1], "--steps")) {
+        test_extra_note();
         test_take_bars();
         test_steps();
         return fails ? 1 : 0;
@@ -8343,6 +8424,7 @@ int main(int argc, char **argv)
     }
     test_steps();
     test_take_bars();
+    test_extra_note();
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;
 }

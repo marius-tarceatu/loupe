@@ -157,6 +157,8 @@ static void mallet_note(int p, int note, int vel, int on)
             if ((ar && !br) || (ar == br && mp->v[k].age < mp->v[best].age))
                 best = k;
         }
+        part[p].cut = 1;                         /* (28 Dec) and the note starts anew: it kept the old one's loudness, so a */
+        mp->v[best].live = 0;                    /* soft ninth note came out as loud as the note it took the place of */
     }
     v = &mp->v[best];
     if (!v->live) {

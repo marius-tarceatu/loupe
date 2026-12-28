@@ -133,11 +133,13 @@ static void keys_note(int p, int note, int vel, int on)
             best = k;
     if (best < 0) {                              /* steal: released longest ago, then the oldest */
         best = 0;
+        part[p].cut = 1;
         for (k = 1; k < NVOICE; k++) {
             int ar = !kp->gate[k], br = !kp->gate[best];
             if ((ar && !br) || (ar == br && kp->age[k] < kp->age[best]))
                 best = k;
         }
+        kp->live[best] = 0;                      /* (28 Dec: from silence, not from where the old note stood) */
     }
     k = best;
     if (!kp->live[k])

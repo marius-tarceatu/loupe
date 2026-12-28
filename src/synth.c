@@ -72,6 +72,9 @@ typedef struct {
     uint8_t vamt;                /* FX_VEL: how much it follows velocity, 127 all .. 0 every note at 100 (17 Dec) */
     uint8_t mout;                /* FX_MOUT: its notes and wheels sent as well, 0 off, 1 .. 16 the channel (24 Dec) */
     int32_t glast;               /* its gain into the mix at the last block's end (each block ramps from it) */
+    uint8_t cut;                 /* (28 Dec) a new note took a ringing one's voice: voice_cut */
+    int32_t last[4];             /* the engine's last two samples, left and right (the last first) ... */
+    int32_t cl, cr;              /* ... and what is left of the step a cut made */
     uint8_t qeng;                /* the engine the quiet count is for */
     uint16_t quiet;              /* blocks in a row with no voice and an all-zero output (PART_REST: asleep) */
 } part_t;
@@ -900,6 +903,29 @@ static void sc_step(void)
     sc_r1 = r;
 }
 
+/* (28 Dec) a new note took the voice of one still ringing, which stopped short: the step it left (from where the sound was
+ * going to where it is) falls away in a few ms, so there's no click */
+static void voice_cut(int p, int32_t *L, int32_t *R)
+{
+    part_t *pt = &part[p];
+    int32_t *q = pt->last, l = pt->cl, r = pt->cr;
+    int i;
+    if (pt->cut) {
+        pt->cut = 0;
+        l = 2 * q[0] - q[1] - L[0];
+        r = 2 * q[2] - q[3] - R[0];
+    }
+    for (i = 0; i < LP_BLOCK; i++) {
+        L[i] += l;
+        R[i] += r;
+        l -= (l >> 6) + (l > 0);
+        r -= (r >> 6) + (r > 0);
+    }
+    pt->cl = l;
+    pt->cr = r;
+}
+static void (*volatile const VOICE_CUT)(int, int32_t *, int32_t *) = voice_cut;   /* (from RAM to flash) */
+
 static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
 {
     int32_t bl[LP_BLOCK], br[LP_BLOCK], rv[LP_BLOCK];
@@ -945,6 +971,12 @@ static __attribute__((noinline)) void render_part(int p, mixctx_t *mx)
         lp_memset(rv, 0, sizeof rv);
         dr = drum_render(p, bl, br, rv);     /* 1: a sound sent some to the reverb (its own REV) */
     }
+    if (pt->cut | pt->cl | pt->cr)
+        VOICE_CUT(p, bl, br);
+    pt->last[0] = bl[LP_BLOCK - 1];
+    pt->last[1] = bl[LP_BLOCK - 2];
+    pt->last[2] = br[LP_BLOCK - 1];
+    pt->last[3] = br[LP_BLOCK - 2];
     tq = PROF_NOW();
     prof.t[PR_PART0 + p] += tq - tp;
     cost_seed(p);

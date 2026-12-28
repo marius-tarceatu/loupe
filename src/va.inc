@@ -225,6 +225,7 @@ static void va_poly_on(int p, int note, int vel)
     if (best < 0) {
         int brel = 0;
         uint32_t bage = 0;
+        part[p].cut = 1;
         for (g = 0; g < ng; g++) {
             int rel = 1;
             uint32_t age = 0;
