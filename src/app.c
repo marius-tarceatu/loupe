@@ -2139,6 +2139,10 @@ static void ask_answer(int yes)
         break;
     case ASK_PATCH: saveas_go(APP.sel); break;
     case ASK_COPY: copy_go(a); break;
+    case ASK_BEAT:
+        push(OP_STEP, APP.sel | ST_BEAT << 3, 128, a + 1);
+        APP.last_knob = 5;                       /* (its name shown) */
+        break;
     case ASK_METER:
         push(OP_METER, 128 | APP.mt_num | (APP.mt_den == 16 ? 2 : APP.mt_den == 8 ? 1 : 0) << 5, APP.mt_groups & 255,
              APP.mt_groups >> 8);
@@ -2705,12 +2709,39 @@ static int notch(int k, int delta)
     return n;
 }
 
+/* (28 Dec, Marius) knob 6 on a kit: a ready-made beat, the next one or the one before; over drums of one's own, asked */
+static void steps_beat(int t, int d)
+{
+    int id = looper_beat_next(t, d), s;
+    char m[40], n[4];
+    if (id < 0) {
+        scopy(m, "NO BEATS IN ", sizeof m);
+        fmt_int(n, looper_meter_num());
+        cat(m, n, sizeof m);
+        cat(m, "/", sizeof m);
+        fmt_int(n, looper_meter_den());
+        cat(m, n, sizeof m);
+        cat(m, " YET", sizeof m);
+        toast(m);
+        return;
+    }
+    for (s = 0; s < 4; s++)
+        if (!looper_step_free(t, s)) {           /* (a coarse quantize would pile its hits up) */
+            toast("BEATS NEED QUANTIZE 1/16 OR OFF");
+            return;
+        }
+    if (looper_beat_own(t))
+        ask_open(ASK_BEAT, id);
+    else
+        st_op(ST_BEAT, 128 + d, 0);
+}
+
 /* pick: the choices to move (a list, a switch); delta: the steps, for a setting */
 static void steps_knob(int k, int delta, int pick)
 {
     static const uint8_t WHAT[5] = {ST_PICK, ST_PITCH, ST_MOVE, ST_LEN, ST_VEL};
     int t = APP.sel, kit = synth_engine(t) == ENG_DRUMS, has = looper_has_loop(&LP.t[t]), d = pick > 0 ? 1 : -1;
-    if ((k != 4 && !pick) || k == 5 || (k == 3 && kit) || steps_recording())   /* (a kit's hits have no length) */
+    if ((k != 4 && !pick) || (k == 5 && !kit) || (k == 3 && kit) || steps_recording())   /* (a kit's hits have no length) */
         return;
     APP.dirty = 1;
     if (k == 1 && kit) {                         /* the sound the pads put */
@@ -2726,6 +2757,8 @@ static void steps_knob(int k, int delta, int pick)
     } else if (k == 7) {
         APP.st_view = (uint8_t)lp_clamp(APP.st_view + d, 0, app_st_views(0, 0) - 1);
         steps_none();
+    } else if (k == 5) {
+        steps_beat(t, d);
     } else if (!has) {
         toast("NO NOTES YET");
     } else if (k == 0) {

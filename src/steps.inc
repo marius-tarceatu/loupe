@@ -55,6 +55,16 @@ static void st_tidy(int i, int all)
     hist_drop_track(i);
 }
 
+/* is the last edit on this track, of this kind, still the last thing done (a step played into, a beat: however long
+ * ago; a knob: within a second) */
+static int st_goes_on(int i, int what)
+{
+    const track_lp_t *t = &LP.t[i];
+    return LP_HAND.trk == i && LP_HAND.what == what && t->cur_pass == LP_HAND.pass && t->max_pass == t->cur_pass
+           && hn && hist[hn - 1].trk == i && hist[hn - 1].pass == t->cur_pass
+           && (what == ST_PUT || what == ST_BEAT || LP.blocks - LP_HAND.at < ST_LONG);
+}
+
 /* an edit begins: a pass of its own, or (cont) on in the last one */
 static int st_begin(int i, int what, int cont)
 {
@@ -81,11 +91,9 @@ static int st_begin(int i, int what, int cont)
     }
     t->od = 0;
     t->pend = 0;
-    if (cont && LP_HAND.trk == i && LP_HAND.what == what && t->cur_pass == LP_HAND.pass && t->max_pass == t->cur_pass
-        && hn && hist[hn - 1].trk == i && hist[hn - 1].pass == t->cur_pass
-        && (what == ST_PUT || LP.blocks - LP_HAND.at < ST_LONG)) {
+    if (cont && st_goes_on(i, what)) {
         LP_HAND.at = LP.blocks;
-        return t->nev + 2 * LP_HAND_MAX <= LP.sc[i].top;
+        return what == ST_BEAT || t->nev + 2 * LP_HAND_MAX <= LP.sc[i].top;
     }
     for (k = 0; k < 2 && t->nev + 4 * LP_HAND_MAX > LP.sc[i].top; k++)
         st_tidy(i, k);
@@ -321,6 +329,8 @@ static int st_has(int i, int s, int note)
     return 0;
 }
 
+#include "beats.inc"
+
 void looper_step(int i, int what, int b, int c)
 {
     track_lp_t *t = &LP.t[i];
@@ -391,6 +401,17 @@ void looper_step(int i, int what, int b, int c)
             st_snd.note[st_snd.n++] = (uint8_t)n;
             out_note(i, n, t->ev[e].d2, 1);
         }
+        break;
+    case ST_BEAT:                                    /* beat c - 1; c 0: the next one there is room for, or the one before (b) */
+        if (c) {
+            LP_HAND.full = (uint8_t)!st_beat(i, c - 1);
+            break;
+        }
+        c = looper_beat_on(i, 0);
+        for (k = 0; k < NBEATS; k++)
+            if (st_beat(i, c = beat_step(i, c, b - 128)))
+                break;
+        LP_HAND.full = k == NBEATS;
         break;
     default:
         st_change(i, what, b - 128);

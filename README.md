@@ -275,8 +275,14 @@ plays now. Works while the loops play or stand still; on an empty track the firs
   take it away
 - **the other sounds**: tap a step, then play a note or a chord: it goes on that step, until the keys are let go. Tap a
   lit step: its notes are in hand for the knobs; play: they are replaced; tap it again: they are gone
-- **knobs**: 1 PICK (note after note), 2 PITCH (drums: SOUND), 3 MOVE, 4 LEN (in steps; not on drums), 5 VEL, 7 LOOP (its
-  length, as on the loop page; an empty track: the length of the loop to come), 8 BAR
+- **knobs**: 1 PICK (note after note), 2 PITCH (drums: SOUND), 3 MOVE, 4 LEN (in steps; not on drums), 5 VEL, 6 BEAT
+  (drums), 7 LOOP (its length, as on the loop page; an empty track: the length of the loop to come), 8 BAR
+- **ready-made beats** (28 Dec, drums only): knob 6, BEAT, puts one on the track, turned on the next: 22 for the drum
+  kits and 7 for PERC in 4/4, 14 more in 3/4, 6/8, 12/8, 5/4 and 7/8 (`src/beats.inc`, two bars each; the ones for the
+  song's time signature are offered). An empty track gets a loop of two bars; a loop keeps its length. The bottom line
+  says its name and the tempo it was made for (the song's tempo stays yours). Over drums of your own it asks first, and
+  SCALE brings them back, however many beats were tried. It is notes like any others: change its hits, sounds, swing.
+  The track's quantize has to be 1/16, 1/32 or off (it says so). `build/host --beats` renders them all as sound files
 - everything played can be edited, and every edit undone (SCALE); a knob turned on is one step
 - other time signatures have their own number of steps (7/8: 14); a bar of more than 16 shows in parts (1A, 1B)
 - PAD BANK, or SHIFT + < >, gives the pads back

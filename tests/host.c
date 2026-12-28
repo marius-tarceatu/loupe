@@ -1270,6 +1270,42 @@ static int preset_lab(int eng)
     return 0;
 }
 
+/* every ready-made beat, four bars at its own tempo, a file each (build/beats/<nn>_<name>.wav; tools: --beats) */
+static int beats_demo(void)
+{
+    static const int SIG[7][2] = {{4, 4}, {3, 4}, {6, 8}, {12, 8}, {5, 4}, {7, 8}, {0, 0}};
+    char path[96];
+    int s, t, k, i, n = 0;
+    if (system("mkdir -p build/beats") != 0)
+        return 2;
+    for (s = 0; SIG[s][0]; s++)
+        for (t = 0; t < 2; t++) {
+            uint64_t ids = 0;
+            for (k = 0; k < 50; k++) {
+                int id = -1;
+                loupe_init();
+                LP.countin = LP.met_on = 0;
+                looper_set_meter(SIG[s][0], SIG[s][1], looper_default_groups(SIG[s][0], SIG[s][1]));
+                run_ms(20);
+                for (i = 0; i <= k; i++)
+                    looper_step(t, ST_BEAT, 129, 0);
+                id = looper_beat_on(t, 0);
+                if (id < 0 || (ids >> id & 1))
+                    break;
+                ids |= 1ull << id;
+                looper_set_tempo(10 * looper_beat_bpm(id));
+                run_ms(50);
+                wav_frames = 0;
+                btn(BTN_PLAY);
+                run_ms((int)(4.0 * LP_BAR / LP_PPQN * 60000.0 / looper_beat_bpm(id)));
+                snprintf(path, sizeof path, "build/beats/%02d.wav", ++n);
+                write_wav(path);
+                printf("%s|%s|%d|%d/%d|%s\n", path, looper_beat_name(id), looper_beat_bpm(id), SIG[s][0], SIG[s][1], t ? "PERC" : "KIT");
+            }
+        }
+    return 0;
+}
+
 /* (26 Dec) the STEPS page */
 static void pad_tap(int i) { loupe_pad(i, 100, 1); run_ms(30); loupe_pad(i, 100, 0); run_ms(20); }
 static uint32_t st_mask(int t, int from, int note) { return looper_step_mask(t, from, note); }
@@ -1683,6 +1719,288 @@ static void test_steps(void)
     run_ms(50);
 }
 
+/* (28 Dec) ready-made beats: the STEPS page, knob 6, on a kit */
+static void test_beats(void)
+{
+    static const struct { int num, den, t, want; } SIG[] = {
+        {4, 4, 0, 22}, {4, 4, 1, 7}, {3, 4, 0, 2}, {3, 4, 1, 1}, {6, 8, 0, 2}, {6, 8, 1, 1}, {12, 8, 0, 2}, {12, 8, 1, 1},
+        {5, 4, 0, 1}, {5, 4, 1, 1}, {7, 8, 0, 2}, {7, 8, 1, 1}, {9, 8, 0, 0}, {2, 4, 0, 0}, {7, 4, 1, 0}};
+    static char was[4096], all[4096];
+    int i, k, ok, n, first, nth, bars;
+    printf("-- ready-made beats\n");
+
+    /* one after the other on an empty track, undone at once */
+    steps_new(0, ENG_DRUMS);
+    loupe_encoder(5, 1); run_ms(20);
+    CHECK(!APP.ask && looper_beat_on(0, &nth) == 0 && nth == 1 && LP.t[0].len == 2 * LP_BAR && LP.xport == XP_STOPPED,
+          "beats: knob 6 on an empty kit: the first beat, two bars, nothing started");
+    CHECK(st_mask(0, 0, 36) == 0x501 && st_mask(0, 0, 37) == 0x1010 && st_mask(0, 0, 39) == 0x5555 && st_mask(0, 16, 40) == 0x4000,
+          "beats: ROCK's kick, snare and hats on their steps");
+    shot("104_beat_rock");
+    loupe_encoder(5, 1); run_ms(20);
+    ok = looper_beat_on(0, &nth) == 1 && nth == 2 && !APP.ask;
+    loupe_encoder(5, 1); run_ms(20);
+    run_ms(3000);
+    loupe_encoder(5, 1); run_ms(20);
+    ok &= looper_beat_on(0, 0) == 3;
+    strcpy(all, st_text(0));
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(ok && !looper_has_loop(&LP.t[0]), "beats: knob 6 on: the next ones, one step to undo");
+    loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); run_ms(20);
+    CHECK(SAME(0, all) && looper_beat_on(0, 0) == 3, "beats: redone: the same beat, known again");
+    btn(BTN_SCALE); run_ms(20);
+    loupe_encoder(5, -1); run_ms(20);
+    CHECK(!strcmp(looper_beat_name(looper_beat_on(0, 0)), "SURF"), "beats: back from none: the last one");
+    loupe_encoder(5, 1); run_ms(20);
+    CHECK(looper_beat_on(0, 0) == 0, "beats: and round to the first");
+
+    /* one hit changed: his own drums now, so it asks */
+    synth_set_edit_slot(0, 0);
+    pad_tap(4);
+    CHECK(looper_beat_on(0, 0) < 0 && looper_beat_own(0), "beats: a hit added: no ready beat any more");
+    shot("104_beat_changed");
+    strcpy(was, st_text(0));
+    loupe_encoder(5, 1); run_ms(20);
+    CHECK(APP.ask == ASK_BEAT && SAME(0, was), "beats: over drums of one's own: ARE YOU SURE?, nothing changed yet");
+    shot("104_beat_ask");
+    loupe_encoder(5, 1); run_ms(20);
+    ok = APP.ask == ASK_BEAT && SAME(0, was);
+    pad_tap(8);
+    CHECK(ok && !APP.ask && APP.page == PG_STEPS && SAME(0, was), "beats: NO: the drums stay, the page too");
+    loupe_encoder(5, 1); run_ms(20);
+    pad_tap(12);
+    CHECK(!APP.ask && looper_beat_on(0, 0) == 0 && APP.page == PG_STEPS, "beats: YES: the beat");
+    shot("104_beat_yes");
+    loupe_encoder(5, 1); run_ms(20);
+    ok = !APP.ask && looper_beat_on(0, 0) == 1;
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(ok && SAME(0, was), "beats: UNDO brings one's own drums back, however many beats were tried");
+
+    /* the other time signatures, both kits: every beat fits, is whole and is known by its notes */
+    for (i = 0; i < (int)(sizeof SIG / sizeof SIG[0]); i++) {
+        int t = SIG[i].t, seen = 0;
+        for (bars = 1; bars <= 16; bars *= 2) {
+            uint64_t ids = 0;
+            steps_new(t, ENG_DRUMS);
+            synth_load_preset(t, t ? 1 : 0);
+            looper_set_meter(SIG[i].num, SIG[i].den, looper_default_groups(SIG[i].num, SIG[i].den));
+            run_ms(20);
+            if (bars > LP_MAXLEN / LP_BAR)
+                break;
+            looper_step(t, ST_BARS, bars, 0);
+            first = -1;
+            ok = 1;
+            if (i == 12 && bars == 1) {
+                loupe_encoder(5, 1); run_ms(20);
+                CHECK(!strcmp(APP.toast, "NO BEATS IN 9/8 YET") && !looper_has_loop(&LP.t[t]), "beats: none in 9/8: it says so");
+                shot("104_beat_none");
+            }
+            for (k = 0; k < 50; k++) {
+                int e, on, off;
+                loupe_encoder(5, 1); run_ms(6);
+                n = looper_beat_on(t, &nth);
+                if (n < 0 || (ids >> n & 1))
+                    break;
+                ids |= 1ull << n;
+                first = first < 0 ? n : first;
+                for (e = on = off = 0; e < LP.t[t].nev; e++) {
+                    const lev_t *q = &LP.t[t].ev[e];
+                    on += q->kind == EV_NOTEON && st_vis(&LP.t[t], q);
+                    off += q->kind == EV_NOTEOFF && st_vis(&LP.t[t], q);
+                    ok &= !e || q->tick >= q[-1].tick;
+                }
+                ok &= nth == k + 1 && on == off && on > 5 * (bars < 2 ? 2 : bars) / 2 && LP.t[t].nev <= LP.sc[t].top && !APP.ask
+                      && LP.t[t].len == (bars < 2 ? 2 : bars) * LP_BAR && !strchr(st_text(t), '?');
+                if (bars == 2)
+                    printf("   %d/%d %-12s %3d BPM, %d hits\n", SIG[i].num, SIG[i].den, looper_beat_name(n), looper_beat_bpm(n), on);
+            }
+            seen = k;
+            if (!ok || k != SIG[i].want || (k && n != first))
+                printf("   %d/%d track %d, %d bars: %d beats, wanted %d%s\n", SIG[i].num, SIG[i].den, t + 1, bars, k, SIG[i].want, ok ? "" : ", not whole"), seen = -1;
+            if (seen < 0)
+                break;
+        }
+        sprintf(was, "beats: %d/%d on track %d: %d of them, whole, in loops of 2 to 16 bars", SIG[i].num, SIG[i].den, t + 1, SIG[i].want);
+        CHECK(seen >= 0, was);
+        if (i == 1)
+            shot("104_beat_perc");
+        if (i == 10)
+            shot("104_beat_7_8");
+    }
+
+    /* a loop there already keeps its length (a bar; half a bar) */
+    steps_new(0, ENG_DRUMS);
+    pad_tap(0); btn(BTN_SCALE); run_ms(10);
+    pad_tap(0);
+    loupe_encoder(5, 1); run_ms(10); pad_tap(12);
+    CHECK(LP.t[0].len == LP_BAR && looper_beat_on(0, 0) == 0, "beats: a loop of a bar: it stays one, the beat's first bar");
+    loupe_encoder(6, 1); run_ms(20);
+    k = looper_beat_on(0, 0);
+    loupe_encoder(6, -1); run_ms(20);
+    CHECK(LP.t[0].len == LP_BAR && looper_beat_on(0, 0) == 0, "beats: the loop doubled and halved: still known");
+    (void)k;
+
+    /* quantize: a coarse grid would pile the hits up */
+    steps_new(0, ENG_DRUMS);
+    looper_set_quant(0, 1, QG_8, 100);
+    loupe_encoder(5, 1); run_ms(20);
+    ok = !looper_has_loop(&LP.t[0]) && !strncmp(APP.toast, "BEATS NEED QUANTIZE", 19);
+    shot("104_beat_quant");
+    looper_set_quant(0, 1, QG_32, 100);
+    loupe_encoder(5, 1); run_ms(20);
+    ok &= looper_beat_on(0, 0) == 0;
+    looper_set_quant(0, 1, QG_16, 100); looper_set_swing(0, 100);
+    loupe_encoder(5, 1); run_ms(20);
+    ok &= looper_beat_on(0, 0) == 1;
+    looper_set_quant(0, 0, QG_8, 100);
+    loupe_encoder(5, 1); run_ms(20);
+    CHECK(ok && looper_beat_on(0, 0) == 2, "beats: a 1/8 quantize: said, nothing put; 1/16 with swing, 1/32 and off: fine");
+
+    /* while it plays: in time, heard, the knob turned on and on; knob moves in the loop stay */
+    steps_new(0, ENG_DRUMS);
+    loupe_encoder(5, 1); run_ms(20);
+    btn(BTN_PLAY); run_ms(500);
+    n = LP.gtick;
+    for (i = 0; i < 24; i++) { loupe_encoder(5, 1); run_ms(90); }
+    ok = LP.xport == XP_PLAYING && looper_beat_on(0, 0) == 24 % 22 && LP.t[0].anchor == 0 && LP.gtick > n;
+    CHECK(ok, "beats: changed while the loop plays: it plays on");
+    shot("104_beat_playing");
+    run_ms(4000);
+    {
+        long w0 = wav_frames;
+        run_ms(2000);
+        CHECK(peak_in(w0, wav_frames) > 2000, "beats: heard");
+    }
+    btn(BTN_PLAY); run_ms(100);
+
+    /* a first take: closed first; a melody: nothing there */
+    steps_new(1, ENG_DRUMS);
+    btn(BTN_REC); run_ms(300);
+    loupe_encoder(5, 1); run_ms(20);
+    ok = !APP.ask && !strncmp(APP.toast, "CLOSE THE LOOP FIRST", 20);
+    btn(BTN_PLAY); run_ms(50);
+    steps_new(3, ENG_KEYS);
+    loupe_encoder(5, 1); run_ms(20);
+    CHECK(ok && !looper_has_loop(&LP.t[3]) && !APP.ask, "beats: not in a first take, and nothing on a melody's track");
+    shot("104_beat_keys");
+
+    /* scenes, a song saved and loaded: the beat is known */
+    steps_new(0, ENG_DRUMS);
+    for (i = 0; i < 8; i++) { loupe_encoder(5, 1); run_ms(10); }
+    strcpy(all, st_text(0));
+    looper_scene(1, 1); run_ms(50);
+    ok = looper_beat_on(0, 0) == 7;
+    loupe_encoder(5, 1); run_ms(10);
+    ok &= looper_beat_on(0, 0) == 8 && !APP.ask;
+    looper_scene(0, 0); run_ms(50);
+    CHECK(ok && SAME(0, all) && looper_beat_on(0, 0) == 7, "beats: another one in another scene, the first scene's untouched");
+    ok = session_save(5);
+    loupe_init();
+    run_ms(20);
+    ok &= !looper_has_loop(&LP.t[0]) && session_load(5);
+    run_ms(50);
+    CHECK(ok && looper_beat_on(0, 0) == 7, "beats: in a song saved and loaded, known by its notes");
+
+    /* a track nearly full: room is made, or it says there is none; never a half-put beat */
+    steps_new(0, ENG_DRUMS);
+    for (i = 0; i < 4; i++) { loupe_encoder(6, 1); run_ms(10); }
+    ok = 1;
+    for (i = 0; i < 480; i++)
+        looper_step(0, ST_TAP, i % 256, 36 + i / 256);
+    run_ms(20);
+    strcpy(was, st_text(0));
+    n = looper_visible_count(&LP.t[0]);
+    for (i = 0; i < 44; i++) {
+        looper_step(0, ST_BEAT, 0, i + 1);
+        ok &= LP.t[0].nev <= LP.sc[0].top && (looper_beat_on(0, 0) >= 0 || looper_visible_count(&LP.t[0]) == n);
+    }
+    looper_step(0, ST_BEAT, 0, 1);
+    run_ms(20);
+    CHECK(ok && SAME(0, was) && looper_visible_count(&LP.t[0]) == n && !strcmp(APP.toast, "NO ROOM FOR MORE NOTES"),
+          "beats: 480 hits of one's own over 16 bars: no room to keep them for UNDO, so they stay and it says so");
+    shot("104_beat_full");
+
+    /* some room: the knob goes over the beats too big for it, and one's own drums still come back */
+    steps_new(0, ENG_DRUMS);
+    for (i = 0; i < 4; i++) { loupe_encoder(6, 1); run_ms(10); }
+    for (i = 0; i < 240; i++)
+        looper_step(0, ST_TAP, i, 36 + i % 3);
+    run_ms(20);
+    strcpy(was, st_text(0));
+    n = looper_visible_count(&LP.t[0]);
+    loupe_encoder(5, 1); run_ms(20);
+    ok = APP.ask == ASK_BEAT;
+    pad_tap(13);
+    ok &= looper_beat_on(0, 0) == 0;
+    for (k = i = 0; i < 40; i++) {
+        int was_on = looper_beat_on(0, 0);
+        loupe_encoder(5, 1); run_ms(6);
+        ok &= looper_beat_on(0, 0) >= 0 && !APP.ask && LP.t[0].nev <= LP.sc[0].top;
+        k += looper_beat_on(0, 0) < was_on;      /* (round to the start) */
+    }
+    btn(BTN_SCALE); run_ms(20);
+    CHECK(ok && k >= 2 && SAME(0, was) && looper_visible_count(&LP.t[0]) == n, "beats: little room: the big ones passed over, UNDO brings one's own back");
+
+    /* anything in any order: every note keeps its end, undone and redone the same, no voice hangs */
+    {
+        uint32_t r = 777;
+        int bad = 0, round;
+        for (round = 0; round < 4 && !bad; round++) {
+            int t = round & 1;
+            steps_new(t, ENG_DRUMS);
+            synth_load_preset(t, t);
+            if (round & 2)
+                btn(BTN_PLAY);
+            for (i = 0; i < 700 && !bad; i++) {
+                int a = RND(16), kn = RND(12), d = RND(2);
+                if (kn < 3) {
+                    loupe_pad(a, 100, 1); run_ms(4); loupe_pad(a, 100, 0);
+                } else if (kn < 7) {
+                    loupe_encoder(5, d ? 1 : -1);
+                } else if (kn < 9) {
+                    static const int kk[5] = {0, 1, 2, 4, 7};
+                    loupe_encoder(kk[a % 5], d ? 1 : -1);
+                } else {
+                    if (a < 5) btn(BTN_SCALE);
+                    else if (a < 8) { loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); }
+                    else if (a < 10) loupe_encoder(6, d ? 1 : -1);
+                    else if (a == 10) { btn(BTN_REC); run_ms(30); }
+                    else if (a == 11) btn(BTN_PLAY);
+                    else if (a == 12) { looper_scene((int)(d ? 1 : 0), 0); }
+                }
+                run_ms(3);
+                if (LP.t[t].state == TS_PLAY && !LP.t[t].od && strchr(st_text(t), '?')) {
+                    int kq, open = 0;
+                    for (kq = 0; kq < 16; kq++)
+                        open |= LP.t[t].held[kq];
+                    if (!open)
+                        bad = 1, printf("   round %d, %d: %s\n", round, i, st_text(t));
+                }
+                if (LP.t[t].nev > LP.sc[t].top)
+                    bad = 2;
+            }
+            APP.ask = 0;
+            if (LP.xport != XP_STOPPED)
+                btn(BTN_PLAY);
+            run_ms(20);
+            if (LP.t[t].state == TS_PLAY && LP.t[t].od)
+                looper_end_recording(t);
+            strcpy(all, st_text(t));
+            for (i = 0; i < 40 && looper_undo_peek() >= 0; i++) { btn(BTN_SCALE); run_ms(3); }
+            for (k = 0; k < i; k++) { loupe_button(BTN_BT, 1); btn(BTN_SCALE); loupe_button(BTN_BT, 0); run_ms(3); }
+            if (!SAME(t, all))
+                bad = 3;
+            run_ms(12000);
+            if (synth_voices(t))
+                bad = 4;
+            printf("   round %d (%d): %d events, %d undone\n", round, bad, LP.t[t].nev, i);
+        }
+        CHECK(!bad, "beats: 2800 beats, hits, takes, scenes and undos in any order: whole, undo exact, nothing hangs");
+    }
+    loupe_init();
+    run_ms(50);
+}
+
 /* (26 Dec) RECORD UP TO: a first take closes by itself after so many bars (GLOBE page 3, knob 4) */
 static void test_take_bars(void)
 {
@@ -1888,6 +2206,8 @@ int main(int argc, char **argv)
         return engine_demo(atoi(argv[2]));
     if (argc > 2 && !strcmp(argv[1], "--presets"))
         return preset_lab(atoi(argv[2]));
+    if (argc > 1 && !strcmp(argv[1], "--beats"))
+        return beats_demo();
     if (argc > 1 && !strcmp(argv[1], "--make-setups"))
         return make_setups();
     if (system("mkdir -p build/shots") != 0)
@@ -1895,6 +2215,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--steps")) {
         test_extra_note();
         test_take_bars();
+        test_beats();
         test_steps();
         return fails ? 1 : 0;
     }
@@ -8424,6 +8745,7 @@ int main(int argc, char **argv)
     }
     test_steps();
     test_take_bars();
+    test_beats();
     test_extra_note();
     printf("\n%s: %d failure(s), %.1f s of audio\n", fails ? "FAILED" : "PASSED", fails, (double)wav_frames / LP_SR);
     return fails ? 1 : 0;

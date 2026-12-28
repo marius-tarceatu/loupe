@@ -806,6 +806,7 @@ void out_bend(int trk_i, int value14) { synth_bend(trk_i, value14); }
 void out_press(int trk_i, int value) { synth_press(trk_i, value); }
 void out_all_off(int trk_i) { synth_all_off(trk_i); }
 int out_is_kit(int trk_i) { return synth_engine(trk_i) == ENG_DRUMS; }
+int out_is_hand(int trk_i) { return synth_kit_hand(trk_i); }
 void out_click(int level)                        /* (21 Dec) 2 the bar's first beat, 1 a beat or a group's first, 0 one
                                                   * inside a group (7/8's 2, 4, 6, 7 as 2 + 2 + 3): (22 Dec) lower, a
                                                   * quarter as loud and shorter, so the groups are what you hear */

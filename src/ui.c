@@ -1760,6 +1760,11 @@ static void ask_page(void)
         scat(l1, APP.sa_name);
         scat(l2, "IT CAN'T BE BROUGHT BACK");
         break;
+    case ASK_BEAT:
+        scat(verb, "REPLACE THE DRUMS WITH");
+        scat(what, looper_beat_name(a));
+        scat(l2, "SCALE (UNDO) BRINGS THEM BACK");
+        break;
     default:                                     /* ASK_COPY */
         scat(verb, "REPLACE THE LOOP ON");
         fmt_int(n, a % LP_NTRK + 1);
@@ -3323,6 +3328,7 @@ static struct {
     uint16_t at, all;            /* which note of the loop it is, of how many (a kit: of its sound) */
     uint8_t vel;
     int lo, hi, from, n;
+    int bt, bn;                  /* (28 Dec) a kit: the ready-made beat it is (-1 none), its number */
 } sg;
 
 static void note_text(char *out, int p)          /* 60: "C3", as the roll's Cs */
@@ -3365,6 +3371,7 @@ static void steps_frame(void)
             sg.all++;
             sg.at += rn[k].s * 128 + rn[k].p <= sg.hs[0] * 128 + sg.hp[0];
         }
+    sg.bt = kit ? looper_beat_on(t, &sg.bn) : -1;
     if (kit) {                                   /* the sounds in the loop and the one chosen; the first ones up to 8 */
         uint16_t use = (uint16_t)(1u << sel);
         int n = 0, first = 0;
@@ -3552,7 +3559,7 @@ static void steps_page(void)
 
     /* the knobs */
     for (k = 0; k < 8; k++) {
-        const char *n = k == 1 && kit ? "SOUND" : k == 3 && kit ? 0 : KN[k];
+        const char *n = k == 1 && kit ? "SOUND" : k == 3 && kit ? 0 : k == 5 && kit ? "BEAT" : KN[k];
         int cx = k * 30 + 15, on = k == APP.last_knob;
         if (!n)
             continue;
@@ -3568,7 +3575,9 @@ static void steps_page(void)
             }
         } else if (k == 1 && kit)
             fmt_int(b, (synth_edit_slot(t) & 15) + 1);
-        else if (!sg.nh)
+        else if (k == 5 && sg.bt >= 0)
+            fmt_int(b, sg.bn);
+        else if (k == 5 || !sg.nh)
             scat(b, "-");
         else if (k == 0) {                       /* (3/12; many: the first number alone) */
             fmt_int(b, sg.at);
@@ -3603,6 +3612,18 @@ static void steps_page(void)
     fmt_int(b, t + 1);
     r = gfx_text(8, FOOT_Y + 1, &FONT_M, b, col);
     b[0] = 0;
+    if (sg.bt >= 0 && APP.last_knob == 5) {      /* the beat's name, and the tempo it was made for */
+        scat(b, " ");
+        scat(b, looper_beat_name(sg.bt));
+        gfx_text(r, FOOT_Y + 1, &FONT_M, b, C_INK);
+        b[0] = 0;
+        scat(b, "TRY ");
+        fmt_int(v, looper_beat_bpm(sg.bt));
+        scat(b, v);
+        scat(b, " BPM");
+        gfx_text_r(SCR_W - 8, FOOT_Y + 4, &FONT_S, b, C_SOFT);
+        return;
+    }
     scat(b, " ");
     scat(b, TRACK_NAME[t]);
     scat(b, " - ");

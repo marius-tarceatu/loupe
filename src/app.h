@@ -43,7 +43,7 @@ int app_st_views(int *bar, int *part);   /* how many such views; the bar shown (
 int app_st_hand(void);           /* notes of the selected track are in hand */
 /* (22 Dec) the questions before something is lost or replaced: < no, > yes (or the bottom pads: the left four no, the
  * right four yes). ASK_SAVE has the song's name on the knobs; ASK_METER is asked on the time signature's own page */
-enum { ASK_NONE, ASK_SAVE, ASK_LOAD, ASK_DELETE, ASK_SETUP, ASK_LAST, ASK_PATCH, ASK_COPY, ASK_METER };
+enum { ASK_NONE, ASK_SAVE, ASK_LOAD, ASK_DELETE, ASK_SETUP, ASK_LAST, ASK_PATCH, ASK_COPY, ASK_METER, ASK_BEAT };
 void app_pad_edit_test(int t, int open);   /* (host tests) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
 extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
