@@ -49,7 +49,7 @@ class LoupeProcessor extends AudioWorkletProcessor {
     WebAssembly.instantiate(options.processorOptions.wasm, { env }).then(({ instance }) => {
       this.ex = instance.exports;
       this.ex.w_init();
-      if (this.ex.w_splash) this.ex.w_splash();           // the start screen, as the keyboard shows it
+      if (this.ex.w_splash && !options.processorOptions.quiet) this.ex.w_splash();   // the start screen, as the keyboard shows it
       for (const m of this.pending) this.handle(m);
       this.pending = [];
       this.port.postMessage({ t: 'ready', sr: sampleRate });
@@ -70,6 +70,9 @@ class LoupeProcessor extends AudioWorkletProcessor {
       case 'midi': x.w_midi(m.st, m.d1, m.d2); break;
       case 'rt': x.w_rt(m.port || 0, m.b); break;
       case 'redraw': this.lastFrame = -1e9; break;
+      // (the Shared page) the song in the first slot, or the sound in the bank's first place: loaded, to be heard
+      case 'song': this.port.postMessage({ t: 'loaded', ok: !!x.w_song() }); break;
+      case 'sound': this.port.postMessage({ t: 'loaded', ok: !!x.w_sound(m.track) }); break;
     }
   }
 

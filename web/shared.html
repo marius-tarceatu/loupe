@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loupe: shared songs and sounds</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=__VERSION__">
+<style>
+  .hidden { display: none !important; }
+  main.sh { max-width: 980px; margin: 0 auto; padding: 4px 20px 40px; }
+  .sh h2 { font-size: 20px; margin: 28px 0 10px; font-weight: 600; }
+  .sh .lead { font-size: 16px; margin: 4px 0 0; max-width: 62ch; }
+  .sh .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+  .sh .item { background: var(--body); border: 1px solid var(--body-edge); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+  .sh .item h3 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+  .sh .item p { margin: 0; overflow-wrap: anywhere; }
+  .sh .item .by, .sh .item .what { color: #a5a5ad; font-size: 14px; }
+  .sh .item .new { color: var(--accent); font-size: 14px; }
+  .sh .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
+  .sh .chip { min-height: 44px; display: inline-flex; align-items: center; }
+  .sh .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 600; }
+  .sh .chip:disabled { opacity: .45; cursor: default; }
+  .sh canvas { width: 100%; max-width: 288px; aspect-ratio: 1; border-radius: 6px; background: #000; margin: 6px auto 0; }
+  .sh a { color: var(--accent); }
+  .sh .chip, .sh .chip:hover { text-decoration: none; }
+  .sh a.chip { color: var(--ink); }
+  #say { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); margin: 0; background: #2f3038; color: var(--ink); border: 1px solid #55565f; border-radius: 10px; padding: 10px 16px; font-size: 15px; }
+  #say:empty { display: none; }
+  #say.err { color: #ff9d90; border-color: #ff8a7a; }
+  dialog { background: var(--body); color: var(--ink); border: 1px solid #383943; border-radius: 12px; padding: 18px; width: min(420px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  dialog h2 { margin: 0 0 4px; font-size: 18px; }
+  dialog p { margin: 0 0 12px; }
+  dialog .slots { display: grid; gap: 6px; max-height: 50vh; overflow-y: auto; margin-bottom: 12px; }
+  dialog .slots .chip { justify-content: flex-start; text-align: left; min-height: 44px; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog .chip.primary { background: var(--accent); color: #2a1a03; border-color: var(--accent); font-weight: 600; }
+  dialog .chip { min-height: 44px; }
+  .chip:focus-visible, .sh a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+<!-- visits and installs, counted without cookies (goatcounter.com) -->
+<script data-goatcounter="https://marius-tarceatu.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<header class="top-bar">
+  <div class="brand"><span class="logo">Loupe</span> <span class="sub">shared songs and sounds</span></div>
+  <div class="actions"><a class="chip" href="guide.html" title="How to use Loupe">Guide</a> <a class="chip" href="./">Emulator</a> <a class="chip" href="library.html">Library</a> <a class="chip" href="screen.html">Screen</a> <a class="chip" href="install.html">Install</a> <a class="chip kofi" href="https://ko-fi.com/mariustarceatu" target="_blank" rel="noopener">&#9829; Ko-fi</a></div>
+</header>
+
+<main class="sh">
+  <p class="lead">Songs and sounds made with Loupe. Listen here, or put one on your keyboard and take it apart: every loop
+    is yours to change.</p>
+  <p id="say" role="status"></p>
+  <div id="lists"></div>
+  <section id="send" class="hidden">
+    <h2>Share yours</h2>
+    <p class="lead">Save your song or sound as a file on the <a href="library.html">Library page</a> and send it to
+      <a id="send-to"></a>, with the name you want shown and a line about it.</p>
+  </section>
+  <p class="muted" style="margin-top:34px">Version __VERSION__ &middot; GPL-3.0</p>
+</main>
+
+<dialog id="ask">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text" class="muted"></p>
+  <div class="slots" id="ask-slots"></div>
+  <div class="row"><button id="ask-no" class="chip" type="button">Cancel</button><button id="ask-yes" class="chip primary" type="button">Yes, replace it</button></div>
+</dialog>
+<script>window.LOUPE_VERSION = '__VERSION__';</script>
+<script type="module" src="shared.js?v=__VERSION__"></script>
+</body>
+</html>

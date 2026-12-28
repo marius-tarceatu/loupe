@@ -4,6 +4,10 @@
  * The same sources as the firmware; this file only exports the API to JavaScript. */
 #include "loupe_api.h"
 #include "loupe.h"
+#include "looper.h"
+#include "synth.h"
+#include "session.h"
+#include "app.h"
 
 #define EXPORT(name) __attribute__((export_name(#name)))
 
@@ -53,4 +57,27 @@ EXPORT(w_screen) uint16_t *w_screen(int force)
     for (y = 0; y < 240; y += 16)
         loupe_screen_band(screen + y * 240, y, 16);
     return screen;
+}
+
+/* (28 Dec) the Shared page's Listen: the song in slot 0 loaded and playing (0: this core can't read it); the sound in
+ * the patch bank's first place on track t, chosen for the keys */
+EXPORT(w_song) int w_song(void)
+{
+    if (!session_load(0))
+        return 0;
+    LP.countin = LP.met_on = 0;
+    loupe_button(BTN_PLAY, 1);
+    loupe_button(BTN_PLAY, 0);
+    return 1;
+}
+EXPORT(w_sound) int w_sound(int t)
+{
+    const upatch_t *u = &UPATCH[0];
+    if (!u->used)
+        return 0;
+    synth_load_user(t, u->eng, u->base, u->p, 0);
+    LP.met_on = 0;
+    APP.sel = (uint8_t)t;
+    APP.dirty = 1;
+    return 1;
 }

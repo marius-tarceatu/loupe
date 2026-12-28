@@ -791,6 +791,15 @@ static int remote_sim(void)
                 store_len[LP_PATCH_SLOT] = 0x1000;
                 upatch_load();
             }
+            if (!strncmp(line, "!demo", 5)) {     /* (28 Dec, the Shared page's test) slot 1 a song to be heard, U01 a sound */
+                int k;
+                looper_step(0, ST_BEAT, 0, 1);
+                for (k = 0; k < 32 && k < synth_nparams(ENG_KEYS); k++)
+                    UPATCH[0].p[k] = (uint8_t)synth_param(3, k);
+                UPATCH[0].eng = ENG_KEYS;
+                upatch_save();
+                session_save(0);
+            }
             run_ms(20);
             if (mirror_on(APP.now)) {
                 mr_draw(~0u);
