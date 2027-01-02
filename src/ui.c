@@ -1894,10 +1894,10 @@ static void fx_page(void)
     }
 }
 
-/* (21 Dec) the ARP page's second page (SHIFT + ARP twice): the selected track's chords, in the GLOBE page's style.
- * Knob 1 the chord, 2 the learned chord it plays (the song keeps 8, any track plays any), 3 its inversion, 4 the
- * root an octave under it, 5 learn (turn right, play the chord, let go). Under them a keyboard: the chord as the
- * track's last key played it, or the notes being learned */
+/* (2 Jan, Marius: all the chords in one place) the chords page (SHIFT + ARP twice, or SHIFT + a chord pad), in the
+ * GLOBE page's style: knob 1 the pad in hand (or press it), 2 its chord, 3 the root, 4 the inversion, 5 the root an
+ * octave under it, 6 learn (turn right, play the chord, let go), 7 what the keys play, 8 how hard the chord pads play.
+ * Under them a keyboard: the pad's chord, the notes being learned, or the chord the last key played */
 static const char *const NOTE_NAME[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
 static void chord_keys(int x0, int y0, int h, int start, const uint8_t *mark, int root)
@@ -1948,30 +1948,30 @@ static void chord_view(int y, const char *word, const uint8_t *nt, int n, int ro
                 scat(names, " ");
             scat(names, NOTE_NAME[i % 12]);
         }
-    gfx_text(10, y + 4, &FONT_S, word, hot ? C_ACC : C_SOFT);
+    gfx_text(10, y + 2, &FONT_S, word, hot ? C_ACC : C_SOFT);
     if (names[0]) {
         fit_text(names, 222 - gfx_text_w(&FONT_S, word) - 12);
-        gfx_text_r(232, y + 4, &FONT_S, names, hot ? C_ACC : C_INK);
+        gfx_text_r(232, y + 2, &FONT_S, names, hot ? C_ACC : C_INK);
     }
     start = n ? lo / 12 * 12 : lp_clamp(LP_KEY_LOW + APP.oct[APP.sel] * 12, 0, 120) / 12 * 12;
     if (n && hi >= start + 48)
         start = (hi - 47 + 11) / 12 * 12;
     if (start > 80)
         start = 80;
-    chord_keys(8, y + 24, 46, start, mark, root);
+    chord_keys(8, y + 20, 34, start, mark, root);
 }
 
 static void chord_page(void)
 {
     static const char *const INV_NAME[4] = {"ROOT", "1ST", "2ND", "3RD"};
+    static const char *const KEYS_NAME[4] = {"ONE NOTE", "THIS CHORD", "SCALE TRIADS", "SCALE SEVENTHS"};
     int t = APP.sel, k = APP.last_knob < 8 ? APP.last_knob : 0, y, i, on, x, n = 0, root = -1;
-    int learning = APP.ch_learn == t + 1;
-    const chord_set_t *c = &APP.chord[t];
-    int lrn = c->mode == CM_LEARNED, slot = c->slot % CH_SLOTS, filled = APP.lchord[slot].n != 0;
+    int slot = APP.ce_slot % CH_SLOTS, kn = APP.ce_known, wait = APP.ch_learn == t + 1, has = APP.lchord[slot].n != 0;
+    int drums = synth_engine(t) == ENG_DRUMS, keys = app_keys_chord(t);
     char title[24], b[40], num[4];
     uint8_t nt[CH_MAX + 1];
-    gl_y0 = 23;
-    gl_rh = 27;
+    gl_y0 = 21;
+    gl_rh = 20;
     gl_n = 8;
     title[0] = 0;
     fmt_int(num, t + 1);
@@ -1980,137 +1980,86 @@ static void chord_page(void)
     scat(title, TRACK_NAME[t]);
     scat(title, " - CHORDS");
     b[0] = 0;
-    if (lrn) {
-        scat(b, "LEARNED ");
-        fmt_int(num, slot + 1);
-        scat(b, num);
-    } else {
-        scat(b, CHORD_SHORT[c->mode < CM_COUNT ? c->mode : 0]);
-    }
+    scat(b, "PAD ");
+    fmt_int(num, slot + 1);
+    scat(b, num);
     header_bar(title, b);
 
-    on = k == 0;                                 /* 1: the chord */
-    y = gl_row(0, 0, "CHORD", on);
-    b[0] = 0;
-    scat(b, CHORD_NAME[c->mode < CM_COUNT ? c->mode : 0]);
-    if ((c->mode == CM_SCALE3 || c->mode == CM_SCALE4) && APP.scale == SC_OFF)
-        scat(b, " (C MAJ)");
-    gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : c->mode ? C_INK : C_MUTED);
-
-    on = k == 1;                                 /* 2: the learned chords, laid out as the pads (1 bottom left, 9 top
-                                                  * left): the one in hand lit, the learned ones grey, the empty dark */
-    y = gl_row(1, 1, "LEARNED", on);
-    fmt_int(num, slot + 1);
-    gl_tab(107, y + GL_MID - 8, &FONT_S, num, on ? C_ACC : lrn ? C_INK : C_SOFT);
+    on = k == 0;                                 /* 1: the pads (1 bottom left, 9 top left): the one in hand lit, the
+                                                  * ones with a chord grey, the empty dark */
+    y = gl_row(0, 0, "PAD", on);
     for (i = 0; i < CH_SLOTS; i++) {
-        int sel = i == slot, has = APP.lchord[i].n != 0, col = i % 8, top = i >= 8;
-        int lng = learning && APP.ch_lslot == i;
-        x = 232 - 8 * 13 - 7 * 2 + col * 15;
-        gfx_fill(x, y + 3 + (top ? 0 : 11), 13, 10, sel ? (lrn || on ? GL_LIT(on) : RGB(150, 150, 156)) : lng ? C_ACC_DIM
-                 : has ? RGB(96, 96, 102) : C_LANE);
+        int sel = i == slot, col = i % 8, top = i >= 8;
+        x = 232 - 8 * 15 - 7 * 2 + col * 17;
+        gfx_fill(x, y + (top ? 1 : 10), 15, 8, sel ? GL_LIT(on) : APP.lchord[i].n ? RGB(96, 96, 102) : C_LANE);
     }
 
-    y = gl_row(2, 2, "INVERSION", k == 2);       /* 3: the inversion */
-    gl_choice(y, INV_NAME, 4, c->inv & 3, k == 2);
+    on = k == 1;
+    y = gl_row(1, 1, "CHORD", on);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, kn ? CHORD_NAME[APP.ce_type] : has ? "YOUR OWN" : "NONE YET",
+               on ? C_ACC : kn || has ? C_INK : C_MUTED);
 
-    y = gl_row(3, 3, "BASS NOTE", k == 3);       /* 4: the root an octave under */
-    gl_switch(y, c->bass, k == 3);
-
-    on = k == 4;                                 /* 5: learn */
-    y = gl_row(4, 4, "LEARN", on || learning);
-    b[0] = 0;
-    fmt_int(num, (learning ? APP.ch_lslot % CH_SLOTS : slot) + 1);
-    scat(b, learning ? "PLAY IT, LET GO" : filled ? "RIGHT: REPLACE " : "TURN RIGHT: INTO ");
-    if (!learning)
-        scat(b, num);
-    gfx_text_r(232, y + GL_MID - 8, &FONT_S, b, learning || on ? C_ACC : C_SOFT);
-
-    /* the keyboard: what is marked, and from where */
-    if (learning) {
-        for (i = 0; i < APP.ch_ln && i < CH_MAX; i++)
-            nt[n++] = APP.ch_lnote[i];
-    } else if (APP.ch_lastpad[t]) {              /* a chord pad's, as it plays */
-        n = app_pad_chord_notes(t, APP.ch_lastpad[t] - 1, nt);
-    } else {
-        root = APP.ch_root[t] ? APP.ch_root[t] - 1 : lp_clamp(LP_KEY_LOW + APP.oct[t] * 12, 0, 127);
-        n = app_chord_notes(t, root, nt);
-    }
-    y = GL_Y0 + 5 * GL_ROW;
-    b[0] = 0;
-    if (learning) {
-        scat(b, "LEARNING ");
-        fmt_int(num, APP.ch_lslot % CH_SLOTS + 1);
-        scat(b, num);
-        if (!n)
-            scat(b, ": PLAY THE CHORD");
-    } else if (!n) {
-        scat(b, c->mode == CM_OFF ? "OFF: A KEY PLAYS ONE NOTE" : lrn ? "NOTHING LEARNED IN " : "");
-        if (lrn) {
-            fmt_int(num, slot + 1);
-            scat(b, num);
-        }
-    } else if (root < 0) {
-        scat(b, "PAD ");
-        fmt_int(num, APP.ch_lastpad[t]);
-        scat(b, num);
-    } else {
-        scat(b, "FROM ");
-        scat(b, NOTE_NAME[root % 12]);
-    }
-    chord_view(y, b, nt, n, learning ? -1 : root, learning);
-}
-
-/* (22 Dec) a chord pad's page (SHIFT + the pad): its chord picked with the knobs, a row each: 1 the chord, 2 its root,
- * 3 the inversion, 4 the root an octave under it, 5 the octave; or played on the keys; 6 how hard all the chord pads
- * play. Under them the keyboard */
-static void pad_chord_page(void)
-{
-    static const char *const INV_NAME[4] = {"ROOT", "1ST", "2ND", "3RD"};
-    static const char *const OCT_NAME[5] = {"-2", "-1", "0", "+1", "+2"};
-    int t = APP.sel, k = APP.last_knob < 8 ? APP.last_knob : 0, y, i, n = 0;
-    int slot = APP.ce_slot % CH_SLOTS, kn = APP.ce_known, wait = APP.ch_learn == t + 1, has = APP.lchord[slot].n != 0;
-    char title[24], b[40], num[4];
-    uint8_t nt[CH_MAX + 1];
-    gl_y0 = 23;
-    gl_rh = 24;
-    gl_n = 8;
-    title[0] = 0;
-    scat(title, "CHORD PAD ");
-    fmt_int(num, slot + 1);
-    scat(title, num);
+    on = k == 2;
+    y = gl_row(2, 2, "ROOT NOTE", on);
     b[0] = 0;
     if (kn) {
+        int r = lp_clamp(LP_KEY_LOW + 12 + (APP.oct[t] + APP.ce_oct) * 12 + APP.ce_root, 0, 127);
         scat(b, NOTE_NAME[APP.ce_root % 12]);
         scat(b, " ");
-        scat(b, CHORD_SHORT[APP.ce_type]);
-    } else {
-        scat(b, has ? "PLAYED" : "EMPTY");
+        if (r < 12)
+            scat(b, "-1");
+        else {
+            fmt_int(num, r / 12 - 1);
+            scat(b, num);
+        }
     }
-    header_bar(title, b);
-    y = gl_row(0, 0, "CHORD", k == 0);
-    gfx_text_r(232, y + GL_MID - 8, &FONT_S, kn ? CHORD_NAME[APP.ce_type] : has ? "YOUR OWN" : "NONE YET",
-               k == 0 ? C_ACC : kn ? C_INK : C_MUTED);
-    y = gl_row(1, 1, "ROOT NOTE", k == 1);
-    gfx_text_r(232, y + GL_MID - 8, &FONT_S, kn ? NOTE_NAME[APP.ce_root % 12] : "-", k == 1 ? C_ACC : kn ? C_INK : C_MUTED);
-    y = gl_row(2, 2, "INVERSION", k == 2);
-    gl_choice(y, INV_NAME, 4, kn ? APP.ce_inv : -1, k == 2);
-    y = gl_row(3, 3, "BASS NOTE", k == 3);
-    gl_switch(y, kn && APP.ce_bass, k == 3);
-    y = gl_row(4, 4, "OCTAVE", k == 4);
-    gl_choice(y, OCT_NAME, 5, kn ? APP.ce_oct + 2 : -1, k == 4);
-    y = gl_row(5, 5, "ALL PADS PLAY AT", k == 5);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, kn ? b : "-", on ? C_ACC : kn ? C_INK : C_MUTED);
+
+    y = gl_row(3, 3, "INVERSION", k == 3);
+    gl_choice(y, INV_NAME, 4, kn ? APP.ce_inv : -1, k == 3);
+
+    y = gl_row(4, 4, "BASS NOTE", k == 4);
+    gl_switch(y, kn && APP.ce_bass, k == 4);
+
+    on = k == 5 || wait;
+    y = gl_row(5, 5, "LEARN", on);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, wait ? "PLAY IT, LET GO" : has ? "RIGHT: REPLACE IT" : "TURN RIGHT, PLAY IT",
+               on ? C_ACC : C_SOFT);
+
+    on = k == 6;
+    y = gl_row(6, 6, "KEYS PLAY", on);
+    gfx_text_r(232, y + GL_MID - 8, &FONT_S, KEYS_NAME[keys], on ? C_ACC : keys ? C_INK : C_SOFT);
+
+    on = k == 7;
+    y = gl_row(7, 7, "PADS PLAY AT", on);
     fmt_int(num, APP.ch_vel);
     b[0] = 0;
     scat(b, num);
     scat(b, "%");
-    gl_tab(232, y + GL_MID - 8, &FONT_S, b, k == 5 ? C_ACC : C_INK);
-    gl_slider(y, APP.ch_vel * 256 / 100, 0, k == 5, 0);
-    if (wait && APP.ch_ln)                       /* being played on the keys */
+    gl_tab(232, y + GL_MID - 8, &FONT_S, b, on ? C_ACC : C_INK);
+    gl_slider(y, APP.ch_vel * 256 / 100, 0, on, 0);
+
+    /* the keyboard: what is marked, and from where */
+    b[0] = 0;
+    if (drums) {
+        scat(b, "NOT ON A DRUM TRACK");
+    } else if (wait) {
         for (i = 0; i < APP.ch_ln && i < CH_MAX; i++)
             nt[n++] = APP.ch_lnote[i];
-    else
+        scat(b, n ? "LEARNING" : "PLAY THE CHORD, OR TURN A KNOB");
+    } else if (keys && !APP.ch_lastpad[t] && APP.ch_root[t]) {
+        root = APP.ch_root[t] - 1;
+        n = app_chord_notes(t, root, nt);
+        scat(b, "FROM ");
+        scat(b, NOTE_NAME[root % 12]);
+    } else {
         n = app_pad_chord_notes(t, slot, nt);
-    chord_view(GL_Y0 + 6 * GL_ROW, wait ? "TURN A KNOB, OR PLAY IT" : "THE PAD PLAYS IT", nt, n, -1, wait);
+        scat(b, n ? "PAD " : "EMPTY: PICK A CHORD OR LEARN ONE");
+        fmt_int(num, slot + 1);
+        if (n)
+            scat(b, num);
+    }
+    chord_view(GL_Y0 + 8 * GL_ROW, b, nt, n, root, wait);
 }
 
 /* a rate row: the six rates, pills 24 wide ("1/16T" is 22) */
@@ -2132,10 +2081,6 @@ static void arp_page(void)
     int t = APP.sel, k = APP.last_knob < 8 ? APP.last_knob : 0, y, on;
     const arp_set_t *as = &ARP.s[t];
     char title[24], b[8];
-    if (APP.apage == 2) {
-        pad_chord_page();
-        return;
-    }
     if (APP.apage) {
         chord_page();
         return;

@@ -7419,9 +7419,16 @@ int main(int argc, char **argv)
         shift_btn(BTN_ARP);
         shift_btn(BTN_ARP);
         CHECK(APP.page == PG_ARP && APP.apage == 1, "chords: SHIFT + ARP twice, the chords page");
+        CHECK(APP.ce_slot == 0 && !APP.ce_known && APP.chord[7].mode == CM_OFF, "chords: pad 1 in hand, empty; the keys play a note");
         shot("86_chord_page");
-        turn(0, 1, 4);                           /* OFF LEARNED SC3 SC7 MAJ */
-        CHECK(APP.chord[7].mode == CM_MAJ, "chords: knob 1 picks MAJOR");
+        turn(1, 1, 1);                           /* (2 Jan: one page) the first click: C MAJOR into pad 1 */
+        CHECK(APP.ce_known && APP.lchord[0].n == 3 && APP.chord[7].mode == CM_OFF, "chords: knob 2 puts C MAJOR on pad 1, the keys as they were");
+        m0 = mo_n;
+        loupe_key(14, 100, 1); run_ms(10); loupe_key(14, 0, 0); run_ms(10);
+        CHECK(mo_count(m0, 0x94) == 1, "chords: (a key still plays one note)");
+        turn(6, 1, 1);
+        CHECK(APP.chord[7].mode == CM_MAJ && app_keys_chord(7) == 1, "chords: knob 7, KEYS PLAY THIS CHORD");
+        shot("86_chord_page_keys");
         m0 = mo_n;
         loupe_key(14, 100, 1);                   /* D: D F# A */
         run_ms(20);
@@ -7432,27 +7439,27 @@ int main(int argc, char **argv)
         run_ms(20);
         CHECK(mo_find(m0, 0x84, n0 + 14) >= 0 && mo_find(m0, 0x84, n0 + 18) >= 0 && mo_find(m0, 0x84, n0 + 21) >= 0,
               "chords: letting the key go ends all three");
-        turn(2, 1, 1);                           /* the first inversion: F# A D */
-        turn(3, 1, 1);                           /* the bass: D under it */
+        turn(3, 1, 1);                           /* the first inversion: F# A D */
+        turn(4, 1, 1);                           /* the bass: D under it */
         m0 = mo_n;
         loupe_key(14, 100, 1);
         run_ms(20);
         CHORD_ONS(m0, got, ng);
         printf("   D MAJOR 1ST + BASS: %d notes, %d %d %d %d\n", ng, got[0], got[1], got[2], got[3]);
         CHECK(ng == 4 && got[0] == 2 && got[1] == 18 && got[2] == 21 && got[3] == 26, "chords: the inversion and the bass");
-        turn(0, 1, 1);                           /* MINOR, changed while D is held */
+        turn(1, 1, 1);                           /* MINOR, changed while D is held */
         m0 = mo_n;
         loupe_key(14, 0, 0);
         run_ms(20);
         CHECK(mo_find(m0, 0x84, n0 + 18) >= 0 && mo_find(m0, 0x84, n0 + 2) >= 0, "chords: a chord changed while held still ends what it played");
-        turn(2, -1, 1);
         turn(3, -1, 1);
+        turn(4, -1, 1);
         /* two held chords sharing a note: C (C E G) and E MINOR (E G B) share E and G */
-        turn(0, -1, 1);                          /* MAJOR */
+        turn(1, -1, 1);                          /* MAJOR */
         m0 = mo_n;
         loupe_key(12, 100, 1);
         run_ms(10);
-        turn(0, 1, 1);                           /* MINOR */
+        turn(1, 1, 1);                           /* MINOR */
         i = mo_n;
         loupe_key(16, 100, 1);
         run_ms(10);
@@ -7474,8 +7481,8 @@ int main(int argc, char **argv)
         /* the scale's triads: A MINOR (A C E) on its keys; D in it plays D F A, B plays B D F */
         APP.scale = SC_MINOR;
         APP.sroot = 9;
-        while (APP.chord[7].mode != CM_SCALE3)
-            turn(0, -1, 1);
+        turn(6, 1, 1);
+        CHECK(APP.chord[7].mode == CM_SCALE3, "chords: knob 7 on: the scale's triads");
         m0 = mo_n;
         loupe_key(14, 100, 1);
         run_ms(10);
@@ -7491,7 +7498,7 @@ int main(int argc, char **argv)
         CHORD_ONS(m0, got, ng);
         printf("   A MINOR triads: B plays %d %d %d\n", got[0], got[1], got[2]);
         CHECK(ok && ng == 3 && got[0] == 11 && got[1] == 14 && got[2] == 17, "chords: the scale's triads (D F A, B D F)");
-        turn(0, 1, 1);                           /* the sevenths: D F A C */
+        turn(6, 1, 1);                           /* the sevenths: D F A C */
         m0 = mo_n;
         loupe_key(14, 100, 1);
         run_ms(10);
@@ -7501,10 +7508,10 @@ int main(int argc, char **argv)
         CHECK(ng == 4 && got[3] == 24, "chords: the scale's sevenths (D F A C)");
         APP.scale = SC_OFF;
         APP.sroot = 0;
-        /* learning: knob 4 right, a chord played (its notes as played), let go: kept, its voicing, moved to
+        /* learning: knob 6 right, a chord played (its notes as played), let go: kept, its voicing, moved to
          * the key played. C2 E3 B3 D4 (a spread voicing), the top note soft */
-        turn(4, 1, 1);
-        CHECK(APP.ch_learn == 8 && APP.ch_lslot == 0, "chords: knob 5 arms learning (into learned chord 1)");
+        turn(5, 1, 1);
+        CHECK(APP.ch_learn == 8 && APP.ch_lslot == 0, "chords: knob 6 arms learning (into pad 1)");
         shot("87_chord_learning");
         m0 = mo_n;
         loupe_key(0, 100, 1);
@@ -7524,11 +7531,13 @@ int main(int argc, char **argv)
         run_ms(10);
         {
             const chord_lrn_t *l = &APP.lchord[0];
-            CHECK(!APP.ch_learn && APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 0 && l->n == 4
-                  && l->iv[1] == 16 && l->iv[2] == 23 && l->iv[3] == 26, "chords: learned when let go (the voicing kept)");
+            CHECK(!APP.ch_learn && APP.chord[7].mode == CM_SCALE4 && !APP.ce_known && APP.page == PG_ARP && APP.apage && l->n == 4
+                  && l->iv[1] == 16 && l->iv[2] == 23 && l->iv[3] == 26, "chords: learned when let go (the voicing kept; the page and the keys as they were)");
             printf("   learned: %d %d %d %d\n", l->iv[0], l->iv[1], l->iv[2], l->iv[3]);
         }
-        APP.last_knob = 4;
+        turn(6, -1, 2);                          /* the keys: SEVENTHS, TRIADS, THIS CHORD */
+        CHECK(APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 0, "chords: the keys play the learned chord");
+        APP.last_knob = 5;
         APP.dirty = 1;
         run_ms(20);
         shot("88_chord_learned");
@@ -7552,16 +7561,16 @@ int main(int argc, char **argv)
         loupe_key(5, 0, 0);
         run_ms(10);
         shot("89_chord_keyboard");
-        /* a second learned chord: knob 2 to 2, learn (a minor 9 shape), play; knob 2 back to 1: the first again */
-        turn(1, 1, 1);
-        CHECK(APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 1, "chords: knob 2 picks learned chord 2");
+        /* a second one: knob 1 to pad 2, learn (a minor 9 shape), play; knob 1 back to 1: the first again */
+        turn(0, 1, 1);
+        CHECK(APP.chord[7].mode == CM_LEARNED && APP.chord[7].slot == 1, "chords: knob 1 picks pad 2, the keys with it");
         m0 = mo_n;
         loupe_key(12, 100, 1);
         run_ms(10);
         loupe_key(12, 0, 0);
         run_ms(10);
         CHECK(mo_find(m0, 0x94, n0 + 12) >= 0 && mo_count(m0, 0x94) == 1, "chords: an empty learned chord plays the key alone");
-        turn(4, 1, 1);
+        turn(5, 1, 1);
         CHECK(APP.ch_learn == 8 && APP.ch_lslot == 1, "chords: learning into chord 2");
         loupe_key(9, 100, 1);                    /* A C E G B */
         loupe_key(12, 100, 1);
@@ -7586,7 +7595,8 @@ int main(int argc, char **argv)
         run_ms(10);
         CHORD_ONS(m0, got, ng);
         CHECK(ng == 5 && got[0] == 2 && got[4] == 16, "chords: learned chord 2 from D");
-        turn(1, -1, 1);
+        CHECK(APP.ce_known && APP.ce_type == CM_MIN9 && APP.chord[7].mode == CM_MIN9, "chords: played, and known: A MINOR 9");
+        turn(0, -1, 1);
         m0 = mo_n;
         loupe_key(2, 100, 1);
         run_ms(10);
@@ -7598,6 +7608,55 @@ int main(int argc, char **argv)
         APP.chord[6].slot = 1;
         CHECK(app_chord_notes(6, 60, (uint8_t[CH_MAX + 1]){0}) == 5, "chords: any track plays any learned chord");
         APP.chord[6].mode = CM_OFF;
+        {   /* (2 Jan) the page's pads are the chord pads, whatever the pads do elsewhere; let go they do nothing else */
+            int st0 = LP.t[1].state, sel1 = APP.sel, nr = 0, q;
+            CHECK(APP.padmode == PM_LOOPS, "chords page: (the pads: LOOPS)");
+            m0 = mo_n;
+            loupe_pad(9, 100, 1); run_ms(10);    /* pad 2, bottom row: a loop's mute elsewhere */
+            CHORD_ONS(m0, got, ng);
+            CHECK(ng == 5 && APP.ce_slot == 1 && APP.ce_known && APP.chord[7].mode == CM_MIN9 && loupe_pad_rgb(9) == 0xFFFFFF,
+                  "chords page: a pad plays its chord and is in hand, the keys with it");
+            loupe_pad_pressure(9, 110); run_ms(5);
+            CHECK(mo_find(m0, 0xD4, -1) < 0, "chords page: no pressure");
+            m0 = mo_n;
+            loupe_pad(9, 0, 0); run_ms(10);
+            CHECK(mo_count(m0, 0x84) >= 5 || mo_find(m0, 0x84, n0 + 9) >= 0, "chords page: let go, it ends");
+            loupe_pad(1, 100, 1); loupe_pad(1, 100, 0);   /* top row: track 2 elsewhere; pad 10, empty: in hand */
+            loupe_pad(1, 100, 1); loupe_pad(1, 100, 0);
+            run_ms(20);
+            CHECK(APP.sel == sel1 && LP.t[1].state == st0 && APP.ce_slot == 9 && !APP.ce_known && strncmp(APP.toast, "CHORD 10", 8),
+                  "chords page: an empty pad: in hand, no track picked or recorded");
+            CHECK(loupe_pad_rgb(1) != 0x060606 && loupe_pad_rgb(2) == 0x060606 && loupe_pad_rgb(8) != 0x060606, "chords page: its light");
+            APP.dirty = 1; run_ms(20);
+            shot("90_chord_empty_pad");
+            turn(5, 1, 1);                       /* waiting for pad 10, then pad 12 instead */
+            loupe_pad(3, 100, 1); loupe_pad(3, 100, 0);
+            CHECK(APP.ch_learn == 8 && APP.ch_lslot == 11 && APP.ce_slot == 11, "chords page: another pad while it waits: into that one");
+            turn(5, -1, 1);
+            CHECK(!APP.ch_learn && !APP.lchord[11].n, "chords page: knob 6 left: not waiting any more");
+            loupe_pad(1, 100, 1);                /* held while the page closes: its release is nobody else's */
+            shift_btn(BTN_ARP);
+            loupe_pad(1, 0, 0);
+            CHECK(APP.page == PG_MAIN && APP.padmode == PM_LOOPS && APP.sel == sel1 && LP.t[1].state == st0, "chords page: closed, the pads are the loops again");
+            loupe_pad(2, 100, 1); loupe_pad(2, 100, 0);
+            CHECK(APP.sel == 2, "chords page: (pad 3 picks track 3)");
+            APP.sel = 7;
+            loupe_pad(4, 100, 1);                /* pressed before it opens: its own release */
+            shift_btn(BTN_ARP); shift_btn(BTN_ARP);
+            loupe_pad(4, 0, 0);
+            APP.sel = 7;
+            btn(BTN_PADBANK);
+            CHECK(APP.page == PG_MAIN && APP.padmode == PM_LOOPS, "chords page: PAD BANK closes it, the pads as they were");
+            shift_btn(BTN_ARP); shift_btn(BTN_ARP);
+            for (q = 0; q < LP_NTRK; q++)
+                nr += LP.t[q].state == TS_REC;
+            CHECK(APP.page == PG_ARP && APP.apage == 1 && nr == 0, "chords page: open again, nothing recording");
+            btn(BTN_RIGHT); run_ms(10);          /* another track: the same pads, its own keys */
+            CHECK(APP.sel == 0 && APP.page == PG_ARP && app_keys_chord(0) == 0, "chords page: > another track, its keys one note");
+            btn(BTN_LEFT); run_ms(10);
+            loupe_pad(8, 100, 1); loupe_pad(8, 100, 0); run_ms(10);
+            CHECK(APP.sel == 7 && APP.ce_slot == 0 && APP.chord[7].mode == CM_LEARNED, "chords page: back, pad 1 in hand");
+        }
         /* the pads (PAD BANK after PLAY: CHORDS): each plays a learned chord exactly as learned, at its pitch, on
          * the selected track (1 bottom left, 9 top left); SHIFT + a pad learns into it; the keys stay as they are */
         while (APP.padmode != PM_CHORDS)
@@ -7713,18 +7772,18 @@ int main(int argc, char **argv)
             loupe_button(BTN_BT, 1); loupe_button(BTN_BT, 0);   /* (SHIFT tapped) */
             loupe_pad(11, 100, 1); loupe_pad(11, 100, 0);
             run_ms(5);
-            CHECK(APP.page == PG_ARP && APP.apage == 2 && APP.ce_slot == 3 && !APP.ce_known && APP.ch_learn == 8,
+            CHECK(APP.page == PG_ARP && APP.apage == 1 && APP.ce_slot == 3 && !APP.ce_known && APP.ch_learn == 8,
                   "pad page: SHIFT + pad 4 opens it, waiting");
-            turn(0, 1, 1);
+            turn(1, 1, 1);
             CHECK(APP.ce_known && !APP.ch_learn && APP.lchord[3].n == 3 && APP.lchord[3].iv[1] == 4 && APP.lchord[3].iv[2] == 7
                   && APP.lchord[3].base == LP_KEY_LOW + 12 + o0 * 12, "pad page: the first click, C MAJOR in the middle");
-            turn(0, 1, 1);                       /* MINOR */
-            turn(1, -1, 3);                      /* A */
+            turn(1, 1, 1);                       /* MINOR */
+            turn(2, 1, 9);                       /* A */
             APP.dirty = 1;
             run_ms(20);
             CHECK(APP.ce_type == CM_MIN && APP.ce_root == 9, "pad page: A MINOR");
-            turn(5, -1, 4);                      /* how hard every chord pad plays */
-            CHECK(APP.ch_vel < 70 && APP.ch_vel >= 40 && APP.ce_type == CM_MIN && APP.ce_known, "pad page: knob 6, softer");
+            turn(7, -1, 4);                      /* how hard every chord pad plays */
+            CHECK(APP.ch_vel < 70 && APP.ch_vel >= 40 && APP.ce_type == CM_MIN && APP.ce_known, "pad page: knob 8, softer");
             i = APP.ch_vel * 127 / 100;
             k = mo_n;
             loupe_pad(8, 127, 1);
@@ -7748,9 +7807,9 @@ int main(int argc, char **argv)
             run_ms(10);
             CHORD_ONS(m0, got, ng);
             CHECK(ng == 3 && got[0] == 21 && got[1] == 24 && got[2] == 28, "pad page: the pad plays A C E");
-            turn(2, 1, 1);                       /* the 1st inversion: C E A */
-            turn(3, 1, 1);                       /* + A under it */
-            turn(4, -1, 1);                      /* an octave down */
+            turn(3, 1, 1);                       /* the 1st inversion: C E A */
+            turn(4, 1, 1);                       /* + A under it */
+            turn(2, -1, 12);                     /* an octave down */
             m0 = mo_n;
             loupe_pad(11, 100, 1);
             run_ms(10);
@@ -7808,6 +7867,7 @@ int main(int argc, char **argv)
             shot("99_pad_chord_own");
             btn(BTN_PADBANK);
             CHECK(APP.page == pg0 && !APP.ch_learn, "pad page: PAD BANK closes it");
+            CHECK(APP.padmode == PM_CHORDS, "pad page: (the pads still the chords)");
             while (APP.padmode != PM_CHORDS)
                 btn(BTN_PADBANK);
             APP.ch_lastpad[7] = 0;
@@ -7860,11 +7920,15 @@ int main(int argc, char **argv)
         APP.chord[6] = APP.chord[7];
         APP.sel = 6;
         synth_set_engine(6, ENG_DRUMS);
-        turn(4, 1, 1);
-        CHECK(!APP.ch_learn, "chords: no learning on a drum track");
+        APP.page = PG_MAIN;
+        shift_btn(BTN_ARP); shift_btn(BTN_ARP);
+        APP.dirty = 1; run_ms(20);
+        shot("92_chords_drums");
+        turn(5, 1, 1);
+        CHECK(!APP.ch_learn && !strcmp(APP.toast, "CHORDS: NOT ON A DRUM TRACK"), "chords: no learning on a drum track");
         lp_memset(APP.chord, 0, sizeof APP.chord);
         lp_memset(APP.lchord, 0, sizeof APP.lchord);
-        shift_btn(BTN_ARP);                      /* (the chords page: closed) */
+        shift_btn(BTN_ARP);                      /* (closed) */
         CHECK(APP.page != PG_ARP, "chords: the page closed");
         APP.sel = (uint8_t)sel0;
         APP.page = PG_MAIN;

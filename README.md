@@ -136,26 +136,25 @@ songs in [setups/](setups/) are kept, and a build with `-DLP_SETUPS=1` (src/app.
   button): mode (up, down, up and
   down, as played, random, chord), rate (1/4 to 1/32, triplets), 1 to 4 octaves, gate, latch. Its notes fall on the
   loops' grid and are recorded as notes
-- **chords** (SHIFT + ARP twice, the arp page's second page; once more closes it): each key plays a chord on the
-  selected track. Knob 1 the chord: a major, minor, 7, maj7, min7, sus2, sus4, dim, aug, power (5), add9 or min9
-  chord, the song's scale's triads or sevenths (the GLOBE page's scale; C major with none), or **LEARNED**. Knob 2
-  picks one of the song's 16 learned chords (any track can play any of them; shown as the pads), knob 3 the
-  inversion, knob 4 the root an octave under it. **Learn** (knob 5 right, left cancels): play the chord the way you
-  want it, any voicing, up to 8 notes; when the last key comes up it is kept in the learned chord knob 2 shows, its
-  spacing (not how hard it was played), and every key plays it from that key, every note as hard as the key. A keyboard under the knobs shows
-  the chord as you last played it (or the notes being learned). Chords go to the arpeggiator and the loops as notes,
-  work from the keys, the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
-- **chord pads** (PAD BANK to CHORDS): each pad plays a learned chord's notes where you played them (the
-  OCT buttons move them), on the selected track, always equally hard (22 Dec: 70 % as it comes, knob 6 of a pad's page
-  sets it for all of them; not the touch, nor how hard a pad is held, which the pads can't give evenly for a chord): chord 1 bottom left, 9 top left. The keys stay as they are, so the
-  pads can play the chords and the keys a melody on the same sound. A note two chords share is struck
-  again by the second, also when played legato (from the keys too, 23 Dec). **SHIFT + a pad** (SHIFT can be tapped first) opens
-  its page: play the chord on the keys and let go, or (22 Dec) pick one with the knobs without playing it: 1 the chord
-  (the 12 types), 2 its root, 3 the inversion, 4 the root an octave under it, 5 the octave; the pad plays it at once. Knob 6: how
-  hard all the chord pads play.
-  Opened again, the knobs start from its chord; a chord of your own stays until a knob turns. SHIFT + the pad again
-  (while it waits), SHIFT + ARP or PAD BANK closes it. Learned pads are lit (the last one played brighter), empty ones
-  dark, the one learning blinks, a held one white; the last one played brighter. The keys' chord stays as it is
+- **chords** (SHIFT + ARP twice, the arp page's second page; once more closes it; all of them on one page since 2 Jan):
+  the song has 16, one a pad. While the page is open the pads are the chord pads, whatever they do elsewhere: press one
+  and it plays, and is the one in hand. Knob 1 the pad too, 2 its chord (major, minor, 7, maj7, min7, sus2, sus4, dim,
+  aug, power (5), add9, min9), 3 the root (its octave with it), 4 the inversion, 5 the root an octave under it, 6
+  **LEARN** (right; left cancels): play the chord the way you want it, any voicing, up to 8 notes; when the last key
+  comes up it is on the pad, as played. 7 **KEYS PLAY**: ONE NOTE (as it comes), THIS CHORD (the chord of the pad in
+  hand from every key: one picked with the knobs from its root, one of your own from its lowest note; every note as hard
+  as the key), SCALE TRIADS or SCALE SEVENTHS (the GLOBE page's scale; C major with none). 8 how hard the chord pads
+  play. A keyboard under the knobs shows the chord, or the notes being learned. Chords go to the arpeggiator and the
+  loops as notes, work from the keys, the pads (PLAY) and MIDI in, are kept with the song, and leave drum tracks alone
+- **chord pads** (PAD BANK to CHORDS, or SHIFT + >): the same pads from any page: each plays its chord where it was
+  made (the OCT buttons move them), on the selected track, always equally hard (22 Dec: 70 % as it comes; not the
+  touch, nor how hard a pad is held, which the pads can't give evenly for a chord): chord 1 bottom left, 9 top left.
+  The keys stay as they are, so the pads can play the chords and the keys a melody on the same sound. A note two chords
+  share is struck again by the second, also when played legato (from the keys too, 23 Dec). **SHIFT + a pad** (SHIFT can
+  be tapped first) opens the chords page on it, waiting: play the chord on the keys and let go (it is kept and the page
+  closes), or pick one with the knobs. SHIFT + the pad again (while it waits), SHIFT + ARP or PAD BANK closes it; the
+  pads stay what they were. Pads with a chord are lit (the last one played brighter), empty ones dark, the one learning
+  blinks, a held one white
 - **NOTE REPEAT** repeats the drum hits you hold on a drum track (**SHIFT + NOTE REPEAT**: the rate), recorded too
 - **copy track** (SHIFT + PARA, then a track pad): the loop and its sound go to that track, in phase (onto a track that
   has a loop: asked first)

@@ -46,7 +46,7 @@ int app_st_hand(void);           /* notes of the selected track are in hand */
 enum { ASK_NONE, ASK_SAVE, ASK_LOAD, ASK_DELETE, ASK_SETUP, ASK_LAST, ASK_PATCH, ASK_COPY, ASK_METER, ASK_BEAT };
 void app_pad_edit_test(int t, int open);   /* (host tests) */
 int app_pad_chord_notes(int t, int slot, uint8_t *nt);   /* the notes a chord pad plays on track t (0: none) */
-extern const char *const CHORD_NAME[CM_COUNT], *const CHORD_SHORT[CM_COUNT];
+extern const char *const CHORD_NAME[CM_COUNT];
 
 typedef struct {
     uint8_t sel;                 /* selected track */
@@ -133,9 +133,9 @@ typedef struct {
     uint8_t st_held[16];         /* the keys down that went into the step (bits) */
     uint8_t st_seq;              /* (LP_HAND.seq last seen) */
     uint32_t st_snd;             /* a note played to be heard: when it ends (0 none) */
-    uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again); (22 Dec)
-                                  * 2 a chord pad's own (SHIFT + the pad): its chord by knobs */
-    uint8_t ce_slot, ce_known;   /* the pad's learned chord; it is one the knobs make (0: empty, or played) */
+    uint8_t apage;               /* the ARP page shown: 0 the arpeggiator, 1 the chords (SHIFT + ARP again, or
+                                  * SHIFT + a chord pad) */
+    uint8_t ce_slot, ce_known;   /* the pad in hand there; its chord is one the knobs make (0: empty, or played) */
     uint8_t ce_type, ce_root, ce_inv, ce_bass;   /* CM_MAJ .. CM_MIN9, 0..11, 0..3, 0 / 1 */
     int8_t ce_oct;               /* -2..2 octaves from the one in the middle of the keys */
     uint8_t ce_back, ce_aback;   /* the page (and ARP page) it came from: back there once a chord is played */
@@ -188,6 +188,7 @@ int app_has_trs_in(void);
 int app_recording(void);                         /* (the Library, remote.c) a track arming, recording or overdubbing */
 void app_slot_written(int s);                    /* a slot (or the patch bank: -1) written from the computer */
 int app_request_load(int s);                     /* load a slot as the SESSION page does; 0 if it can't now */
+int app_keys_chord(int t);                       /* what track t's keys play: 0 a note, 1 a pad's chord, 2, 3 the scale's */
 int app_patch_list(int t, int16_t *L, int *at);   /* the PATCH page's list (app.c), the track's place in it */        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
 
 /* (2 Jan, Marius: not in this release, some time later) 1 builds the setups in: the sessions page's SETUPS */
