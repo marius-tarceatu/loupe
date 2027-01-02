@@ -8,7 +8,12 @@
 #include "synth.h"
 #include "arp.h"
 #include "gfx.h"
+#if LP_SETUPS
 #include "setups_data.h"                 /* (16 Dec) SETUPS[], NSETUPS: the built-in setups */
+#else
+const setup_t SETUPS[1] = {{0, 0, 0, 0, 0, 0}};
+const int NSETUPS = 0;
+#endif
 
 app_t APP;
 
@@ -2925,6 +2930,8 @@ static void knob_turn(int k, int delta, int pick)
     case PG_SESSION:
         if (k == 0 && pick) {
             APP.sess_mode = (uint8_t)lp_clamp(APP.sess_mode + (pick > 0 ? 1 : -1), SM_SAVE, SM_START);
+            if (APP.sess_mode == SM_SETUPS && !NSETUPS)   /* (none built in: LP_SETUPS) */
+                APP.sess_mode = (uint8_t)(pick > 0 ? SM_LAST : SM_DELETE);
         } else if (k == 1 && pick && APP.sess_mode == SM_START) {   /* (22 Dec) START-UP, knob 2: where I left off */
             int was = APP.start_slot == START_JAM;
             if (pick > 0 && !was) {

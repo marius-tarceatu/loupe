@@ -6958,7 +6958,23 @@ int main(int argc, char **argv)
         synth_set_engine(2, e0);
 #undef KROW
     }
-    {   /* (16 Dec) the setups: SHIFT + GLOBE, knob 1 to SETUPS; a pad loads its setup (its tempo and sounds, no loops,
+    {   /* (2 Jan) no setups in this release: knob 1 goes from DELETE to LAST JAM and back */
+        loupe_init();
+        run_ms(50);
+        APP.page = PG_MAIN;
+        shift_btn(BTN_GLOBE);
+        run_ms(10);
+        turn(0, 1, 3);
+        run_ms(10);
+        CHECK(APP.sess_mode == (NSETUPS ? SM_SETUPS : SM_LAST), "sessions: no SETUPS when none are built in");
+        turn(0, -1, 1);
+        run_ms(10);
+        CHECK(APP.sess_mode == SM_DELETE, "sessions: and back");
+        APP.sess_mode = SM_SAVE;
+        APP.page = PG_MAIN;
+    }
+    if (NSETUPS) {   /* (built with -DLP_SETUPS=1) */
+         /* (16 Dec) the setups: SHIFT + GLOBE, knob 1 to SETUPS; a pad loads its setup (its tempo and sounds, no loops,
          * saved nowhere), the key in the toast; over loops a second press; a damaged one changes nothing */
         int i, t, ok = 1, nl;
         char msg[200];

@@ -90,20 +90,17 @@ Like Ableton's: each track has a loop for each of 8 scenes (a verse, a chorus, a
   step 1 comes at the next bar. A scene pad of your own turns it off. The song file keeps it (older firmware won't
   load a song with one)
 
-## Song setups
+## Song setups (not in this release)
 
 Ready-made starting points for live looping a song: the sounds on the 8 tracks, the tempo, levels, effects, quantize
-and arpeggiator set up for it, and nothing recorded, so every part is yours to play.
+and arpeggiator set up for it, and nothing recorded. Left out for now (2 Jan), to come later: their code and the eight
+songs in [setups/](setups/) are kept, and a build with `-DLP_SETUPS=1` (src/app.h) has them on the sessions page.
 
 - **SHIFT + GLOBE**, knob 1 to **SETUPS**: the list, with each setup's tempo and key. A top pad loads that setup (over
-  loops: asked first). It takes the place of the song in memory; the 8 saved slots stay as they are (SAVE keeps
-  the setup, or what you made with it, in one of them). The screen then says the key to play in
-- the first eight: TAKE ON ME (169 BPM, A major), WHAT IS LOVE (124, G minor), RHYTHM IS A DANCER (124, A minor),
-  ANOTHER NIGHT (126, G major), SMALLTOWN BOY (134, C minor), COCO JAMBO (100, C# minor), L'AMOUR TOUJOURS (135,
-  D major), SWEET DREAMS (126, C minor)
+  loops: asked first). It takes the place of the song in memory; the 8 saved slots stay as they are
 - **making one**: set it up on the keyboard or in the emulator and save it in a slot; save that slot as a .loupe file
-  with the Library; put the file in [setups/](setups/) with a line in `setups/setups.txt` (`file | NAME | KEY`: the
-  name in capitals, short enough for its row); run `python3 tools/gen_setups.py` (it checks each file and writes
+  with the Library; put the file in setups/ with a line in `setups/setups.txt` (`file | NAME | KEY`: the name in
+  capitals, short enough for its row); run `python3 tools/gen_setups.py` (it checks each file and writes
   `src/setups_data.h`) and build. More than 8: < and > page through them
 
 ## Effects, arpeggiator and more (step 7)
@@ -234,8 +231,8 @@ and arpeggiator set up for it, and nothing recorded, so every part is yours to p
 - **MIDI OUT** (24 Dec; PATCH, knob 4: OFF or channel 1-16) on any other track: it plays its own sound and sends its
   notes, bend and mod wheel too, live and from the loop, over USB and the TRS jack (a Loupe sound and one in a DAW or
   a synth, layered). Its knobs and fader aren't sent. Kept with the song; older firmware loads such a song without it
-- **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE (or SETUPS, see
-  [Song setups](#song-setups), LAST JAM, or START-UP); SAVE asks for the song's name (22 Dec: a letter a knob, 8 of them;
+- **sessions** (SHIFT + GLOBE): 8 slots on the top pads; knob 1 picks SAVE, LOAD or DELETE (or LAST JAM,
+  or START-UP); SAVE asks for the song's name (22 Dec: a letter a knob, 8 of them;
   SONG and the slot's number to start with), and the list shows it. A session is everything: the loops, sounds, levels, mutes, quantize, swing,
   tempo and global settings (not the undo history; the clock source is a device setting). In the emulator they are kept in the
   browser; on the keyboard they go to flash

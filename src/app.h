@@ -190,6 +190,11 @@ void app_slot_written(int s);                    /* a slot (or the patch bank: -
 int app_request_load(int s);                     /* load a slot as the SESSION page does; 0 if it can't now */
 int app_patch_list(int t, int16_t *L, int *at);   /* the PATCH page's list (app.c), the track's place in it */        /* a TRS MIDI IN to follow (not the SMK-37: its jack is MIDI OUT) */
 
+/* (2 Jan, Marius: not in this release, some time later) 1 builds the setups in: the sessions page's SETUPS */
+#ifndef LP_SETUPS
+#define LP_SETUPS 0
+#endif
+
 /* (16 Dec) the setups: songs ready to play, built in (setups/, tools/gen_setups.py -> src/setups_data.h): a session
  * each (tempo, sounds, levels, effects; their loops, if any), its name and key, loaded from the sessions page */
 typedef struct {
