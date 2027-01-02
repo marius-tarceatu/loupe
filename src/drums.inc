@@ -163,8 +163,10 @@ static void drum_reset_sounds(int p)
         d->sp[s][DS_DRIVE] = 0;
         d->sp[s][DS_LEVEL] = 100;
         d->sp[s][DS_PAN] = def.pan;
-        d->sp[s][DS_REVERB] = (uint8_t)(HAND_TYPE(def.type) ? 12                   /* hand percussion: a room */
-                                        : s == 1 || s == 2 || s == 14 ? 22 : (s >= 5 && s <= 7) || s == 15 ? 12 : 0);   /* snares, clap, toms */
+        /* a light room, about 15 dB under the hit (2 Jan, Marius: the snares' and the percussion's was 1 to 5 dB under) */
+        d->sp[s][DS_REVERB] = (uint8_t)(trk[p].p[SP_E0] == KIT_PERC ? 6
+                                        : s == 1 || s == 2 || s == 14 ? 7                                /* snares, clap */
+                                        : HAND_TYPE(def.type) || (s >= 5 && s <= 7) || s == 15 ? 12 : 0);   /* toms, crash */
         d->L[s].key.type = 0xFF;
     }
 }

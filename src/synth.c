@@ -735,7 +735,7 @@ void synth_init(void)
                                            ENG_ORGAN};
     static const uint8_t def_pre[NPART] = {KIT_BASIC, KIT_PERC, VP_FAT_BASS, 0 /* TINE EP */, 0 /* SOLINA */,
                                            2 /* SYNC LEAD */, 2 /* ELECTRIC */, 0 /* JAZZ */};
-    static const uint8_t def_send[NPART][2] = {{0, 0}, {12, 0}, {0, 0}, {28, 0}, {36, 0}, {24, 30}, {18, 24}, {20, 0}};
+    static const uint8_t def_send[NPART][2] = {{0, 0}, {0, 0}, {0, 0}, {28, 0}, {36, 0}, {24, 30}, {18, 24}, {20, 0}};
     static const uint8_t def_fx[FXG_COUNT] = {64, 72, 7, 45, 0, 100, 0, 0, 56, 0, 40, 64, 0};   /* 2.2 s, a little dark,
                                      * 1/8D, 35 %; the sidechain: the kick, ~150 ms; a chorus at ~1 Hz, half deep */
     int p;
